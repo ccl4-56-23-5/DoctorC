@@ -77,7 +77,7 @@ internal class ExtractionOutput(parent: File, private val stem: String, selected
             }
         }
     }
-    fun finish(): File {
+    fun finish(mode: ExtractionMode): File {
         check()
         if (matched != wanted) throw IOException("所选条目已不存在或名称不匹配")
         val inventory = owned.associateBy { it.file.path }
@@ -91,13 +91,20 @@ internal class ExtractionOutput(parent: File, private val stem: String, selected
         }
         verify(root)
         directories.sortedByDescending { it.first.path.length }.forEach { (file, time) -> if (time > 0) file.setLastModified(time) }
+        if (mode == ExtractionMode.CURRENT) return publishCurrent(root.listFiles() ?: throw IOException("临时目录不可读取"))
         var index = 0
         while (true) {
             check()
             val target = File(parent, stem + if (index == 0) "" else " ($index)")
             index++
             // Reserving the final directory is exclusive and never overwrites an existing item.
-            if (!target.mkdir()) { if (target.exists()) continue; throw IOException("无法保存解压目录") }
+            if (!target.mkdir()) {
+                if (exists(target)) {
+                    if (mode == ExtractionMode.SMART) throw IOException("当前路径已有同名项目：${target.name}")
+                    continue
+                }
+                throw IOException("无法保存解压目录")
+            }
             val moved = mutableListOf<File>()
             try {
                 for (child in root.listFiles() ?: throw IOException("临时目录不可读取")) {
@@ -114,9 +121,63 @@ internal class ExtractionOutput(parent: File, private val stem: String, selected
             }
         }
     }
+    private fun exists(file: File): Boolean = try {
+        Os.lstat(file.path)
+        true
+    } catch (e: android.system.ErrnoException) {
+        if (e.errno != OsConstants.ENOENT) throw e
+        false
+    }
+
+    /** Publish without overwriting. On error, the same ownership checks also roll back these paths. */
+    private fun publishCurrent(children: Array<File>): File {
+        fun publish(source: File, target: File) {
+            check()
+            if (target.canonicalFile != target.absoluteFile) throw IOException("输出路径已变化：${target.name}")
+            if (source.isDirectory) {
+                if (!target.mkdir()) throw IOException("无法创建目录：${target.name}")
+                remember(target)
+                val contents = source.listFiles() ?: throw IOException("临时目录不可读取")
+                for (child in contents) publish(child, File(target, child.name))
+            } else {
+                val fd = try {
+                    Os.open(target.path, OsConstants.O_WRONLY or OsConstants.O_CREAT or
+                        OsConstants.O_EXCL or OsConstants.O_NOFOLLOW, 0x180)
+                } catch (e: Exception) {
+                    throw IOException("无法保存解压文件：${target.name}", e)
+                }
+                FileOutputStream(fd).use { output ->
+                    val stat = Os.fstat(fd)
+                    owned += Owned(target, stat.st_dev, stat.st_ino)
+                    source.inputStream().use { input ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            check()
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            output.write(buffer, 0, count)
+                        }
+                    }
+                }
+            }
+            target.setLastModified(source.lastModified())
+        }
+        for (child in children) {
+            if (exists(File(parent, child.name))) throw IOException("当前路径已有同名项目：${child.name}")
+        }
+        for (child in children) publish(child, File(parent, child.name))
+        check()
+        cleanOwned(owned.filter { it.file.path.startsWith(root.path + File.separator) || it.file == root })
+        committed = true
+        return parent
+    }
+
     override fun close() {
-        if (committed) return
-        owned.asReversed().forEach { item ->
+        if (!committed) cleanOwned(owned)
+    }
+
+    private fun cleanOwned(items: List<Owned>) {
+        items.asReversed().forEach { item ->
             try {
                 val now = Os.lstat(item.file.path)
                 if (now.st_dev == item.device && now.st_ino == item.inode && !ArchiveSafety.isLink(item.file)) item.file.delete()

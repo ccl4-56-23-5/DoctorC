@@ -53,26 +53,22 @@ class SafeArchiveService : Service() {
         else startForeground(ID, notification())
         val jobId = intent?.getStringExtra(C.EXTRA_JOB_ID)
         if (jobId == null) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(startId); return START_NOT_STICKY }
+        val editArchive = intent.getStringExtra(C.EXTRA_ARCHIVE_PATH)?.let(::File)
+        val deletingEntries = intent.getBooleanExtra(EXTRA_REMOVE_ENTRIES, false)
         running = true; cancelled.set(false); percent = 0; lastUpdate = 0L; phase = "正在准备压缩…"
         if (!com.wirelessalien.zipxtract.nativeui.ActiveOperation.busy())
             com.wirelessalien.zipxtract.nativeui.ActiveOperation.start("创建压缩包", intent.getStringExtra(C.EXTRA_ARCHIVE_NAME) ?: "Archive")
         scope.launch {
             val dao = FileOperationsDao(this@SafeArchiveService)
             val lock = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SevenZipAndroid:Archive")
-            var result: SafeArchiveEngine.Result? = null
+            var result: File? = null
             var message = ""
             try {
                 lock.acquire(60 * 60 * 1000L)
                 val paths = dao.getFilesForJob(jobId)
                 if (paths.isEmpty()) throw java.io.IOException("没有待压缩的源文件")
                 val password = intent.getStringExtra(C.EXTRA_PASSWORD)?.takeIf { it.isNotEmpty() }
-                val format = intent.getStringExtra(EXTRA_FORMAT) ?: "7Z"
-                val output = intent.getStringExtra(C.EXTRA_DESTINATION_PATH)?.takeIf { it.isNotBlank() }
-                    ?: File(paths.first()).parent ?: throw java.io.IOException("没有输出目录")
-                val options = SafeArchiveEngine.Options(format,
-                    intent.getStringExtra(C.EXTRA_ARCHIVE_NAME) ?: "Archive", File(output), password,
-                    intent.getLongExtra(C.EXTRA_SPLIT_SIZE, 0), intent.getBooleanExtra(EXTRA_DELETE, false))
-                val engine = SafeArchiveEngine({ cancelled.get() }, { p ->
+                val updateProgress: (Int) -> Unit = { p ->
                     percent = p
                     val now = System.currentTimeMillis()
                     if (now - lastUpdate > 250) {
@@ -80,19 +76,42 @@ class SafeArchiveService : Service() {
                         getSystemService(NotificationManager::class.java).notify(ID, notification())
                         EventBus.emit(AppEvent.ArchiveProgress(p))
                     }
-                }, { value ->
+                }
+                val updatePhase: (String) -> Unit = { value ->
                     phase = value
                     getSystemService(NotificationManager::class.java).notify(ID, notification())
                     EventBus.emit(AppEvent.ArchiveProgress(percent, value))
-                })
-                val created = engine.create(paths, options)
-                result = created
-                message = when {
-                    created.retainedSources.isNotEmpty() -> getString(R.string.archive_some_retained, created.retainedSources.size)
-                    created.deleteRequested -> getString(R.string.archive_deleted_sources)
-                    else -> getString(R.string.archive_verified)
                 }
-                runCatching { FileUtils.scanFiles(this@SafeArchiveService, paths + created.archive.path) }
+                if (editArchive != null) {
+                    val prefix = intent.getStringExtra(EXTRA_ENTRY_PREFIX).orEmpty()
+                    val retained = ZipArchiveEditor({ cancelled.get() }, updatePhase).update(
+                        editArchive, password, prefix, if (deletingEntries) paths else emptyList(),
+                        if (deletingEntries) emptyList() else paths)
+                    result = editArchive
+                    message = when {
+                        deletingEntries -> "已从原压缩包删除所选条目"
+                        retained.isNotEmpty() -> "已更新压缩包，${retained.size}个外部文件仍保留"
+                        else -> "已将所选文件移入压缩包"
+                    }
+                } else {
+                    val format = intent.getStringExtra(EXTRA_FORMAT) ?: "7Z"
+                    val output = intent.getStringExtra(C.EXTRA_DESTINATION_PATH)?.takeIf { it.isNotBlank() }
+                        ?: File(paths.first()).parent ?: throw java.io.IOException("没有输出目录")
+                    val options = SafeArchiveEngine.Options(format,
+                        intent.getStringExtra(C.EXTRA_ARCHIVE_NAME) ?: "Archive", File(output), password,
+                        intent.getLongExtra(C.EXTRA_SPLIT_SIZE, 0), intent.getBooleanExtra(EXTRA_DELETE, false))
+                    val created = SafeArchiveEngine({ cancelled.get() }, updateProgress, updatePhase).create(paths, options)
+                    result = created.archive
+                    message = when {
+                        created.retainedSources.isNotEmpty() -> getString(R.string.archive_some_retained, created.retainedSources.size)
+                        created.deleteRequested -> getString(R.string.archive_deleted_sources)
+                        else -> getString(R.string.archive_verified)
+                    }
+                }
+                result?.let { finished ->
+                    runCatching { FileUtils.scanFiles(this@SafeArchiveService,
+                        if (deletingEntries) listOf(finished.path) else paths + finished.path) }
+                }
             } catch (e: Exception) {
                 result = null
                 message = if (cancelled.get() || e is java.util.concurrent.CancellationException)
@@ -108,9 +127,10 @@ class SafeArchiveService : Service() {
                 running = false
                 // Main-thread handoff prevents a new start from being stopped by this job.
                 val created = result
-                if (created != null) EventBus.emit(AppEvent.ArchiveComplete(created.archive.parent, message))
+                if (created != null && editArchive != null) EventBus.emit(AppEvent.ArchiveEdited(created.path, message))
+                else if (created != null) EventBus.emit(AppEvent.ArchiveComplete(created.parent, message))
                 else EventBus.emit(AppEvent.ArchiveError(message))
-                runCatching { showResult(created?.archive?.name ?: getString(R.string.error), message, created?.archive?.parent) }
+                runCatching { showResult(created?.name ?: getString(R.string.error), message, created?.parent) }
                 stopSelf() // Includes rejected duplicate start IDs; there is no other accepted job.
             }
         }
@@ -132,6 +152,8 @@ class SafeArchiveService : Service() {
     companion object {
         const val EXTRA_FORMAT = "safe_archive_format"
         const val EXTRA_DELETE = "safe_delete_sources"
+        const val EXTRA_REMOVE_ENTRIES = "safe_remove_archive_entries"
+        const val EXTRA_ENTRY_PREFIX = "safe_archive_entry_prefix"
         private const val CHANNEL = "safe_archive"
         private const val ID = 71
     }

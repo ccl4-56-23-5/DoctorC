@@ -17,7 +17,7 @@ object ActiveOperation {
         when(event){
             is AppEvent.ArchiveProgress->{progress=event.progress;phase=event.phase?:"正在处理 $progress%"}
             is AppEvent.ExtractionProgress->{progress=event.progress;phase="正在解压 $progress%"}
-            is AppEvent.ArchiveComplete,is AppEvent.ExtractionComplete,is AppEvent.ArchiveError,is AppEvent.ExtractionError,
+            is AppEvent.ArchiveComplete,is AppEvent.ArchiveEdited,is AppEvent.ExtractionComplete,is AppEvent.ArchiveError,is AppEvent.ExtractionError,
             is AppEvent.PhotoTimeSyncComplete->{running=false;progress=0;phase=""}
             is AppEvent.RenameComplete,AppEvent.LanFilesReceived->Unit
         }

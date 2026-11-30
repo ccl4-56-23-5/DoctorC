@@ -66,6 +66,75 @@ class Extraction111Test {
         val result = SafeExtractionEngine().extract(input, output, selected = listOf("selected"))
         assertEquals("B", File(result, "selected/deep/b.txt").readText()); assertFalse(File(result, "other.txt").exists())
     }
+    @Test fun currentExtractionKeepsOriginalAndDoesNotCreateAWrapper() {
+        val input = zip(entries = listOf("a.txt" to "A".toByteArray(), "nested/b.txt" to "B".toByteArray()))
+        val result = SafeExtractionEngine().extract(input, output, mode = ExtractionMode.CURRENT)
+        assertEquals(output.canonicalFile, result)
+        assertEquals("A", File(output, "a.txt").readText())
+        assertEquals("B", File(output, "nested/b.txt").readText())
+        assertFalse(File(output, "sample").exists())
+        assertTrue(input.isFile)
+    }
+    @Test fun currentExtractionLeavesExistingFilesAndPublishesNothingOnCollision() {
+        val input = zip(entries = listOf("new.txt" to "new".toByteArray(), "keep.txt" to "replace".toByteArray()))
+        File(output, "keep.txt").writeText("keep")
+        assertTrue(runCatching { SafeExtractionEngine().extract(input, output, mode = ExtractionMode.CURRENT) }.isFailure)
+        assertEquals(listOf("keep.txt"), output.list()!!.toList())
+        assertEquals("keep", File(output, "keep.txt").readText())
+        assertTrue(input.isFile)
+    }
+    @Test fun smartExtractionDeletesOnlyAfterPublishingTheExactNamedFolder() {
+        val input = zip(entries = listOf("first.txt" to "data".toByteArray(), "nested/b.txt" to "B".toByteArray()))
+        val occupied = File(output, "sample").apply { mkdir() }
+        assertTrue(runCatching { SafeExtractionEngine().extract(input, output, mode = ExtractionMode.SMART) }.isFailure)
+        assertTrue(input.isFile)
+        assertEquals(listOf("sample"), output.list()!!.toList())
+        assertTrue(occupied.delete())
+        val result = SafeExtractionEngine().extract(input, output, mode = ExtractionMode.SMART)
+        assertEquals(occupied.canonicalFile, result)
+        assertEquals("B", File(result, "nested/b.txt").readText())
+        assertFalse(input.exists())
+    }
+    @Test fun zipPreviewEditsOriginalAndMovesOnlyVerifiedSources() {
+        val input = zip(entries = listOf("nested/keep.txt" to "keep".toByteArray(), "nested/drop.txt" to "drop".toByteArray()))
+        val moved = File(root, "added.txt").apply { writeText("added") }
+        val duplicate = File(root, "keep.txt").apply { writeText("outside") }
+        val edit = ZipArchiveEditor({ false }) {}
+        val unchanged = input.readBytes()
+        assertTrue(runCatching { edit.update(input, null, "nested/", emptyList(), listOf(duplicate.path)) }.isFailure)
+        assertArrayEquals(unchanged, input.readBytes())
+        assertTrue(duplicate.isFile)
+        assertEquals(emptyList<String>(), edit.update(input, null, "", listOf("nested/drop.txt"), emptyList()))
+        assertEquals(emptyList<String>(), edit.update(input, null, "nested/", emptyList(), listOf(moved.path)))
+        assertTrue(input.isFile)
+        assertFalse(moved.exists())
+        assertEquals(listOf("sample.zip"), root.list()!!.filter { it.endsWith(".zip") })
+        ZipFile(input).use { archive ->
+            assertEquals(setOf("nested/keep.txt", "nested/added.txt"), archive.entries().toList().map { it.name }.toSet())
+            assertEquals("added", archive.getInputStream(archive.getEntry("nested/added.txt")).bufferedReader().use { it.readText() })
+        }
+        edit.update(input, null, "", listOf("nested"), emptyList())
+        assertTrue(input.isFile)
+        assertEquals(emptyList<SafeExtractionEngine.Item>(), SafeExtractionEngine().list(input))
+    }
+    @Test fun encryptedZipEditChecksPasswordAndEncryptsAddedFiles() {
+        val original = File(root, "original.txt").apply { writeText("old") }
+        val added = File(root, "added.txt").apply { writeText("new") }
+        val file = SafeArchiveEngine().create(listOf(original.path),
+            SafeArchiveEngine.Options("ZIP", "encrypted", output, "test password")).archive
+        val edit = ZipArchiveEditor({ false }) {}
+        val unchanged = file.readBytes()
+        assertTrue(runCatching { edit.update(file, "wrong", "", emptyList(), listOf(added.path)) }.isFailure)
+        assertArrayEquals(unchanged, file.readBytes())
+        assertTrue(added.isFile)
+        edit.update(file, "test password", "", emptyList(), listOf(added.path))
+        assertFalse(added.exists())
+        net.lingala.zip4j.ZipFile(file, "test password".toCharArray()).use { archive ->
+            assertTrue(archive.getFileHeader("added.txt").isEncrypted)
+        }
+        val result = SafeExtractionEngine().extract(file, root, "test password")
+        assertEquals("new", File(result, "added.txt").readText())
+    }
     @Test fun missingSelectionDoesNotReportAnEmptySuccess() {
         val input = zip(entries = listOf("a.txt" to "A".toByteArray()))
         failExtraction(input, selected = listOf("missing"))
@@ -189,10 +258,13 @@ class Extraction111Test {
     }
     @Test fun cancellationDuringPayloadRemovesOwnedPartialFiles() {
         val src = zip(entries = listOf("large.bin" to ByteArray(2 * 1024 * 1024)), stored = true)
-        var calls = 0
-        val failed = runCatching { SafeExtractionEngine({ ++calls > 12 }).extract(src, output) }
-        assertTrue(failed.exceptionOrNull().toString(), failed.exceptionOrNull() is CancellationException)
-        noOutput(); assertTrue(src.exists())
+        for (mode in ExtractionMode.entries) {
+            var calls = 0
+            val failed = runCatching { SafeExtractionEngine({ ++calls > 12 }).extract(src, output, mode = mode) }
+            assertTrue(failed.exceptionOrNull().toString(), failed.exceptionOrNull() is CancellationException)
+            noOutput()
+            assertTrue(src.exists())
+        }
     }
     @Test fun actualForegroundServiceClosesItsJobAndPreservesApplicationFiles() = runBlocking {
         ActivityScenario.launch(MainActivity::class.java).use {
@@ -210,8 +282,9 @@ class Extraction111Test {
     }
     @Test fun cancelBroadcastWaitsForCleanupAndEmitsATerminalEvent() = runBlocking {
         ActivityScenario.launch(MainActivity::class.java).use {
-            val payload = ByteArray(8 * 1024 * 1024)
-            val src = zip("cancel.zip", (1..4).map { "file$it.bin" to payload }, stored = true)
+            val payload = ByteArray(4 * 1024 * 1024)
+            // The test needs the decoder to stay active while the broadcast travels through the main looper.
+            val src = zip("cancel.zip", (1..64).map { "file$it.bin" to payload }, stored = true)
             val dao = FileOperationsDao(context); val job = dao.addFilesForJob(listOf(src.path))
             var sent = false
             val event = async(start = CoroutineStart.UNDISPATCHED) { withTimeout(30000) {

@@ -526,6 +526,7 @@ class SearchActivity : FileActionActivity() {
                         refreshResults()
                     }
                     is AppEvent.ExtractionComplete -> refreshResults()
+                    is AppEvent.ArchiveEdited -> refreshResults()
                     is AppEvent.RenameComplete -> {
                         if (event.clearSelection) clearSelection()
                         refreshResults()

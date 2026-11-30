@@ -5,6 +5,7 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -82,6 +83,26 @@ class Navigation113Test {
     private fun expect(page:MainActivity.Page){await("page $page"){
         var actual:Any?=null;scenario!!.onActivity{actual=field(it,"page")};actual==page
     }}
+    private fun windowText(text: String, click: Boolean = false): Boolean {
+        val deadline = SystemClock.uptimeMillis() + 9000
+        while (SystemClock.uptimeMillis() < deadline) {
+            val node = ins.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText(text)
+                ?.firstOrNull { it.isVisibleToUser && it.text?.toString() == text }
+            if (node != null) {
+                if (!click) return true
+                var target: AccessibilityNodeInfo? = node
+                while (target != null && !target.isClickable) target = target.parent
+                if (target?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) return true
+            }
+            SystemClock.sleep(80)
+        }
+        return false
+    }
+    private fun clickArchivePreview() {
+        click("navigation.zip")
+        assertTrue("archive popup preview", windowText("预览", click = true))
+        expect(MainActivity.Page.ARCHIVE)
+    }
     private fun launch(home:Boolean=false){
         val intent=Intent(context,MainActivity::class.java)
         if(!home)intent.setAction(MainActivity.ACTION_OPEN_DIRECTORY).putExtra(MainActivity.EXTRA_DIRECTORY_PATH,root.path)
@@ -108,7 +129,7 @@ class Navigation113Test {
         }
     }
     @Test fun previewBackAndTabChangesStayInRealFileBrowser(){
-        launch();click("navigation.zip");expect(MainActivity.Page.ARCHIVE)
+        launch();clickArchivePreview()
         click("folder")
         await("inner archive folder"){
             var prefix:Any?=null;scenario!!.onActivity{prefix=field(it,"archivePrefix")};prefix=="folder/"
@@ -119,7 +140,7 @@ class Navigation113Test {
     }
     @Test fun previewsOpenedFromArchivePickerCannotReplaceTheFileBrowser(){
         launch(true);click("解压文件");expect(MainActivity.Page.CATEGORY)
-        scenario!!.onActivity{invoke(it,"openArchive",archive,null)};expect(MainActivity.Page.ARCHIVE)
+        scenario!!.onActivity{invoke(it,"openArchive",archive,null,false)};expect(MainActivity.Page.ARCHIVE)
         scenario!!.onActivity{invoke(it,"switchTab",0)};expect(MainActivity.Page.ARCHIVES)
         click(description="文件");expect(MainActivity.Page.HUB)
         scenario!!.onActivity{assertNull(field(it,"archive"));assertTrue((field(it,"entries") as List<*>).isEmpty())}
@@ -128,18 +149,18 @@ class Navigation113Test {
         val large=File(root,"many.zip")
         ZipOutputStream(large.outputStream()).use{zip->repeat(5000){i->zip.putNextEntry(ZipEntry("folder/item-$i.txt"));zip.write(i);zip.closeEntry()}}
         launch()
-        scenario!!.onActivity{invoke(it,"openArchive",large,null)}
+        scenario!!.onActivity{invoke(it,"openArchive",large,null,false)}
         SystemClock.sleep(15)
         scenario!!.onActivity{invoke(it,"switchTab",0);invoke(it,"switchTab",1)}
         expectRealDirectory();SystemClock.sleep(450);expectRealDirectory()
     }
     @Test fun recreatingPreviewRestoresARecoverableSourcePage(){
-        launch();click("navigation.zip");expect(MainActivity.Page.ARCHIVE)
+        launch();clickArchivePreview()
         scenario!!.recreate();expectRealDirectory()
         click(description="压缩");click(description="文件");expectRealDirectory()
     }
     @Test fun anOldPreviewOriginCannotRestoreAnArchiveWithoutItsFile(){
-        launch();click("navigation.zip");expect(MainActivity.Page.ARCHIVE)
+        launch();clickArchivePreview()
         // A notification/intent may open an output directory while the preview is still live.
         scenario!!.onActivity{it.openDirectory(root)};expect(MainActivity.Page.DIRECTORY)
         click(description="压缩");click(description="文件");expectRealDirectory()
@@ -147,5 +168,37 @@ class Navigation113Test {
         expect(MainActivity.Page.DIRECTORY)
         scenario!!.onActivity{it.onBackPressed()};expect(MainActivity.Page.HUB)
         click(description="压缩");click(description="文件");expect(MainActivity.Page.HUB)
+    }
+    @Test fun homeDisplaysSavedBookmarkAndHidesTheSectionWhenEmpty() {
+        prefs.edit().remove("directory_bookmarks").commit()
+        launch(true)
+        await("home storage") {
+            var titles = emptyList<String>()
+            scenario!!.onActivity { titles = all(it.recycler).filterIsInstance<TextView>().map { row -> row.text.toString() } }
+            assertFalse(titles.contains("书签路径"))
+            titles.contains("内部存储")
+        }
+        prefs.edit().putStringSet("directory_bookmarks", setOf(root.path)).commit()
+        scenario!!.onActivity { invoke(it, "loadPage") }
+        click(root.name)
+        expectRealDirectory()
+    }
+    @Test fun archiveMenuOpensTextAndCanExtractFromPreviewToCurrentPath() {
+        launch()
+        click("navigation.zip")
+        assertTrue(windowText("解压到当前路径"))
+        assertTrue(windowText("智能解压"))
+        assertTrue(windowText("预览", click = true))
+        expect(MainActivity.Page.ARCHIVE)
+        click("top.txt")
+        assertTrue(windowText("archive payload"))
+        ins.uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+        SystemClock.sleep(380)
+        click(description = "全部解压")
+        assertTrue(windowText("解压到当前路径", click = true))
+        await("direct extraction") {
+            archive.isFile && File(root, "folder/inner.txt").isFile && File(root, "top.txt").isFile
+        }
+        assertFalse(File(root, "navigation").exists())
     }
 }

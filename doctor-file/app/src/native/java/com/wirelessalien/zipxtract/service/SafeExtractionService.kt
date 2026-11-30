@@ -57,6 +57,7 @@ class SafeExtractionService : Service() {
         val destination = intent.getStringExtra(C.EXTRA_DESTINATION_PATH)
         val password = intent.getStringExtra(C.EXTRA_PASSWORD)
         val selected = intent.getStringArrayListExtra(C.EXTRA_ITEMS_TO_EXTRACT)?.toList()
+        val mode = intent.getStringExtra(EXTRA_MODE)?.let(ExtractionMode::valueOf) ?: ExtractionMode.FOLDER
         running = true; cancelled.set(false); percent = 0
         if (!ActiveOperation.busy()) ActiveOperation.start("解压文件", "")
         scope.launch {
@@ -64,13 +65,16 @@ class SafeExtractionService : Service() {
             val lock = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ZipDoctorC:Extract")
             var output: File? = null
             var message: String? = null
+            var source: File? = null
+            var passwordRequired = false
             try {
                 lock.acquire(60 * 60 * 1000L)
                 val files = dao.getFilesForJob(job)
                 if (files.size != 1) throw IOException("每次解压需要一个压缩包入口")
-                val source = File(files.single())
-                val parent = destination?.let(::File) ?: if (FileUtils.isInternalPath(this@SafeExtractionService, source.path))
-                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS) else source.parentFile!!
+                val archive = File(files.single())
+                source = archive
+                val parent = destination?.let(::File) ?: if (FileUtils.isInternalPath(this@SafeExtractionService, archive.path))
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS) else archive.parentFile!!
                 output = SafeExtractionEngine({ cancelled.get() }) { value ->
                     percent = value
                     val now = SystemClock.elapsedRealtime()
@@ -79,9 +83,10 @@ class SafeExtractionService : Service() {
                         getSystemService(NotificationManager::class.java).notify(ID, notification())
                         EventBus.emit(AppEvent.ExtractionProgress(value))
                     }
-                }.extract(source, parent, password, selected)
-                runCatching { FileUtils.scanFiles(this@SafeExtractionService, listOf(output.path)) }
+                }.extract(archive, parent, password, selected, mode)
+                runCatching { FileUtils.scanFiles(this@SafeExtractionService, listOf(output.path, archive.path)) }
             } catch (e: Exception) {
+                passwordRequired = !cancelled.get() && SafeExtractionEngine.needsPassword(e)
                 message = if (cancelled.get() || e is java.util.concurrent.CancellationException) "解压已取消，原压缩包保留"
                     else e.message ?: "解压失败，请检查压缩包、密码和可用空间"
             } finally {
@@ -90,8 +95,9 @@ class SafeExtractionService : Service() {
                 running = false; stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(startId)
             }
             val result = output
-            if (result != null && message == null) EventBus.emit(AppEvent.ExtractionComplete(result.path))
-            else EventBus.emit(AppEvent.ExtractionError(message ?: "解压未完成"))
+            if (result != null && message == null)
+                EventBus.emit(AppEvent.ExtractionComplete(result.path, source?.path?.takeIf { mode == ExtractionMode.SMART }))
+            else EventBus.emit(AppEvent.ExtractionError(message ?: "解压未完成", source?.path, passwordRequired))
             val open = Intent(this@SafeExtractionService, MainActivity::class.java).apply {
                 action = MainActivity.ACTION_OPEN_DIRECTORY; putExtra(MainActivity.EXTRA_DIRECTORY_PATH, result?.path)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -105,5 +111,9 @@ class SafeExtractionService : Service() {
         return START_NOT_STICKY
     }
     override fun onDestroy() { cancelled.set(true); scope.cancel(); unregisterReceiver(receiver); super.onDestroy() }
-    companion object { private const val CHANNEL = "safe_extract"; private const val ID = 181 }
+    companion object {
+        const val EXTRA_MODE = "safe_extraction_mode"
+        private const val CHANNEL = "safe_extract"
+        private const val ID = 181
+    }
 }

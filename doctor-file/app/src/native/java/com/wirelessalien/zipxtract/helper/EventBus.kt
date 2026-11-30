@@ -24,10 +24,12 @@ import kotlinx.coroutines.flow.asSharedFlow
 
 sealed class AppEvent {
     data class ExtractionProgress(val progress: Int) : AppEvent()
-    data class ExtractionComplete(val dirPath: String) : AppEvent()
-    data class ExtractionError(val errorMessage: String) : AppEvent()
+    data class ExtractionComplete(val dirPath: String, val removedArchivePath: String? = null) : AppEvent()
+    data class ExtractionError(val errorMessage: String, val archivePath: String? = null,
+                               val passwordRequired: Boolean = false) : AppEvent()
     data class ArchiveProgress(val progress: Int, val phase: String? = null) : AppEvent()
     data class ArchiveComplete(val dirPath: String?, val message: String? = null) : AppEvent()
+    data class ArchiveEdited(val archivePath: String, val message: String) : AppEvent()
     data class ArchiveError(val errorMessage: String?) : AppEvent()
     /** Process-local filesystem refresh; completion may outlive its originating Activity. */
     data class RenameComplete(val clearSelection: Boolean) : AppEvent()

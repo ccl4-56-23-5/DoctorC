@@ -9,6 +9,10 @@ import java.io.*
 import java.nio.ByteBuffer
 import java.util.Date
 import java.util.concurrent.CancellationException
+import android.system.Os
+import android.system.OsConstants
+
+enum class ExtractionMode { FOLDER, CURRENT, SMART }
 
 /** Existing codecs, one bounded output pipeline. Failure/cancel never publishes a success directory. */
 class SafeExtractionEngine(private val cancelled: () -> Boolean = { false }, private val progress: (Int) -> Unit = {}) {
@@ -60,15 +64,20 @@ class SafeExtractionEngine(private val cancelled: () -> Boolean = { false }, pri
             } finally { archive.close() }
         } finally { volumes.close() }
     }
-    fun extract(source: File, parent: File, password: String? = null, selected: List<String>? = null): File {
+    fun extract(source: File, parent: File, password: String? = null, selected: List<String>? = null,
+                mode: ExtractionMode = ExtractionMode.FOLDER): File {
         check()
         val file = firstVolume(source)
         if (!file.isFile || !file.canRead() || ArchiveSafety.isLink(file)) throw IOException("压缩包不可读取或为链接")
-        val stem = outputStem(file.name)
+        val stem = outputStem(file.name).takeUnless { it == "." || it == ".." } ?: "解压文件"
+        val original = if (mode == ExtractionMode.SMART) {
+            if (selected != null || isMultipart(source)) throw IOException("智能解压仅适用于完整的单卷压缩包")
+            ArchiveFileState.read(file)
+        } else null
         fun attempt(decoder: (ExtractionOutput) -> Unit): File = ExtractionOutput(parent, stem, selected, ::check).use { out ->
-            decoder(out); check(); out.finish()
+            decoder(out); check(); out.finish(mode)
         }
-        return when {
+        val output = when {
             file.extension.equals("zip", true) -> attempt { zip(file, password, it) }
             file.extension.lowercase(java.util.Locale.ROOT) in filters -> attempt { libarchive(file, password, it) }
             else -> {
@@ -81,6 +90,12 @@ class SafeExtractionEngine(private val cancelled: () -> Boolean = { false }, pri
                 }
             }
         }
+        if (original != null) {
+            check()
+            if (ArchiveFileState.read(file) != original || !file.delete())
+                throw IOException("内容已解压到 ${output.name}，原压缩包未能删除")
+        }
+        return output
     }
     private fun zip(file: File, password: String?, out: ExtractionOutput) {
         ZipFile(file, password?.toCharArray()).use { zip ->
@@ -193,6 +208,20 @@ class SafeExtractionEngine(private val cancelled: () -> Boolean = { false }, pri
     }
     private fun causes(error: Throwable): List<Throwable> = generateSequence(error) { it.cause }.take(20).toList()
     companion object {
+        fun needsPassword(error: Throwable): Boolean = generateSequence(error) { it.cause }.take(20).any {
+            val message = it.message.orEmpty()
+            message.contains("password", true) || message.contains("密码")
+        }
+
+        fun isMultipart(source: File): Boolean {
+            val file = firstVolume(source)
+            if (file != source || file.name.matches(Regex("(?i).*\\.(?:(?:7z|zip)\\.\\d+|[zr]\\d+|part\\d+\\.rar)$"))) return true
+            if (file.extension.equals("zip", true)) return ZipFile(file).use { it.isSplitArchive }
+            if (!file.extension.equals("rar", true)) return false
+            val part = Regex(Regex.escape(file.nameWithoutExtension) + "\\.r\\d+", RegexOption.IGNORE_CASE)
+            return file.parentFile?.list()?.any { part.matches(it) } == true
+        }
+
         fun outputStem(name: String): String = name.replace(Regex("(?i)\\.(tar\\.(gz|bz2|xz|zst|zstd|lzma|lz4)|7z\\.\\d+|zip\\.\\d+|part\\d+\\.rar|[a-z0-9]+)$"), "").ifBlank { "解压文件" }
         fun firstVolume(file: File): File {
             val name = file.name
@@ -271,5 +300,17 @@ class SafeExtractionEngine(private val cancelled: () -> Boolean = { false }, pri
             position += count; return count
         }
         override fun close() { files.forEach { it.close() } }
+    }
+}
+
+/** Detect changes and path replacement between reading and publishing an archive. */
+internal data class ArchiveFileState(val device: Long, val inode: Long, val size: Long,
+                                     val modified: Long, val changed: Long) {
+    companion object {
+        fun read(file: File): ArchiveFileState {
+            val stat = Os.lstat(file.path)
+            if (!OsConstants.S_ISREG(stat.st_mode)) throw IOException("压缩包不可读取或为链接")
+            return ArchiveFileState(stat.st_dev, stat.st_ino, stat.st_size, file.lastModified(), stat.st_ctime)
+        }
     }
 }

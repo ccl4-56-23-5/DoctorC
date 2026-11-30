@@ -36,11 +36,8 @@ import eightbitlab.com.blurview.BlurTarget
 import eightbitlab.com.blurview.BlurView
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collect
-import net.lingala.zip4j.ZipFile
-import net.sf.sevenzipjbinding.SevenZip
-import net.sf.sevenzipjbinding.impl.RandomAccessFileInStream
 import java.io.File
-import java.io.RandomAccessFile
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -89,6 +86,10 @@ class MainActivity:FileActionActivity(){
     private var archive:File?=null
     private var archivePrefix=""
     private var archivePassword:String?=null
+    private var archiveEditable = false
+    private var archiveEntryJob: Job? = null
+    private data class QuickExtraction(val archive: File, val mode: ExtractionMode)
+    private var quickExtraction: QuickExtraction? = null
     private val selected=linkedSetOf<String>()
     private val selectedEntries=linkedSetOf<String>()
     private lateinit var dragSelection:DragSelectionController
@@ -111,7 +112,7 @@ class MainActivity:FileActionActivity(){
     private var categorySections=emptyList<CategorySection>()
     private val collapsedGroups=mutableSetOf<String>()
     private fun routeKey()="$page|${if(page==Page.DIRECTORY)directory.path else if(page==Page.CATEGORY)category else ""}|${if(page==Page.ARCHIVE)"${archive?.path}|$archivePrefix" else ""}"
-    private fun itemKey(item:Item):String=when{item.file!=null->"file:${item.file.path}";item.entry!=null->"entry:${item.entry}";item.kind=="date"->"date:${item.groupKey}";else->"${item.kind}:${item.title}"}
+    private fun itemKey(item:Item):String=when{item.file!=null->"file:${item.file.path}";item.entry!=null->"entry:${item.entry}";item.kind in listOf("date","bookmark")->"${item.kind}:${item.groupKey}";else->"${item.kind}:${item.title}"}
     private fun captureViewport():ViewportAnchor?{
         if(!::recycler.isInitialized||listItems.isEmpty())return null
         val manager=recycler.layoutManager as? LinearLayoutManager?:return null
@@ -141,7 +142,7 @@ class MainActivity:FileActionActivity(){
                 spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
                     override fun getSpanSize(position: Int): Int {
                         val item = listItems.getOrNull(position)
-                        return if (item?.kind == "media" || (wideArchives() && item?.file != null)) 1 else spanCount
+                        return if (item?.kind == "media" || (wideArchives() && item?.kind == "bookmark")) 1 else spanCount
                     }
                 }
             }
@@ -187,7 +188,11 @@ class MainActivity:FileActionActivity(){
         Page.ARCHIVE->archiveReturn?.let{if(it.page==Page.CATEGORY)categoryReturn else it}?.takeIf{it.isFileBrowser()}
         else->null
     }
-    private fun clearArchivePreview(){archive=null;archivePassword=null;archivePrefix="";entries=emptyList();archiveReturn=null;selectedEntries.clear()}
+    private fun clearArchivePreview(){
+        archiveEntryJob?.cancel()
+        archive=null;archivePassword=null;archivePrefix="";entries=emptyList();archiveReturn=null
+        archiveEditable=false;selectedEntries.clear()
+    }
     private fun switchTab(index:Int){
         if(index==tabIndex()&&(page==Page.ARCHIVES||page in listOf(Page.HUB,Page.DIRECTORY))){settleDock(index.toFloat());return}
         motionDirection=if(index==1)1 else -1
@@ -424,7 +429,7 @@ class MainActivity:FileActionActivity(){
         box.addView(label(if(selectionCount()>0)"已选 ${selectionCount()} 项"else title(),35f,colors.text,false).apply{id=R.id.native_large_title;maxLines=2;ellipsize=TextUtils.TruncateAt.MIDDLE},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(13);bottomMargin=dp(16)})
         when(page){
             Page.DIRECTORY->box.addView(breadcrumbs(directory),LinearLayout.LayoutParams(-1,dp(40)))
-            Page.ARCHIVE->box.addView(label(if(archivePrefix.isEmpty())"压缩包内容 · 只读预览"else archivePrefix,13f,colors.secondary).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.MIDDLE},LinearLayout.LayoutParams(-1,dp(28)))
+            Page.ARCHIVE->box.addView(label(archivePrefix.ifEmpty { if (archiveEditable) "压缩包内容" else "压缩包内容 · 只读预览" },13f,colors.secondary).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.MIDDLE},LinearLayout.LayoutParams(-1,dp(28)))
 
             else->{}
         }
@@ -476,11 +481,13 @@ class MainActivity:FileActionActivity(){
         // Header scrolling never owns dock geometry, selector scale or material.
     }
     /** One owner for dock bounds. No layout transitions are allowed inside a BlurView. */
+    private fun archiveDockActionCount() = if (archiveEditable) 2 else 1
+
     private fun applyDockGeometry(){
         if(!::searchDock.isInitialized)return
         val normal=selectionCount()==0&&page!=Page.ARCHIVE
         val available=(dockHost.width.takeIf{it>0}?:resources.displayMetrics.widthPixels)-dockHost.paddingLeft-dockHost.paddingRight
-        val actions=if(page==Page.ARCHIVE)if(selectionCount()>0)1 else 2 else 6
+        val actions=if(page==Page.ARCHIVE) archiveDockActionCount() else 6
         val metrics=DockGeometry.calculate(available,resources.displayMetrics.density,resources.configuration.fontScale,
             if(normal)DockGeometry.Mode.TABS else DockGeometry.Mode.ACTIONS,actions,root.paddingBottom)
         dockGeometry=metrics
@@ -576,7 +583,7 @@ class MainActivity:FileActionActivity(){
         dock.dragEnabled=selectionCount()==0&&page!=Page.ARCHIVE
         dock.selectedIndex=tabIndex()
         if(!dockDragging&&!dockHolding)settleDock(tabIndex().toFloat())
-        val mode=when{selectionCount()>0&&page==Page.ARCHIVE->"archive-selection";selectionCount()>0->"selection";page==Page.ARCHIVE->"archive";else->"tabs"}
+        val mode=when{selectionCount()>0&&page==Page.ARCHIVE->"archive-selection-$archiveEditable";selectionCount()>0->"selection";page==Page.ARCHIVE->"archive-$archiveEditable";else->"tabs"}
         val changed = mode != dockMode
         if (changed) {
             val selectionToggle = (dockMode == "tabs" && mode == "selection") ||
@@ -587,7 +594,10 @@ class MainActivity:FileActionActivity(){
         if (!changed) return
         dockMode=mode;dockContent.removeAllViews()
         if(selectionCount()>0){
-            if(page==Page.ARCHIVE)addDock("extract","解压所选"){startExtraction(archive!!,archivePassword,selectedEntries.toList())}
+            if(page==Page.ARCHIVE){
+                addDock("extract","解压所选"){archive?.let { startExtraction(it, archivePassword, selectedEntries.toList()) }}
+                if (archiveEditable) addDock("delete", "删除所选") { deleteArchiveEntries() }
+            }
             else {
                 addDock("archive","压缩"){showCreate(selected.toList())}
                 addDock("copy","复制"){fileOperation("copy")}
@@ -596,7 +606,10 @@ class MainActivity:FileActionActivity(){
                 addDock("transfer","传输"){showLanSend(selected.map(::File))}
                 addDock("more","更多"){selectionMenu()}
             }
-        }else if(page==Page.ARCHIVE){addDock("extract","全部解压"){showExtract(archive!!)};addDock("more","更多"){archive?.let{fileMenu(it)}}}
+        }else if(page==Page.ARCHIVE){
+            addDock("extract","全部解压"){archive?.let { showArchiveActions(it, preview = false) }}
+            if (archiveEditable) addDock("newfolder", "添加文件") { addArchiveFiles() }
+        }
         else {
             addDock("archive","压缩"){switchTab(0)}
             addDock("folder","文件"){switchTab(1)}
@@ -630,7 +643,7 @@ class MainActivity:FileActionActivity(){
         if(label.maxLines!=1)label.maxLines=1
         // Measure the base size without resetting the live TextView on every layout.
         // Five actions must retain their full labels at 320dp / larger system fonts.
-        val actionCount=if(page==Page.ARCHIVE)if(selectionCount()>0)1 else 2 else if(selectionCount()>0)5 else 2
+        val actionCount=if(page==Page.ARCHIVE)archiveDockActionCount() else if(selectionCount()>0)5 else 2
         val cellWidth=(metrics.capsule.width-2*metrics.selectorInset)/actionCount
         val room=(cellWidth-item.paddingLeft-item.paddingRight).coerceAtLeast(1).toFloat()
         val baseSize=android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,metrics.labelSp,resources.displayMetrics)
@@ -767,7 +780,7 @@ class MainActivity:FileActionActivity(){
         preparePageMotion();loading?.cancel()
         val ticket=++loadGeneration;val requestedRoute=routeKey()
         val prefix=mutableListOf(Item("",kind="header"))
-        if(page==Page.ARCHIVES){prefix+=Item("",kind="homeActions");prefix+=Item("最近的压缩包",kind="section")}
+        if(page==Page.ARCHIVES)prefix+=Item("",kind="homeActions")
         fun publish(rows:List<Item>,restore:Boolean=true){
             if(ticket!=loadGeneration||requestedRoute!=routeKey())return
             dragSelection.cancelGesture()
@@ -782,6 +795,25 @@ class MainActivity:FileActionActivity(){
             publish(listOf(Item("允许访问内部存储","在系统中开启文件访问后，即可浏览本机文件和可用的 Android 文件夹。","phone",action={askStorage()},kind="permission")));return
         }
         when(page){
+            Page.ARCHIVES -> {
+                val saved = bookmarkedPaths().sorted()
+                loading = scope.launch {
+                    val rows = withContext(Dispatchers.IO) {
+                        buildList {
+                            if (saved.isNotEmpty()) add(Item("书签路径", kind = "section"))
+                            for (path in saved) {
+                                val folder = File(path)
+                                val visible = displayPath(folder)
+                                add(Item(folder.name.takeUnless { folder == Environment.getExternalStorageDirectory() } ?: visible,
+                                    visible, "folder", action = { openDirectory(folder) }, kind = "bookmark",
+                                    directory = true, groupKey = path))
+                            }
+                            add(storageItem())
+                        }
+                    }
+                    publish(rows)
+                }
+            }
             Page.HUB->{listItems.clear();listItems.addAll(prefix);buildHub();refreshViews()}
             Page.ARCHIVE->renderArchive()
             Page.DIRECTORY->{
@@ -795,7 +827,7 @@ class MainActivity:FileActionActivity(){
             }
             Page.FAVORITES->{val paths=prefs.getStringSet("favorites",emptySet())!!.toList();loading=scope.launch{val rows=withContext(Dispatchers.IO){paths.map{File(it)}.filter{it.exists()}.map{fileItem(it)}};publish(if(rows.isEmpty())listOf(Item("还没有收藏","在文件的更多菜单中添加收藏。",kind="empty"))else rows)}}
             else->{
-                val wanted=if(page==Page.ARCHIVES)"压缩包"else if(page==Page.RECENT)"最近"else category
+                val wanted=if(page==Page.RECENT)"最近"else category
                 val search=query;val categoryPage=page==Page.CATEGORY
                 val recent=prefs.getStringSet("recent",emptySet())!!.toList()
                 val roots=storageRoots();val hidden=prefs.getBoolean("hidden",false)
@@ -821,7 +853,6 @@ class MainActivity:FileActionActivity(){
                         if(items.isEmpty())items+=Item(if(!batch.complete)"正在查找文件…"else if(wanted=="压缩包")"还没有发现压缩包"else"没有找到文件",if(batch.complete)"可到“文件”中浏览本机目录。"else"",kind="empty")
                         else if(!batch.complete)items+=Item("正在查找更多文件…",kind="empty")
                         if(wanted=="最近"&&batch.complete&&batch.entries.size>=200)items+=Item("显示最近200个文件","其余文件可通过分类或目录查看。",kind="empty")
-                        if(page==Page.ARCHIVES)items+=storageItem()
                         publish(items,batch.complete||restoredScroll==null)
                     }
                 }
@@ -884,7 +915,7 @@ class MainActivity:FileActionActivity(){
     }
     private fun fileClick(f:File){
         if(selected.isNotEmpty()){toggleFile(f);return}
-        if(f.isDirectory)openDirectory(f)else{rememberRecent(f);if(isArchive(f)){if(Regex(".*\\.(7z\\.\\d+|zip\\.\\d+|[zr]\\d+)$",RegexOption.IGNORE_CASE).matches(f.name))showExtract(f)else openArchive(f)}else openFile(f)}
+        if(f.isDirectory)openDirectory(f)else{rememberRecent(f);if(isArchive(f))showArchiveActions(f)else openFile(f)}
     }
     private fun toggleFile(f:File){if(!selected.add(f.path))selected.remove(f.path);refreshViews()}
     private fun rememberRecent(f:File){val recent=prefs.getStringSet("recent",emptySet())!!.toMutableSet();recent.add(f.path);if(recent.size>300)recent.remove(recent.first());prefs.edit().putStringSet("recent",recent).apply()}
@@ -914,21 +945,154 @@ class MainActivity:FileActionActivity(){
         }catch(e:CancellationException){throw e}
         catch(_:Exception){notice(if(fileMimeType(f)==APK_MIME) "无法打开系统安装器，请检查 APK 与安装权限" else "没有找到可打开此文件的应用")}
     }}
-    private fun openArchive(file:File,password:String?=null){
+
+    private fun showArchiveActions(file: File, preview: Boolean = true) {
+        val actions = mutableListOf<Pair<NativePopups.Row, () -> Unit>>()
+        if (preview) actions += NativePopups.Row("预览") to { openArchive(file) }
+        actions += NativePopups.Row("解压到当前路径", "直接提取内容，保留压缩包") to {
+            startExtraction(file, archivePassword.takeIf { archive == file }, mode = ExtractionMode.CURRENT)
+        }
+        actions += NativePopups.Row("智能解压", "解压到同名文件夹，成功后删除原包") to {
+            if (FileUtils.isInternalPath(this, file.path)) {
+                notice("请从文件浏览打开原压缩包后使用智能解压")
+            } else startExtraction(file, archivePassword.takeIf { archive == file }, mode = ExtractionMode.SMART)
+        }
+        popups.showRows(file.name, actions.map { it.first }) { actions[it].second() }
+    }
+
+    private fun previewArchiveEntry(name: String, password: String? = archivePassword) {
+        val source = archive ?: return
+        if (ActiveOperation.busy() || archiveEntryJob?.isActive == true) {
+            notice("请等待当前任务完成")
+            return
+        }
+        val route = routeKey()
+        archiveEntryJob = scope.launch {
+            val task = currentCoroutineContext()
+            try {
+                val file = withContext(Dispatchers.IO) {
+                    val cache = File(cacheDir, "archive-preview")
+                    if (!cache.isDirectory && !cache.mkdirs()) throw IOException("无法准备预览目录")
+                    val expiration = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+                    cache.listFiles().orEmpty().filter { it.lastModified() < expiration }.forEach { it.deleteRecursively() }
+                    val session = File(cache, UUID.randomUUID().toString())
+                    if (!session.mkdir()) throw IOException("无法准备本次预览")
+                    try {
+                        val output = SafeExtractionEngine({ !task.isActive }).extract(source, session, password, listOf(name))
+                        File(output, name).also {
+                            if (!it.isFile) throw IOException("此条目无法直接预览")
+                        }
+                    } catch (e: Exception) {
+                        session.deleteRecursively()
+                        throw e
+                    }
+                }
+                if (route != routeKey()) return@launch
+                archivePassword = password
+                val mime = fileMimeType(file)
+                when {
+                    previewKind(mime) != null -> startActivity(MediaPreviewIntent.create(this@MainActivity, file, listOf(file)))
+                    mime.startsWith("text/") || mime in setOf("application/json", "application/xml") ||
+                        file.extension.lowercase(Locale.ROOT) in setOf("log", "ini", "md") -> showArchivedText(file)
+                    else -> startActivity(withContext(Dispatchers.IO) {
+                        FileHandoff(this@MainActivity).viewIntent(file, preferMediaStore = false)
+                    })
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (route != routeKey()) return@launch
+                when {
+                    SafeExtractionEngine.needsPassword(e) -> askPassword(source) { previewArchiveEntry(name, it) }
+                    e is ActivityNotFoundException -> notice("没有找到可预览此文件的应用")
+                    else -> errorDialog("无法预览文件", e.message ?: "请检查压缩包")
+                }
+            }
+        }
+    }
+
+    private suspend fun showArchivedText(file: File) {
+        val limit = 1024 * 1024
+        val size = file.length()
+        val content = withContext(Dispatchers.IO) {
+            val bytes = ByteArray(minOf(size, limit.toLong()).toInt())
+            java.io.DataInputStream(file.inputStream()).use { it.readFully(bytes) }
+            bytes.toString(Charsets.UTF_8).removePrefix("\uFEFF")
+        }
+        val dialog = fullDialog(file.name)
+        val scroll = ScrollView(this).apply {
+            addView(label(if (size <= limit) content else "$content\n\n（仅显示前1MB）", 15f).apply {
+                setTextIsSelectable(true)
+                setPadding(dp(22), dp(12), dp(22), dp(18))
+            }, FrameLayout.LayoutParams(-1, -2))
+        }
+        dialog.body.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        sizeDialog(dialog)
+        dialog.dialog.show()
+    }
+
+    private fun addArchiveFiles() {
+        val file = archive?.takeIf { archiveEditable } ?: return
+        if (ActiveOperation.busy()) { notice("请等待当前任务完成"); return }
+        val prefix = archivePrefix
+        val start = file.parentFile ?: Environment.getExternalStorageDirectory()
+        pickArchiveFiles(start, file) { files ->
+            if (page == Page.ARCHIVE && archive == file)
+                editArchive(file, prefix, files.map { it.path }, remove = false)
+        }
+    }
+
+    private fun deleteArchiveEntries() {
+        val file = archive?.takeIf { archiveEditable } ?: return
+        val items = selectedEntries.toList()
+        if (items.isEmpty()) return
+        messagePanel("删除${items.size}个条目？", "所选文件及文件夹内的内容将从原压缩包永久删除。", "删除", true) {
+            if (page == Page.ARCHIVE && archive == file) editArchive(file, "", items, remove = true)
+        }
+    }
+
+    private fun editArchive(file: File, prefix: String, paths: List<String>, remove: Boolean) {
+        if (ActiveOperation.busy()) { notice("请等待当前任务完成"); return }
+        val dao = FileOperationsDao(this)
+        val job = dao.addFilesForJob(paths)
+        ActiveOperation.start("更新压缩包", file.name)
+        try {
+            ContextCompat.startForegroundService(this, Intent(this, SafeArchiveService::class.java).apply {
+                putExtra(S.EXTRA_JOB_ID, job)
+                putExtra(S.EXTRA_ARCHIVE_PATH, file.path)
+                putExtra(S.EXTRA_PASSWORD, archivePassword)
+                putExtra(SafeArchiveService.EXTRA_ENTRY_PREFIX, prefix)
+                putExtra(SafeArchiveService.EXTRA_REMOVE_ENTRIES, remove)
+            })
+        } catch (e: Exception) {
+            dao.deleteFilesForJob(job)
+            EventBus.emit(AppEvent.ArchiveError(e.message))
+        }
+        updateBanner()
+    }
+
+    private fun openArchive(file:File,password:String?=null,refresh:Boolean=false){
         if(ActiveOperation.busy()){notice("请等待当前任务完成");return}
         loading?.cancel()
         val ticket=++loadGeneration;val requestedRoute=routeKey()
         loading=scope.launch{
             val task=currentCoroutineContext()
             try{
-                val found=withContext(Dispatchers.IO){
-                    SafeExtractionEngine({ !task.isActive }).list(file,password).map { Entry(it.name,it.directory,it.size) }
+                val (found, editable)=withContext(Dispatchers.IO){
+                    val detected = SafeExtractionEngine({ !task.isActive }).list(file,password)
+                    val writable = file.extension.equals("zip", true) && !FileUtils.isInternalPath(this@MainActivity, file.path) &&
+                        file.canWrite() && file.parentFile?.canWrite() == true && !SafeExtractionEngine.isMultipart(file)
+                    detected.map { Entry(it.name,it.directory,it.size) } to writable
                 }
                 if(ticket!=loadGeneration||requestedRoute!=routeKey())return@launch
-                if(page!=Page.ARCHIVE)archiveReturn=screen();archive=file;archivePassword=password;archivePrefix="";entries=found;page=Page.ARCHIVE;selectedEntries.clear();selected.clear();renderArchive()
+                if(page!=Page.ARCHIVE)archiveReturn=screen()
+                if (!refresh) archivePrefix = ""
+                archive=file;archivePassword=password;archiveEditable=editable;entries=found
+                page=Page.ARCHIVE;selectedEntries.clear();selected.clear();renderArchive()
             }catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){
                 if(ticket!=loadGeneration||requestedRoute!=routeKey())return@launch
-                if(password==null&&(e.message.orEmpty().contains("password",true)||e.message.orEmpty().contains("密码")))askPassword(file){openArchive(file,it)}else errorDialog("无法预览压缩包",e.message?:"请检查密码或尝试解压")
+                if (SafeExtractionEngine.needsPassword(e)) askPassword(file) { openArchive(file, it, refresh) }
+                else errorDialog("无法预览压缩包",e.message?:"请检查密码或尝试解压")
             }
         }
     }
@@ -967,20 +1131,43 @@ class MainActivity:FileActionActivity(){
         val button=primary("开始解压"){dialog.dialog.dismiss();startExtraction(file,password.text.toString().ifEmpty{null},null,destination)}
         dialog.body.addView(button,LinearLayout.LayoutParams(-1,dp(52)).apply{setMargins(dp(22),dp(12),dp(22),dp(20))});sizeDialog(dialog);dialog.dialog.show()
     }
-    private fun startExtraction(file:File,password:String?,items:List<String>?=null,destination:File?=null){
+    private fun startExtraction(file:File,password:String?,items:List<String>?=null,destination:File?=null,
+                                mode:ExtractionMode=ExtractionMode.FOLDER){
         if(ActiveOperation.busy()){notice("请等待当前任务完成");return}
         val service=SafeExtractionService::class.java
         val dao=FileOperationsDao(this);val job=dao.addFilesForJob(listOf(file.path));ActiveOperation.start("解压文件",file.name)
         val output=destination?:if(FileUtils.isInternalPath(this,file.path))Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)else file.parentFile!!
-        ContextCompat.startForegroundService(this,Intent(this,service).apply{putExtra(S.EXTRA_JOB_ID,job);putExtra(S.EXTRA_PASSWORD,password);putExtra(S.EXTRA_DESTINATION_PATH,output.path);if(items!=null)putStringArrayListExtra(S.EXTRA_ITEMS_TO_EXTRACT,ArrayList(items))})
+        quickExtraction = if (mode == ExtractionMode.FOLDER) null else QuickExtraction(file, mode)
+        ContextCompat.startForegroundService(this,Intent(this,service).apply{putExtra(S.EXTRA_JOB_ID,job);putExtra(S.EXTRA_PASSWORD,password);putExtra(S.EXTRA_DESTINATION_PATH,output.path);putExtra(SafeExtractionService.EXTRA_MODE,mode.name);if(items!=null)putStringArrayListExtra(S.EXTRA_ITEMS_TO_EXTRACT,ArrayList(items))})
         updateBanner()
     }
     private fun observeEvents(){scope.launch{EventBus.events.collect{event->
         when(event){
             is AppEvent.ArchiveComplete->{categoryCatalog.invalidate();if(hostResumed)event.message?.let{notice(it)};selected.clear();sourcePicker=false;event.dirPath?.let{dir->File(dir).listFiles()?.filter{isArchive(it)}?.forEach{rememberRecent(it)}};loadPage()}
-            is AppEvent.ExtractionComplete->{categoryCatalog.invalidate();if(hostResumed)notice("解压完成");selectedEntries.clear();loadPage()}
+            is AppEvent.ExtractionComplete->{
+                quickExtraction=null;categoryCatalog.invalidate();selectedEntries.clear()
+                if(hostResumed)notice(if(event.removedArchivePath==null) "解压完成" else "解压完成，已删除原压缩包")
+                if (page==Page.ARCHIVE && archive?.path==event.removedArchivePath) {
+                    val destination=archiveReturn?:Screen(Page.ARCHIVES,directory.path)
+                    clearArchivePreview();restore(destination)
+                } else loadPage()
+            }
+            is AppEvent.ArchiveEdited -> {
+                categoryCatalog.invalidate()
+                if (hostResumed) notice(event.message)
+                if (page == Page.ARCHIVE && archive?.path == event.archivePath) {
+                    archive?.let { openArchive(it, archivePassword, refresh = true) }
+                } else loadPage()
+            }
             is AppEvent.ArchiveError->{categoryCatalog.invalidate();if(hostResumed)errorDialog("操作未完成",event.errorMessage?:"请检查文件与输出位置");loadPage()}
-            is AppEvent.ExtractionError->{categoryCatalog.invalidate();if(hostResumed)errorDialog("解压未完成",event.errorMessage);loadPage()}
+            is AppEvent.ExtractionError->{
+                val retry=quickExtraction
+                quickExtraction=null;categoryCatalog.invalidate()
+                if (hostResumed && event.passwordRequired && retry != null && retry.archive.path == event.archivePath) {
+                    askPassword(retry.archive) { startExtraction(retry.archive, it, mode = retry.mode) }
+                } else if(hostResumed) errorDialog("解压未完成",event.errorMessage)
+                loadPage()
+            }
             is AppEvent.RenameComplete->{if(event.clearSelection)selected.clear();categoryCatalog.invalidate();loadPage()}
             is AppEvent.PhotoTimeSyncComplete->{
                 categoryCatalog.invalidate()
@@ -1041,6 +1228,7 @@ class MainActivity:FileActionActivity(){
         val paths = bookmarkedPaths()
         prefs.edit().putStringSet(bookmarkKey, if (bookmarked) paths + path else paths - path).apply()
         notice(getString(if (bookmarked) R.string.bookmark_added else R.string.bookmark_removed))
+        if (page == Page.ARCHIVES) loadPage()
     }
 
     private fun showSettings() {
@@ -1086,7 +1274,7 @@ class MainActivity:FileActionActivity(){
     }
     private fun fileMenu(file:File){
         val actions=mutableListOf<Pair<String,()->Unit>>()
-        if(isArchive(file))actions+="解压" to {showExtract(file)}
+        if(isArchive(file))actions+="解压到其他位置" to {showExtract(file)}
         actions+="压缩" to {showCreate(listOf(file.path))}
         actions+="复制" to {selected.clear();selected.add(file.path);fileOperation("copy")}
         actions+="移动" to {selected.clear();selected.add(file.path);fileOperation("move")}
@@ -1183,16 +1371,15 @@ class MainActivity:FileActionActivity(){
         private fun bindItem(holder:Holder,position:Int){
             val item=listItems[position];holder.box.removeAllViews()
             val view=when(item.kind){"header"->header();"section"->label(item.title,15f,colors.secondary).apply{setPadding(dp(23),dp(24),dp(23),dp(10))};"empty"->emptyView(item);"categories"->categories();"homeActions"->homeActions();"date"->CategoryViews.heading(this@MainActivity,item.title,item.count,item.groupKey in collapsedGroups,position>1){toggleDateGroup(item.groupKey)};"media"->CategoryViews.thumbnail(this@MainActivity,item.file!!,category=="视频",item.duration,selected.contains(item.file.path),selectionCount()>0,{fileClick(item.file)},{startDragSelection(item)});else->rowView(item)}
-            val grouped=page in listOf(Page.ARCHIVES,Page.HUB)&&item.kind=="row"
+            val grouped=page in listOf(Page.ARCHIVES,Page.HUB)&&item.kind in listOf("row","bookmark")
             val params=FrameLayout.LayoutParams(-1,-2)
-            if(grouped && wideArchives() && item.file != null){
-                val tint = if (item.file.path in selected) colors.selected else colors.page
-                view.background = colors.background(tint, dp(22).toFloat())
+            if(grouped && wideArchives() && item.kind == "bookmark"){
+                view.background = colors.background(colors.page, dp(22).toFloat())
                 params.setMargins(dp(10), dp(4), dp(10), dp(4))
             } else if(grouped){
                 val previous=listItems.getOrNull(position-1);val next=listItems.getOrNull(position+1)
-                val start=previous?.kind!="row"||item.icon=="phone"||previous.icon=="phone"
-                val end=next?.kind!="row"||item.icon=="phone"||next.icon=="phone"
+                val start=previous?.kind!=item.kind||item.icon=="phone"||previous.icon=="phone"
+                val end=next?.kind!=item.kind||item.icon=="phone"||next.icon=="phone"
                 val top=if(start)dp(27).toFloat()else 0f;val bottom=if(end)dp(27).toFloat()else 0f
                 view.background=GradientDrawable().apply{setColor(this@MainActivity.colors.page);cornerRadii=floatArrayOf(top,top,top,top,bottom,bottom,bottom,bottom)}
                 params.setMargins(dp(14),if(start&&item.icon=="phone")dp(14)else 0,dp(14),if(end)dp(10)else 0)
@@ -1292,7 +1479,7 @@ class MainActivity:FileActionActivity(){
         trailing.id=R.id.file_trailing;configureTrailing(trailing,item,chosen)
         outer.addView(trailing,LinearLayout.LayoutParams(dp(48),dp(48)).apply{leftMargin=dp(8)})
         if(item.kind=="create"){outer.id=R.id.create_archive}
-        outer.setOnClickListener{when{item.action!=null->item.action.invoke();item.file!=null->fileClick(item.file);item.entry!=null->{if(selectedEntries.isNotEmpty()){if(!selectedEntries.add(item.entry))selectedEntries.remove(item.entry);refreshViews()}else if(item.directory){archivePrefix=item.entry.trimEnd('/')+"/";renderArchive()}else showExtract(archive!!)}}}
+        outer.setOnClickListener{when{item.action!=null->item.action.invoke();item.file!=null->{if(!item.directory&&isArchive(item.file))outer.menuAnchor();fileClick(item.file)};item.entry!=null->{if(selectedEntries.isNotEmpty()){if(!selectedEntries.add(item.entry))selectedEntries.remove(item.entry);refreshViews()}else if(item.directory){archivePrefix=item.entry.trimEnd('/')+"/";renderArchive()}else previewArchiveEntry(item.entry)}}}
         outer.setOnLongClickListener{startDragSelection(item);true}
         icon.setOnClickListener{outer.performClick()}
         icon.setOnLongClickListener{outer.performLongClick()}
@@ -1347,7 +1534,7 @@ class MainActivity:FileActionActivity(){
                     val handoff=FileHandoff(this@MainActivity)
                     uris.map{uri->handoff.importFile(uri)}
                 }
-                if(value.action==Intent.ACTION_VIEW&&files.size==1&&isArchive(files.first())){openArchive(files.first());return@launch}
+                if(value.action==Intent.ACTION_VIEW&&files.size==1&&isArchive(files.first())){showArchiveActions(files.first());return@launch}
                 showCreate(files.map{it.path})
             }catch(e:Exception){errorDialog("无法打开分享文件",e.message?:"请检查来源权限")}
         }

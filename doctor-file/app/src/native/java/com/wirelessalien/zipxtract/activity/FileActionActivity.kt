@@ -439,24 +439,85 @@ abstract class FileActionActivity : Activity() {
         row.setOnClickListener{folderPicker(current){current=it;value.text=displayPath(it);changed(it)}};return row
     }
     protected fun displayPath(file:File):String{val root=Environment.getExternalStorageDirectory().path;val path=AndroidFolderAccess.displayFile(file).path;return if(path.startsWith(root))"内部存储"+path.removePrefix(root)else path}
-    private fun folderPicker(start:File,chosen:(File)->Unit){
+    private fun folderPicker(start:File,chosen:(File)->Unit) =
+        browsePicker(start, null) { folder, _ -> chosen(folder) }
+
+    protected fun pickArchiveFiles(start: File, archive: File, chosen: (List<File>) -> Unit) =
+        browsePicker(start, archive) { _, files -> chosen(files) }
+
+    private fun browsePicker(start: File, archive: File?, chosen: (File, List<File>) -> Unit) {
         var current=if(start.isDirectory)start else Environment.getExternalStorageDirectory()
-        val dialog=fullDialog("选择保存位置")
+        val pickingFiles = archive != null
+        val selected = linkedSetOf<File>()
+        val dialog=fullDialog(if (pickingFiles) "选择要移入压缩包的文件" else "选择保存位置")
         val path=label(displayPath(current),13f,colors.secondary).apply{id=R.id.picker_path;setPadding(dp(22),dp(10),dp(22),dp(10));maxLines=2}
         dialog.body.addView(path,LinearLayout.LayoutParams(-1,-2))
         val buttons=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(16),0,dp(16),0)}
         val up=label("上一级",14f,colors.blue).apply{gravity=Gravity.CENTER;setPadding(dp(10),0,dp(10),0)}
         val storage=label("存储位置",14f,colors.blue).apply{gravity=Gravity.CENTER;setPadding(dp(10),0,dp(10),0)}
         val create=label("新建文件夹",14f,colors.blue).apply{gravity=Gravity.CENTER;setPadding(dp(10),0,dp(10),0)}
-        buttons.addView(up,LinearLayout.LayoutParams(0,dp(48),1f));buttons.addView(storage,LinearLayout.LayoutParams(0,dp(48),1f));buttons.addView(create,LinearLayout.LayoutParams(0,dp(48),1f));dialog.body.addView(buttons)
+        buttons.addView(up,LinearLayout.LayoutParams(0,dp(48),1f));buttons.addView(storage,LinearLayout.LayoutParams(0,dp(48),1f))
+        if (!pickingFiles) buttons.addView(create,LinearLayout.LayoutParams(0,dp(48),1f))
+        dialog.body.addView(buttons)
         val list=ListView(this).apply{divider=null;setPadding(dp(12),0,dp(12),0)};dialog.body.addView(list,LinearLayout.LayoutParams(-1,0,1f))
-        var folders=listOf<File>()
-        fun refresh(){if(list.isAttachedToWindow)UiMotion.enter(list,true);path.text=displayPath(current);folders=current.listFiles()?.filter{it.isDirectory&&!ArchiveSafety.isLink(it)}?.sortedBy{it.name.lowercase()}?:emptyList();list.adapter=object:BaseAdapter(){override fun getCount()=folders.size;override fun getItem(i:Int)=folders[i];override fun getItemId(i:Int)=i.toLong();override fun getView(i:Int,v:View?,p:ViewGroup):View=LinearLayout(this@FileActionActivity).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(15),dp(12),dp(15),dp(12));minimumHeight=dp(68);addView(ImageView(context).apply{setImageDrawable(Art.drawable(context,"folder"))},LinearLayout.LayoutParams(dp(40),dp(40)));addView(label(folders[i].name,17f).apply{maxLines=2;ellipsize=TextUtils.TruncateAt.END},LinearLayout.LayoutParams(0,-2,1f).apply{leftMargin=dp(14)})}}}
+        var contents = listOf<File>()
+        val submit = primary(if (pickingFiles) "移入压缩包" else "选择此文件夹") {
+            if (!pickingFiles || selected.isNotEmpty()) {
+                val folder = current
+                val files = selected.toList()
+                dialog.dialog.close { chosen(folder, files) }
+            }
+        }.apply { id = R.id.picker_choose; isEnabled = !pickingFiles }
+        val adapter = object : BaseAdapter() {
+            override fun getCount() = contents.size
+            override fun getItem(position: Int) = contents[position]
+            override fun getItemId(position: Int) = position.toLong()
+            override fun getView(position: Int, view: View?, parent: ViewGroup): View {
+                val file = getItem(position)
+                val folder = file.isDirectory
+                return LinearLayout(this@FileActionActivity).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(15), dp(12), dp(15), dp(12))
+                    minimumHeight = dp(68)
+                    addView(ImageView(context).apply { setImageDrawable(Art.drawable(context, fileArt(file, folder))) },
+                        LinearLayout.LayoutParams(dp(40), dp(40)))
+                    addView(label(file.name, 17f).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END },
+                        LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(14) })
+                    if (!folder) addView(ImageView(context).apply {
+                        val checked = file in selected
+                        setImageDrawable(Art.drawable(context, if (checked) "check" else "circle"))
+                        contentDescription = if (checked) "已选择" else "未选择"
+                    }, LinearLayout.LayoutParams(dp(22), dp(22)))
+                }
+            }
+        }
+        list.adapter = adapter
+        fun refresh() {
+            if (list.isAttachedToWindow) UiMotion.enter(list, true)
+            path.text = displayPath(current)
+            contents = current.listFiles().orEmpty().filter {
+                (it.isDirectory || pickingFiles && it != archive && it.isFile && !it.name.startsWith('.')) &&
+                    !ArchiveSafety.isLink(it)
+            }.sortedWith(compareBy<File> { !it.isDirectory }.thenBy { it.name.lowercase(Locale.ROOT) })
+            adapter.notifyDataSetChanged()
+            list.setSelection(0)
+        }
         fun goUp():Boolean{val parent=current.parentFile?.takeIf{f->storageRoots().any{f.path==it.path||f.path.startsWith(it.path+"/")}}?:return false;current=parent;refresh();return true};up.setOnClickListener{goUp()};dialog.dialog.onBackAction={goUp()}
         storage.setOnClickListener{it.menuAnchor();val roots=storageRoots();menu("存储位置",roots.mapIndexed{i,f->if(i==0)"内部存储"else"存储卡 ${f.name}"}){current=roots[it];refresh()}}
         create.setOnClickListener{newFolder(current){refresh()}}
-        list.setOnItemClickListener{_,_,position,_->current=folders[position];refresh()}
-        dialog.body.addView(primary("选择此文件夹"){chosen(current);dialog.dialog.dismiss()}.apply{id=R.id.picker_choose},LinearLayout.LayoutParams(-1,dp(52)).apply{setMargins(dp(22),dp(12),dp(22),dp(20))})
+        list.setOnItemClickListener { _, _, position, _ ->
+            val file = contents[position]
+            if (file.isDirectory) {
+                current = file
+                refresh()
+            } else {
+                if (!selected.add(file)) selected.remove(file)
+                submit.isEnabled = selected.isNotEmpty()
+                submit.text = if (selected.isEmpty()) "移入压缩包" else "移入 ${selected.size} 个文件"
+                adapter.notifyDataSetChanged()
+            }
+        }
+        dialog.body.addView(submit,LinearLayout.LayoutParams(-1,dp(52)).apply{setMargins(dp(22),dp(12),dp(22),dp(20))})
         refresh();sizeDialog(dialog);dialog.dialog.show()
     }
 
