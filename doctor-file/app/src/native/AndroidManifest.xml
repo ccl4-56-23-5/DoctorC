@@ -27,6 +27,7 @@
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/>
                 <data android:mimeType="application/zip"/><data android:mimeType="application/x-7z-compressed"/>
+                <data android:mimeType="application/x-dzip"/>
                 <data android:mimeType="application/x-rar-compressed"/><data android:mimeType="application/vnd.rar"/>
                 <data android:mimeType="application/x-tar"/><data android:mimeType="application/gzip"/>
                 <data android:mimeType="application/x-bzip2"/><data android:mimeType="application/x-xz"/>

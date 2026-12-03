@@ -68,12 +68,16 @@ object BatchRenameEngine {
     fun preview(files: List<File>, options: Options = Options()): Plan =
         previewInternal(files, options) { _, attrs -> attrs.fileKey() }
 
+    internal fun previewName(file: File, name: String): Plan =
+        previewInternal(listOf(file), Options(), requestedName = name) { _, attrs -> attrs.fileKey() }
+
     /** Per-plan test adapter only. Never changes the production reader or any global state. */
     internal fun previewForTesting(files: List<File>, options: Options = Options(),
                                    identity: (File, BasicFileAttributes) -> Any?): Plan =
-        previewInternal(files, options, identity)
+        previewInternal(files, options, identity = identity)
 
     private fun previewInternal(files: List<File>, options: Options,
+                                requestedName: String? = null,
                                 identity: (File, BasicFileAttributes) -> Any?): Plan {
         val global = ArrayList<String>()
         val orderedRules = options.rules?.toList()
@@ -104,7 +108,8 @@ object BatchRenameEngine {
             var name = source.name
             if (global.isEmpty() && stamp != null) {
                 try {
-                    name = if (orderedRules == null) transform(name, stamp.directory, index, options, pattern)
+                    name = if (requestedName != null) requestedName
+                    else if (orderedRules == null) transform(name, stamp.directory, index, options, pattern)
                     else {
                         val capture = if (needsExif && !stamp.directory) MediaFacts.exifCaptureDate(source) else null
                         RenamerRules.apply(name, stamp.directory, index, stamp.modified.toMillis(), stamp.size, orderedRules, capture)

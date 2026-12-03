@@ -229,6 +229,42 @@ class Ui109RenameTimeTest {
         assertEquals(baseline.id, after.id)
     }
 
+    @Test fun indexedDownloadCanReplaceRemoveAndAddAnExtension() {
+        val prefix = "qa109-extension-${System.nanoTime()}"
+        val uri = checkNotNull(resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "$prefix.zip")
+            put(MediaStore.MediaColumns.MIME_TYPE, "application/zip")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/")
+        }))
+        created += uri
+        val bytes = "same bytes after every rename".toByteArray()
+        resolver.openOutputStream(uri)!!.use { it.write(bytes) }
+        val baseline = snapshot(uri)
+        val source = File(baseline.path).also { files += it }
+        val timestamp = 1_041_000_000_000L
+        check(source.setLastModified(timestamp))
+        val changed = MediaStoreRename.renameSingle(context, source, "$prefix.dzip")
+        assertTrue(changed.message, changed.success)
+        val first = File(source.parentFile, "$prefix.dzip").also { files += it }
+        val plan = BatchRenameEngine.preview(listOf(first), BatchRenameEngine.Options(rules = listOf(
+            RenamerRule(Kind.EXTENSION, mode = "remove")
+        )))
+        val removed = MediaStoreRename.execute(context, plan)
+        assertTrue(removed.message, removed.success)
+        val noExtension = File(source.parentFile, prefix).also { files += it }
+        val added = MediaStoreRename.renameSingle(context, noExtension, "$prefix.ZIP")
+        assertTrue(added.message, added.success)
+        val final = File(source.parentFile, "$prefix.ZIP").also { files += it }
+        assertTrue(bytes.contentEquals(final.readBytes()))
+        assertEquals(timestamp, final.lastModified())
+        val matchingNames = source.parentFile!!.list().orEmpty().filter { it.startsWith(prefix) }
+        assertEquals(listOf(final.name), matchingNames)
+        val after = snapshot(uri)
+        assertEquals(baseline.id, after.id)
+        assertEquals(baseline.added, after.added)
+        assertEquals(final.canonicalPath, after.path)
+    }
+
     private fun rowsAt(file: File): List<Uri> {
         val collection = MediaStore.Files.getContentUri("external")
         return resolver.query(collection, arrayOf(MediaStore.MediaColumns._ID),

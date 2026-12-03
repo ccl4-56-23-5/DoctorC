@@ -1080,8 +1080,8 @@ class MainActivity:FileActionActivity(){
             try{
                 val (found, editable)=withContext(Dispatchers.IO){
                     val detected = SafeExtractionEngine({ !task.isActive }).list(file,password)
-                    val writable = file.extension.equals("zip", true) && !FileUtils.isInternalPath(this@MainActivity, file.path) &&
-                        file.canWrite() && file.parentFile?.canWrite() == true && !SafeExtractionEngine.isMultipart(file)
+                    val writable = !FileUtils.isInternalPath(this@MainActivity, file.path) &&
+                        file.canWrite() && file.parentFile?.canWrite() == true && SafeExtractionEngine.isEditableZip(file)
                     detected.map { Entry(it.name,it.directory,it.size) } to writable
                 }
                 if(ticket!=loadGeneration||requestedRoute!=routeKey())return@launch
@@ -1282,16 +1282,17 @@ class MainActivity:FileActionActivity(){
             val f=edit("名称").apply{setText(file.name)}
             nativePrompt("重命名",f,"保存"){
                 val wanted=f.text.toString()
-                // A file goes through the MediaStore-aware backend so an indexed item keeps its
-                // row and its original insertion/modification dates. Folders keep the old path.
                 if(file.isDirectory){
-                    runCatching{FileManagerKernel.rename(file,wanted)}.onSuccess{categoryCatalog.invalidate();loadPage()}.onFailure{notice(it.message?:"重命名失败")}
+                    runCatching{FileManagerKernel.rename(file,wanted)}
+                        .onSuccess{completeRename(listOf(BatchRenameEngine.Location(file, it, it, false)))}
+                        .onFailure{notice(it.message?:"重命名失败")}
                 }else{
                     Thread{
                         val outcome=runCatching{MediaStoreRename.renameSingle(applicationContext,file,wanted)}
                         runOnUiThread{
                             outcome.onSuccess{result->
-                                if(result.success){categoryCatalog.invalidate();loadPage()}else errorDialog("重命名",result.message)
+                                completeRename(result.locations)
+                                if(!result.success)errorDialog("重命名",result.message)
                             }.onFailure{notice(it.message?:"重命名失败")}
                         }
                     }.apply{isDaemon=true;name="single-rename"}.start()

@@ -11,7 +11,7 @@ object CatalogRules {
         "音乐" to listOf("mp3","flac","m4a","ogg","wav","aac"),
         "安装包" to listOf("apk","apks","xapk"),
         "文档" to listOf("txt","pdf","doc","docx","xls","xlsx","ppt","pptx","md","csv","epub"),
-        "压缩包" to listOf("zip","7z","rar","tar","gz","xz","bz2","zst","lzma","iso","tgz","tbz","tbz2","txz","zstd","lz4","lz","001")
+        "压缩包" to listOf("zip","dzip","7z","rar","tar","gz","xz","bz2","zst","lzma","iso","tgz","tbz","tbz2","txz","zstd","lz4","lz","001")
     )
     private val splitArchive=Regex(".*\\.((zip|7z)\\.[0-9]+|[zr][0-9]+)$")
     fun matches(type:String,name:String):Boolean {

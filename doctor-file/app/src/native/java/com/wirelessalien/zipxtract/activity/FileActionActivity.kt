@@ -339,24 +339,26 @@ abstract class FileActionActivity : Activity() {
     protected fun renameFiles(files: List<File>, source: View?){
         if(ActiveOperation.busy()){notice("请等待当前任务完成");return}
         BatchRenameDialog.show(this,files,source){result->
-            // Keep saved paths coherent, including descendants of renamed folders.
-            val moves=result.locations.mapNotNull{location->location.current?.takeIf{it.path!=location.source.path}?.let{location.source.path to it.path}}
-            if(moves.isNotEmpty()){
-                val prefs=getSharedPreferences("native_ui",MODE_PRIVATE)
-                val editor=prefs.edit()
-                for(key in listOf("favorites","recent",bookmarkKey)){
-                    val paths=prefs.getStringSet(key,emptySet()).orEmpty().map{path->
-                        val move=moves.firstOrNull{path==it.first||path.startsWith(it.first+"/")}
-                        if(move==null)path else move.second+path.removePrefix(move.first)
-                    }.toSet()
-                    editor.putStringSet(key,paths)
-                }
-                editor.apply()
-            }
-            // The transaction may finish after this Activity was destroyed. Persisted references
-            // above remain valid; only live EventBus collectors are allowed to refresh their UI.
-            EventBus.emit(AppEvent.RenameComplete(result.success||moves.isNotEmpty()))
+            completeRename(result.locations)
         }
+    }
+
+    protected fun completeRename(locations: List<BatchRenameEngine.Location>) {
+        val moves = locations.mapNotNull { location ->
+            location.current?.takeIf { it.path != location.source.path }?.let { location.source.path to it.path }
+        }
+        if (moves.isEmpty()) return
+        val prefs = getSharedPreferences("native_ui", MODE_PRIVATE)
+        val editor = prefs.edit()
+        for (key in listOf("favorites", "recent", bookmarkKey)) {
+            val paths = prefs.getStringSet(key, emptySet()).orEmpty().map { path ->
+                val move = moves.firstOrNull { path == it.first || path.startsWith(it.first + "/") }
+                if (move == null) path else move.second + path.removePrefix(move.first)
+            }.toSet()
+            editor.putStringSet(key, paths)
+        }
+        editor.apply()
+        EventBus.emit(AppEvent.RenameComplete(true))
     }
 
     protected fun notice(message:String){Toast.makeText(this,message,Toast.LENGTH_LONG).show()}

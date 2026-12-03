@@ -1,11 +1,12 @@
 # FileDoctorC
 
-FileDoctorC是Android文件管理、压缩解压和设备互传工具。当前版本为**1.2.2+36**，支持Android 7.0及以上的ARM64设备。签名APK支持覆盖安装相同应用ID和签名的版本。
+FileDoctorC是Android文件管理、压缩解压和设备互传工具。当前版本为**1.2.3+37**，支持Android 7.0及以上的ARM64设备。签名APK支持覆盖安装相同应用ID和签名的版本。
 
 ## 文件管理
 
 - 从「文件」浏览本机目录，使用书签回到常用路径。搜索可组合文件名、类型和来源，也可限定在当前目录。
 - 长按进入多选，可逐项点击、拖选或全选，再压缩、复制、移动、批量重命名，或执行其他文件操作。搜索中的操作完成后会刷新原结果。
+- 单个文件的「重命名」直接编辑完整文件名。批量可添加「扩展名」规则，替换、添加、移除后缀或转换其大小写。
 - 批量重命名可预览目标名称。短按已有规则可直接编辑决定新名称的字段或方式。日期可取文件修改时间、EXIF 拍摄时间，或优先 EXIF 后回退到文件修改时间。「同步照片时间」逐张对齐文件修改时间，保留照片正文和 EXIF。照片缺少时区时使用手机当前时区。
 - Android 11 及以上按需开启「所有文件访问」。Android/media 可直接浏览。Android/data 和 Android/obb 取决于设备与系统提供的文件路径，受限时应用说明原因并展示可用位置。
 
@@ -35,7 +36,7 @@ FileDoctorC是Android文件管理、压缩解压和设备互传工具。当前�
 
 ## 安装、构建与许可
 
-签名ARM64 APK和SHA-256见[1.2.2+36的GitHub发布页](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/filedoctorc-v1.2.2%2B36)。源码使用Android SDK Platform 37、Build Tools 37.0.0、NDK 28.2.13676358、CMake 3.22.1、JDK 21和Gradle Wrapper。构建、签名与验证入口见维护文档。
+签名ARM64 APK和SHA-256见[1.2.3+37的GitHub发布页](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/filedoctorc-v1.2.3%2B37)。源码使用Android SDK Platform 37、Build Tools 37.0.0、NDK 28.2.13676358、CMake 3.22.1、JDK 21和Gradle Wrapper。构建、签名与验证入口见维护文档。
 
 FileDoctorC 是 ZipXtract 的非官方衍生项目，保留 GPL-3.0-or-later 和第三方声明。感谢 ZipXtract、Liquid-Glass-Android、Haze、7-Zip 及各第三方项目的贡献者。压缩组件的对应源码随仓库提供。
 

@@ -3,6 +3,7 @@ package com.wirelessalien.zipxtract.helper
 import me.zhanghai.android.libarchive.Archive
 import me.zhanghai.android.libarchive.ArchiveEntry
 import net.lingala.zip4j.ZipFile
+import net.lingala.zip4j.model.FileHeader
 import net.sf.sevenzipjbinding.*
 import net.sf.sevenzipjbinding.impl.RandomAccessFileInStream
 import java.io.*
@@ -23,7 +24,11 @@ class SafeExtractionEngine(private val cancelled: () -> Boolean = { false }, pri
     /** Preview uses the same container layer as extraction, notably compressed TAR streams. */
     fun list(source: File, password: String? = null): List<Item> {
         val file = firstVolume(source)
-        if (file.extension.equals("zip", true)) return ZipFile(file, password?.toCharArray()).use { zip ->
+        if (isZipCandidate(file) && ZipVariantReader.matches(file)) return ZipVariantReader.read(file, ::check) { archive ->
+            if (password == null && archive.headers.any { it.isEncrypted }) throw IOException("请输入压缩包密码")
+            archive.headers.map { check(); Item(ExtractionOutput.normalize(it.fileName, it.isDirectory), it.isDirectory, it.uncompressedSize) }
+        }
+        if (isZipCandidate(file)) return ZipFile(file, password?.toCharArray()).use { zip ->
             if (zip.isEncrypted && password == null) throw IOException("请输入压缩包密码")
             zip.fileHeaders.map { check(); Item(ExtractionOutput.normalize(it.fileName, it.isDirectory), it.isDirectory, it.uncompressedSize) }
         }
@@ -78,7 +83,8 @@ class SafeExtractionEngine(private val cancelled: () -> Boolean = { false }, pri
             decoder(out); check(); out.finish(mode)
         }
         val output = when {
-            file.extension.equals("zip", true) -> attempt { zip(file, password, it) }
+            isZipCandidate(file) && ZipVariantReader.matches(file) -> attempt { extractZipVariant(file, password, it) }
+            isZipCandidate(file) -> attempt { zip(file, password, it) }
             file.extension.lowercase(java.util.Locale.ROOT) in filters -> attempt { libarchive(file, password, it) }
             else -> {
                 try { attempt { sevenZip(file, password, it, selected) } }
@@ -100,21 +106,33 @@ class SafeExtractionEngine(private val cancelled: () -> Boolean = { false }, pri
     private fun zip(file: File, password: String?, out: ExtractionOutput) {
         ZipFile(file, password?.toCharArray()).use { zip ->
             if (!zip.isValidZipFile) throw IOException("ZIP 文件损坏或分卷不完整")
-            val headers = zip.fileHeaders
-            val entries = headers.map { header ->
-                val attr = header.externalFileAttributes
-                val mode = if (attr != null && attr.size >= 4) ((attr[3].toInt() and 255) shl 8) or (attr[2].toInt() and 255) else 0
-                val kind = mode and 0xf000
-                out.entry(header.fileName, header.isDirectory, kind != 0 && kind != 0x4000 && kind != 0x8000)
+            zipEntries(zip.fileHeaders, out) { header, output ->
+                zip.getInputStream(header).use { copy(it, output) }
             }
-            headers.forEachIndexed { i, header ->
-                check(); val entry = entries[i]
-                if (entry.included) {
-                    if (entry.directory) out.directory(entry, header.lastModifiedTimeEpoch)
-                    else zip.getInputStream(header).use { input -> out.file(entry, header.lastModifiedTimeEpoch, header.uncompressedSize).use { copy(input, it) } }
-                }
-                progress(((i + 1L) * 99 / headers.size.coerceAtLeast(1)).toInt())
+        }
+    }
+    private fun extractZipVariant(file: File, password: String?, out: ExtractionOutput) {
+        ZipVariantReader.read(file, ::check) { archive ->
+            zipEntries(archive.headers, out) { header, output -> archive.copy(header, password, output) }
+        }
+    }
+
+    private fun zipEntries(headers: List<FileHeader>, out: ExtractionOutput,
+                           writeEntry: (FileHeader, OutputStream) -> Unit) {
+        val entries = headers.map { header ->
+            val attr = header.externalFileAttributes
+            val mode = if (attr != null && attr.size >= 4) ((attr[3].toInt() and 255) shl 8) or (attr[2].toInt() and 255) else 0
+            val kind = mode and 0xf000
+            out.entry(header.fileName, header.isDirectory, kind != 0 && kind != 0x4000 && kind != 0x8000)
+        }
+        headers.forEachIndexed { index, header ->
+            check()
+            val entry = entries[index]
+            if (entry.included) {
+                if (entry.directory) out.directory(entry, header.lastModifiedTimeEpoch)
+                else out.file(entry, header.lastModifiedTimeEpoch, header.uncompressedSize).use { writeEntry(header, it) }
             }
+            progress(((index + 1L) * 99 / headers.size.coerceAtLeast(1)).toInt())
         }
     }
     private fun sevenZip(file: File, password: String?, out: ExtractionOutput, selected: List<String>?) {
@@ -208,6 +226,12 @@ class SafeExtractionEngine(private val cancelled: () -> Boolean = { false }, pri
     }
     private fun causes(error: Throwable): List<Throwable> = generateSequence(error) { it.cause }.take(20).toList()
     companion object {
+        private fun isZipCandidate(file: File): Boolean =
+            file.extension.equals("zip", true) || file.extension.equals("dzip", true)
+
+        fun isEditableZip(file: File): Boolean =
+            file.extension.equals("zip", true) && !ZipVariantReader.matches(file) && !isMultipart(file)
+
         fun needsPassword(error: Throwable): Boolean = generateSequence(error) { it.cause }.take(20).any {
             val message = it.message.orEmpty()
             message.contains("password", true) || message.contains("密码")
@@ -216,7 +240,7 @@ class SafeExtractionEngine(private val cancelled: () -> Boolean = { false }, pri
         fun isMultipart(source: File): Boolean {
             val file = firstVolume(source)
             if (file != source || file.name.matches(Regex("(?i).*\\.(?:(?:7z|zip)\\.\\d+|[zr]\\d+|part\\d+\\.rar)$"))) return true
-            if (file.extension.equals("zip", true)) return ZipFile(file).use { it.isSplitArchive }
+            if (isZipCandidate(file) && !ZipVariantReader.matches(file)) return ZipFile(file).use { it.isSplitArchive }
             if (!file.extension.equals("rar", true)) return false
             val part = Regex(Regex.escape(file.nameWithoutExtension) + "\\.r\\d+", RegexOption.IGNORE_CASE)
             return file.parentFile?.list()?.any { part.matches(it) } == true

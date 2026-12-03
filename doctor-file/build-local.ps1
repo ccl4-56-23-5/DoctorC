@@ -1,5 +1,5 @@
 param(
-    [string]$BuildDirectory = (Join-Path $env:TEMP 'FileDoctorC-build-1.2.2+36'),
+    [string]$BuildDirectory = (Join-Path $env:TEMP 'FileDoctorC-build-1.2.3+37'),
     [string]$Jdk = $env:JAVA_HOME,
     [string]$Sdk = $env:ANDROID_HOME,
     [string]$GradleCache = $env:GRADLE_USER_HOME,

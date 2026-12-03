@@ -61,6 +61,33 @@ class Extraction111Test {
         assertTrue(File(result, "目录/empty").isDirectory)
         assertEquals("do not replace", File(output, "sample/user.txt").readText())
     }
+    @Test fun zipVariantsUseTheSamePreviewAndSafeOutput() {
+        val archive = zip("standard.dzip", listOf("文档/说明.txt" to "内容".toByteArray()))
+        val engine = SafeExtractionEngine()
+        assertEquals("文档/说明.txt", engine.list(archive).single().name)
+        val disguised = archive.readBytes()
+        // Fixture has one local header, one directory entry and one end record.
+        fun patch(first: Int, second: Int) {
+            val i = (0 until disguised.size - 3).first {
+                disguised[it] == 0x50.toByte() && disguised[it + 1] == 0x4b.toByte() &&
+                    disguised[it + 2].toInt() == first && disguised[it + 3].toInt() == second
+            }
+            disguised[i] = 0x55
+            disguised[i + 1] = 0x41
+        }
+        patch(3, 4)
+        patch(1, 2)
+        patch(5, 6)
+        archive.writeBytes(disguised + ByteArray(64))
+        assertEquals("文档/说明.txt", engine.list(archive).single().name)
+        assertEquals("内容", File(engine.extract(archive, output, selected = listOf("文档/说明.txt")), "文档/说明.txt").readText())
+        assertTrue(archive.isFile)
+        val renamed = File(archive.parentFile, "ua-signature.zip").apply { writeBytes(archive.readBytes()) }
+        assertFalse(SafeExtractionEngine.isEditableZip(renamed))
+        assertEquals("内容", File(engine.extract(renamed, output, mode = ExtractionMode.SMART), "文档/说明.txt").readText())
+        assertFalse(renamed.exists())
+    }
+
     @Test fun selectedVirtualFolderExpandsDescendantsAndExcludesOtherFiles() {
         val input = zip(entries = listOf("selected/a.txt" to "A".toByteArray(), "selected/deep/b.txt" to "B".toByteArray(), "other.txt" to "secret".toByteArray()))
         val result = SafeExtractionEngine().extract(input, output, selected = listOf("selected"))

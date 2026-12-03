@@ -20,9 +20,9 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.FileTime
 
 /**
- * Preserves an existing MediaStore item, rather than renaming its bytes and asking a scanner to
- * delete/reinsert it. Only DISPLAY_NAME is written. DATE_ADDED/MODIFIED/TAKEN, EXIF, MIME_TYPE and
- * filesystem mtime are never manufactured here. Provider permission is NOT implied by All Files.
+ * Preserves an existing MediaStore item. Same-extension moves use DISPLAY_NAME. Extension
+ * changes use the shared filesystem so MediaProvider can rename the path and classify its type
+ * together. Dates, EXIF and filesystem mtime are never rewritten here.
  *
  * Call off the UI thread. This is a checked, best-effort transaction, not protection against an
  * arbitrary concurrent scanner/other process or provider bugs. A timestamp changed by the provider
@@ -68,32 +68,14 @@ object MediaStoreRename {
         if (wanted.isEmpty()) return BatchRenameEngine.Result(false, 0, "名称不能为空", false, emptyList())
         if (wanted.contains('/') || wanted.contains('\\'))
             return BatchRenameEngine.Result(false, 0, "名称不能包含路径分隔符", false, emptyList())
-        val oldName = file.name
-        val oldExtension = extensionOf(oldName)
-        val newExtension = extensionOf(wanted)
-        val base = if (newExtension.isEmpty()) wanted else wanted.dropLast(newExtension.length)
-        if (base.isEmpty()) return BatchRenameEngine.Result(false, 0, "名称不能为空", false, emptyList())
-        val rules = ArrayList<RenamerRules.Rule>()
-        // Reproduce the requested name exactly: clear the base, then write the new one; the owned
-        // extension is edited separately so ".jpg" is never treated as part of the base name.
-        rules += RenamerRules.Rule(RenamerRules.Kind.DELETE, mode = "all", skipExtension = true)
-        rules += RenamerRules.Rule(RenamerRules.Kind.USER_INPUT, mode = "replace", text = base, skipExtension = true)
-        if (newExtension != oldExtension) {
-            rules += if (newExtension.isEmpty())
-                RenamerRules.Rule(RenamerRules.Kind.EXTENSION, mode = "remove")
-            else RenamerRules.Rule(RenamerRules.Kind.EXTENSION, mode = "replace", text = newExtension)
-        }
-        val plan = BatchRenameEngine.preview(listOf(file), BatchRenameEngine.Options(rules = rules))
+        val plan = BatchRenameEngine.previewName(file, wanted)
         val errors = (plan.errors + plan.entries.flatMap { it.errors }).distinct()
         if (!plan.canExecute) return BatchRenameEngine.Result(false, 0,
             errors.joinToString("\n").ifEmpty { "名称无效" }, false, emptyList())
         return execute(context, plan)
     }
 
-    private fun extensionOf(name: String): String {
-        val dot = name.lastIndexOf('.')
-        return if (dot > 0 && dot < name.length - 1) name.substring(dot).lowercase() else ""
-    }
+    private fun changesExtension(from: File, to: File): Boolean = from.extension != to.extension
 
     private data class Row(        val uri: Uri, val id: Long, val volume: String, val path: File, val name: String,
         val added: Long?, val modified: Long?, val taken: Long?, val mime: String?, val mediaType: Long?,
@@ -179,18 +161,24 @@ object MediaStoreRename {
                     requireCompleteVisibility(context)
                     val before = readOriginal(item.row)
                     if (before.path != source) throw IOException("原媒体库条目不再位于移动源：${source.path}")
-                    verifyRow(before, item.row, strictDates = !failing)
+                    verifyRow(before, item.row, strictDates = !failing,
+                        allowTypeChange = changesExtension(item.entry.source, source))
                     if (rowsAt(target).isNotEmpty()) throw IOException("目标媒体库条目已出现，拒绝覆盖")
-                    val changed = context.contentResolver.update(item.row.uri,
-                        ContentValues(1).apply { put(MediaStore.MediaColumns.DISPLAY_NAME, target.name) }, null, null)
-                    if (changed != 1) throw IOException("媒体库更新未恰好命中原条目：$changed")
+                    if (changesExtension(source, target)) {
+                        Files.move(source.toPath(), target.toPath())
+                    } else {
+                        val changed = context.contentResolver.update(item.row.uri,
+                            ContentValues(1).apply { put(MediaStore.MediaColumns.DISPLAY_NAME, target.name) }, null, null)
+                        if (changed != 1) throw IOException("媒体库更新未恰好命中原条目：$changed")
+                    }
                 }
                 verifyFile(target, item, strictTime = true)
                 if (item.row != null) {
                     val after = readOriginal(item.row)
                     if (after.path != target || after.name != target.name)
                         throw IOException("媒体库实际名称/路径不同于请求，不能宣告成功")
-                    verifyRow(after, item.row, strictDates = true)
+                    verifyRow(after, item.row, strictDates = true,
+                        allowTypeChange = changesExtension(item.entry.source, target))
                     val matches = rowsAt(target)
                     if (matches.size != 1 || matches.single().uri != item.row.uri)
                         throw IOException("移动后路径未唯一对应原媒体库条目")
@@ -237,7 +225,8 @@ object MediaStoreRename {
                     verifyFile(current, item, strictTime = true)
                     if (item.row != null) {
                         val row = readOriginal(item.row)
-                        verifyRow(row, item.row, strictDates = true)
+                        verifyRow(row, item.row, strictDates = true,
+                            allowTypeChange = changesExtension(item.entry.source, current))
                         if (row.path != current || row.name != current.name)
                             throw IOException("原媒体库条目与实际文件位置不一致")
                         val rows = rowsAt(current)
@@ -275,11 +264,11 @@ object MediaStoreRename {
         attrs.isRegularFile && !attrs.isSymbolicLink && attrs.fileKey() == item.key && attrs.size() == item.size
     } catch (_: Exception) { false }
 
-    private fun verifyRow(actual: Row, original: Row, strictDates: Boolean) {
+    private fun verifyRow(actual: Row, original: Row, strictDates: Boolean, allowTypeChange: Boolean) {
         if (actual.uri != original.uri || actual.id != original.id || actual.volume != original.volume)
             throw IOException("媒体库条目身份发生变化")
-        if (actual.mime != original.mime || actual.mediaType != original.mediaType ||
-            actual.pending != original.pending || actual.trashed != original.trashed)
+        if (actual.pending != original.pending || actual.trashed != original.trashed ||
+            (!allowTypeChange && (actual.mime != original.mime || actual.mediaType != original.mediaType)))
             throw IOException("媒体类型或条目状态发生变化")
         if (strictDates) {
             if (actual.added != original.added)
@@ -307,8 +296,6 @@ object MediaStoreRename {
             throw IOException("已入库文件不支持隐藏名迁移，以免改变媒体类型/入库身份")
         if (target != target.trim() || target.endsWith('.') || target.any { it in "\\/:*?\"<>|" || it.code < 32 })
             throw IOException("目标名可能被媒体提供程序清洗，已在移动前拒绝")
-        if (!File(original).extension.equals(File(target).extension, ignoreCase = true))
-            throw IOException("已入库文件暂不支持更改扩展名，无法保证原媒体类型与时间")
     }
 
     private fun requireCompleteVisibility(context: Context) {
