@@ -98,6 +98,15 @@ class SearchActivity : FileActionActivity() {
 
     override fun storageRoots() = roots
 
+    override fun chooseMoveDestination(start: File, paths: List<String>) {
+        if (ActiveOperation.busy()) {
+            notice("请等待当前任务完成")
+            return
+        }
+        runCatching { MainActivity.openMoveFromSearch(this, start, paths) }
+            .onFailure { notice(it.message ?: "无法选择移动位置") }
+    }
+
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         type = state?.getString("type")
@@ -230,6 +239,10 @@ class SearchActivity : FileActionActivity() {
         addView(iconButton("close", "取消选择") { clearSelection() }, LinearLayout.LayoutParams(dp(48), dp(48)))
         selectionTitle = label("", 19f, colors.text, true)
         addView(selectionTitle, LinearLayout.LayoutParams(0, dp(48), 1f).apply { leftMargin = dp(8) })
+        addView(iconButton("delete", "删除") {
+            val paths = selected.toList()
+            if (paths.isNotEmpty()) confirmDelete(paths, directory ?: CreationOptions.sourceDirectory(paths))
+        }, LinearLayout.LayoutParams(dp(48), dp(48)))
         addView(iconButton("all", "全选") {
             dragSelection.cancelGesture()
             adapter.currentList.forEach { selected.add(it.file.path) }
@@ -497,10 +510,7 @@ class SearchActivity : FileActionActivity() {
     private fun showSelectionMenu() {
         val paths = selected.toList()
         if (paths.isEmpty()) return
-        val actions = mutableListOf<Pair<String, () -> Unit>>(
-            "分享" to { shareFiles(paths.map(::File)) },
-            "删除" to { confirmDelete(paths, directory ?: CreationOptions.sourceDirectory(paths)) }
-        )
+        val actions = mutableListOf<Pair<String, () -> Unit>>("分享" to { shareFiles(paths.map(::File)) })
         addPhotoTimeSyncAction(actions, paths.map(::File))
         if (paths.size == 1) actions.add("文件信息" to {
             val file = File(paths.single())

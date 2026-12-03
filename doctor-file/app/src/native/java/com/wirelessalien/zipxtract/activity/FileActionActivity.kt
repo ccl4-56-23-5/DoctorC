@@ -43,10 +43,11 @@ abstract class FileActionActivity : Activity() {
     protected val colors by lazy { Palette(this) }
     protected val openDialogs = mutableSetOf<Dialog>()
     protected val popups by lazy { NativePopups(this) }
-    protected val bookmarkKey = "directory_bookmarks"
+    internal val directoryBookmarks by lazy { DirectoryBookmarks(getSharedPreferences("native_ui", MODE_PRIVATE)) }
 
     protected abstract fun storageRoots(): List<File>
     protected abstract fun onFileOperationStarted()
+    protected abstract fun chooseMoveDestination(start: File, paths: List<String>)
 
     override fun onDestroy() {
         popups.dismiss()
@@ -56,7 +57,9 @@ abstract class FileActionActivity : Activity() {
     }
 
     protected fun fileOperation(action: String, start: File, paths: List<String>) {
-        if (paths.isNotEmpty()) folderPicker(start) { startFileJob(action, paths, it) }
+        if (paths.isEmpty()) return
+        if (action == "move") chooseMoveDestination(start, paths)
+        else folderPicker(start) { startFileJob(action, paths, it) }
     }
 
     protected fun confirmDelete(paths: List<String>, folder: File) {
@@ -301,16 +304,31 @@ abstract class FileActionActivity : Activity() {
             notice("请等待当前任务完成")
             return
         }
-        val job = FileOperationsDao(this).addFilesForJob(paths)
+        val dao = FileOperationsDao(this)
+        val job = dao.addFilesForJob(paths)
+        if (!startPreparedFileJob(action, job, paths.size, destination)) dao.deleteFilesForJob(job)
+    }
+
+    protected fun startPreparedFileJob(action: String, job: String, count: Int, destination: File?): Boolean {
+        if (ActiveOperation.busy()) {
+            notice("请等待当前任务完成")
+            return false
+        }
         ActiveOperation.start(when (action) {
             "move" -> "移动文件"
             "delete" -> "删除文件"
             PhotoTimeSync.ACTION -> PhotoTimeSync.TITLE
             else -> "复制文件"
-        }, "${paths.size} 个项目")
-        ContextCompat.startForegroundService(this, Intent(this, NativeFileService::class.java)
-            .putExtra("job", job).putExtra("operation", action).putExtra("destination", destination?.path))
+        }, "$count 个项目")
+        try {
+            ContextCompat.startForegroundService(this, Intent(this, NativeFileService::class.java)
+                .putExtra("job", job).putExtra("operation", action).putExtra("destination", destination?.path))
+        } catch (error: Exception) {
+            EventBus.emit(AppEvent.ArchiveError(error.message ?: "无法启动文件操作"))
+            return false
+        }
         onFileOperationStarted()
+        return true
     }
 
     protected fun showInfoPanel(file: File, onLocation: () -> Unit) {
@@ -350,13 +368,15 @@ abstract class FileActionActivity : Activity() {
         if (moves.isEmpty()) return
         val prefs = getSharedPreferences("native_ui", MODE_PRIVATE)
         val editor = prefs.edit()
-        for (key in listOf("favorites", "recent", bookmarkKey)) {
-            val paths = prefs.getStringSet(key, emptySet()).orEmpty().map { path ->
-                val move = moves.firstOrNull { path == it.first || path.startsWith(it.first + "/") }
-                if (move == null) path else move.second + path.removePrefix(move.first)
-            }.toSet()
+        fun remap(path: String): String {
+            val move = moves.firstOrNull { path == it.first || path.startsWith(it.first + "/") }
+            return if (move == null) path else move.second + path.removePrefix(move.first)
+        }
+        for (key in listOf("favorites", "recent")) {
+            val paths = prefs.getStringSet(key, emptySet()).orEmpty().map(::remap).toSet()
             editor.putStringSet(key, paths)
         }
+        directoryBookmarks.remap(editor, ::remap)
         editor.apply()
         EventBus.emit(AppEvent.RenameComplete(true))
     }
@@ -494,6 +514,10 @@ abstract class FileActionActivity : Activity() {
             }
         }
         list.adapter = adapter
+        val positions = mutableMapOf<File, Pair<Int, Int>>()
+        fun remember() {
+            list.getChildAt(0)?.let { positions[current] = list.firstVisiblePosition to it.top }
+        }
         fun refresh() {
             if (list.isAttachedToWindow) UiMotion.enter(list, true)
             path.text = displayPath(current)
@@ -502,16 +526,17 @@ abstract class FileActionActivity : Activity() {
                     !ArchiveSafety.isLink(it)
             }.sortedWith(compareBy<File> { !it.isDirectory }.thenBy { it.name.lowercase(Locale.ROOT) })
             adapter.notifyDataSetChanged()
-            list.setSelection(0)
+            val (index, top) = positions[current] ?: (0 to 0)
+            list.setSelectionFromTop(index.coerceAtMost(contents.lastIndex.coerceAtLeast(0)), top)
         }
-        fun goUp():Boolean{val parent=current.parentFile?.takeIf{f->storageRoots().any{f.path==it.path||f.path.startsWith(it.path+"/")}}?:return false;current=parent;refresh();return true};up.setOnClickListener{goUp()};dialog.dialog.onBackAction={goUp()}
-        storage.setOnClickListener{it.menuAnchor();val roots=storageRoots();menu("存储位置",roots.mapIndexed{i,f->if(i==0)"内部存储"else"存储卡 ${f.name}"}){current=roots[it];refresh()}}
-        create.setOnClickListener{newFolder(current){refresh()}}
+        fun go(folder: File) { remember(); current = folder; refresh() }
+        fun goUp():Boolean{val parent=current.parentFile?.takeIf{f->storageRoots().any{f.path==it.path||f.path.startsWith(it.path+"/")}}?:return false;go(parent);return true};up.setOnClickListener{goUp()};dialog.dialog.onBackAction={goUp()}
+        storage.setOnClickListener{it.menuAnchor();val roots=storageRoots();menu("存储位置",roots.mapIndexed{i,f->if(i==0)"内部存储"else"存储卡 ${f.name}"}){go(roots[it])}}
+        create.setOnClickListener{newFolder(current){remember();refresh()}}
         list.setOnItemClickListener { _, _, position, _ ->
             val file = contents[position]
             if (file.isDirectory) {
-                current = file
-                refresh()
+                go(file)
             } else {
                 if (!selected.add(file)) selected.remove(file)
                 submit.isEnabled = selected.isNotEmpty()
@@ -527,13 +552,19 @@ abstract class FileActionActivity : Activity() {
         if(paths.isEmpty())return
         if(ActiveOperation.busy()){notice("请等待当前任务完成");return}
         val importedSources=paths.any{it.startsWith(File(cacheDir,"imports").path+"/")}
-        val saved=CreationOptions()
+        val saved=CreationOptions.load(this)
         var format=saved.format
+        var tarFormat=saved.format.takeUnless { it in listOf("7Z", "ZIP") } ?: "TAR_ONLY"
         val source=CreationOptions.sourceDirectory(paths)
         var output=if(importedSources)Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)else source
         val dialog=fullDialog("创建压缩包")
         val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(22),dp(2),dp(22),dp(20))}
-        val name=edit("压缩包名称").apply{id=R.id.archive_name;setText(if(paths.size==1)File(paths.first()).name else "文件归档");selectAll()}
+        val defaultName = output.name.takeIf(FileManagerKernel::validName) ?: "文件归档"
+        val name = edit("压缩包名称").apply {
+            id = R.id.archive_name
+            setText(defaultName)
+            selectAll()
+        }
         section(content,"压缩包名称");content.addView(name,LinearLayout.LayoutParams(-1,dp(56)))
         section(content,"压缩格式")
         val formats=LinearLayout(this).apply{background=colors.background(colors.surface,dp(16).toFloat());setPadding(dp(4),dp(4),dp(4),dp(4))}
@@ -549,7 +580,7 @@ abstract class FileActionActivity : Activity() {
         }
         val passwordToggle=toggleRow("设置密码",R.id.archive_password_toggle,saved.passwordEnabled).second
         val passwordRow=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL;visibility=if(saved.passwordEnabled)View.VISIBLE else View.GONE}
-        val password=edit("输入密码").apply{id=R.id.archive_password;inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD;setText(saved.password)}
+        val password=edit("输入密码").apply{id=R.id.archive_password;isSaveEnabled=false;inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD;setText(saved.password)}
         passwordRow.addView(password,LinearLayout.LayoutParams(0,dp(54),1f));var reveal=false
         passwordRow.addView(iconButton("eye","显示或隐藏密码"){reveal=!reveal;password.inputType=InputType.TYPE_CLASS_TEXT or if(reveal)InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD else InputType.TYPE_TEXT_VARIATION_PASSWORD;password.setSelection(password.length())},LinearLayout.LayoutParams(dp(48),dp(48)))
         content.addView(passwordRow);passwordToggle.setOnCheckedChangeListener{_,checked->passwordRow.visibility=if(checked)View.VISIBLE else View.GONE}
@@ -572,25 +603,34 @@ abstract class FileActionActivity : Activity() {
             passwordToggle.isEnabled=format in listOf("7Z","ZIP");passwordRow.visibility=if(passwordToggle.isEnabled&&passwordToggle.isChecked)View.VISIBLE else View.GONE
         }
         for((i,text) in listOf("7z","ZIP","TAR").withIndex()){
-            val button=label(text,16f,colors.text,true).apply{id=listOf(R.id.archive_format_7z,R.id.archive_format_zip,R.id.archive_format_tar)[i];gravity=Gravity.CENTER;setOnClickListener{format=when(i){0->"7Z";1->"ZIP";else->if(saved.format !in listOf("7Z","ZIP"))saved.format else"TAR_ONLY"};updateFormat()}}
+            val button=label(text,16f,colors.text,true).apply{id=listOf(R.id.archive_format_7z,R.id.archive_format_zip,R.id.archive_format_tar)[i];gravity=Gravity.CENTER;setOnClickListener{format=when(i){0->"7Z";1->"ZIP";else->tarFormat};updateFormat()}}
             formatButtons+=button;formats.addView(button,LinearLayout.LayoutParams(0,-1,1f))
         }
-        tarType.setOnClickListener{it.menuAnchor();val keys=listOf("TAR_ONLY","gz","xz","bzip2","lzma","zstd");menu("TAR 类型",keys.map{formatLabel(it)},keys.indexOf(format)){format=keys[it];updateFormat()}}
+        tarType.setOnClickListener{it.menuAnchor();val keys=listOf("TAR_ONLY","gz","xz","bzip2","lzma","zstd");menu("TAR 类型",keys.map{formatLabel(it)},keys.indexOf(format)){tarFormat=keys[it];format=tarFormat;updateFormat()}}
         updateFormat()
         val scroll=ScrollView(this).apply{isFillViewport=false;clipToPadding=false};scroll.addView(content)
         dialog.body.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        fun currentOptions() = CreationOptions(
+            format, passwordToggle.isChecked, password.text.toString(), splitPair.second.isChecked,
+            splitValue.text.toString().toLongOrNull()?.takeIf { it in 1..1048576 } ?: saved.splitMb,
+            if (importedSources) saved.delete else delete.isChecked
+        )
         val start=primary("开始压缩"){
             val archiveName=name.text.toString().trim()
             if(!FileManagerKernel.validName(archiveName)){name.error="名称不能含路径分隔符";return@primary}
             if(passwordToggle.isChecked&&passwordToggle.isEnabled&&password.text.isEmpty()){password.error="请输入密码，或关闭密码选项";return@primary}
             val splitMb=splitValue.text.toString().toLongOrNull()?:0
             if(format=="ZIP"&&splitPair.second.isChecked&&(splitMb<1||splitMb>1048576)){splitValue.error="请输入 1—1048576 MB";return@primary}
-            val options=CreationOptions(format,passwordToggle.isChecked,password.text.toString(),splitPair.second.isChecked,if(splitMb>0)splitMb else saved.splitMb,if(importedSources)saved.delete else delete.isChecked)
+            val options=currentOptions()
             dialog.dialog.close{startArchive(paths,archiveName,output,options.copy(delete=delete.isChecked))}
         }.apply{id=R.id.archive_start}
         startButton=start;deletionText()
         dialog.body.addView(start,LinearLayout.LayoutParams(-1,dp(54)).apply{setMargins(dp(22),dp(12),dp(22),dp(20))})
-        dialog.dialog.setOnDismissListener{openDialogs.remove(dialog.dialog)}
+        dialog.dialog.setOnDismissListener {
+            openDialogs.remove(dialog.dialog)
+            runCatching { CreationOptions.save(this, saved, currentOptions()) }
+                .onFailure { notice("无法保存压缩设置") }
+        }
         sizeDialog(dialog);dialog.dialog.show()
     }
     private fun formatLabel(format:String)=when(format){"TAR_ONLY"->"TAR";"bzip2"->"TAR.BZ2";"zstd"->"TAR.ZST";else->"TAR.${format.uppercase()}"}

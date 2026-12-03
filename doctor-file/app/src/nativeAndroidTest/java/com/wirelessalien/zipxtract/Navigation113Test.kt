@@ -183,6 +183,118 @@ class Navigation113Test {
         click(root.name)
         expectRealDirectory()
     }
+    @Test fun returningFromChildDirectoryRestoresTheParentRowAndOffset() {
+        repeat(40) { File(root, "dir-%02d".format(it)).mkdir() }
+        launch()
+        val child = File(root, "dir-22")
+        scenario!!.onActivity { activity ->
+            val layout = activity.recycler.layoutManager as androidx.recyclerview.widget.LinearLayoutManager
+            layout.scrollToPositionWithOffset(23, -32)
+        }
+        var before = Pair(-1, 0)
+        await("the parent is scrolled to the child") {
+            scenario!!.onActivity { activity ->
+                val layout = activity.recycler.layoutManager as androidx.recyclerview.widget.LinearLayoutManager
+                val first = layout.findFirstVisibleItemPosition()
+                before = first to (layout.findViewByPosition(first)?.top ?: 0)
+            }
+            before.first == 23
+        }
+        click(child.name)
+        expect(MainActivity.Page.DIRECTORY)
+        await("inside the child directory") {
+            var current: Any? = null
+            scenario!!.onActivity { current = field(it, "directory") }
+            current == child
+        }
+        click(description = "返回")
+        await("the exact parent viewport") {
+            var restored = false
+            scenario!!.onActivity { activity ->
+                val layout = activity.recycler.layoutManager as androidx.recyclerview.widget.LinearLayoutManager
+                val first = layout.findFirstVisibleItemPosition()
+                restored = field(activity, "directory") == root && first == before.first &&
+                    (layout.findViewByPosition(first)?.top ?: 0) == before.second
+            }
+            restored
+        }
+    }
+
+    @Test fun movingUsesTheSameDirectoryBrowserAndProgressPipeline() {
+        val destination = File(root, "move-target").apply { mkdir() }
+        val source = File(root, "ordinary.txt")
+        launch()
+        scenario!!.onActivity { activity ->
+            val title = all(activity.recycler).filterIsInstance<TextView>().first { it.text == source.name }
+            var row: View = title
+            while (row.id != R.id.file_row) row = row.parent as View
+            assertTrue(row.performLongClick())
+        }
+        click(description = "移动")
+        expect(MainActivity.Page.DIRECTORY)
+        click(destination.name)
+        click(description = "移动到此处")
+        await("moving completed inside the ordinary directory browser") {
+            !source.exists() && File(destination, source.name).takeIf(File::isFile)?.readText() == "original file"
+        }
+        expect(MainActivity.Page.DIRECTORY)
+    }
+    @Test fun homeBookmarkUsesAnEditableNameAndStillOpensItsSavedPath() {
+        prefs.edit().putStringSet("directory_bookmarks", setOf(root.path)).commit()
+        launch(true)
+        val rename = context.getString(R.string.bookmark_rename)
+        val save = context.getString(R.string.bookmark_save)
+        val alias = "验收书签"
+        fun editName(label: String, name: String) {
+            click(description = context.getString(R.string.bookmark_options, label))
+            assertTrue(windowText(rename, click = true))
+            androidx.test.espresso.Espresso.onView(
+                androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom(android.widget.EditText::class.java)
+            ).inRoot(androidx.test.espresso.matcher.RootMatchers.isDialog())
+                .perform(androidx.test.espresso.action.ViewActions.replaceText(name))
+            assertTrue(windowText(save, click = true))
+        }
+        editName(root.name, "  $alias  ")
+        assertTrue(windowText(alias))
+        scenario!!.recreate()
+        assertTrue(windowText(alias))
+        click(alias)
+        expectRealDirectory()
+        click(description = "压缩")
+        expect(MainActivity.Page.ARCHIVES)
+        editName(alias, "")
+        assertTrue(windowText(root.name))
+    }
+
+    @Test fun bookmarkNamesFollowDirectoryPathRemappingIncludingSwaps() {
+        val first = File(root, "first").path
+        val second = File(root, "second").path
+        val child = File(first, "nested").path
+        val store = com.wirelessalien.zipxtract.nativeui.DirectoryBookmarks(prefs)
+        for ((path, name) in listOf(first to "甲", second to "乙", child to "子目录")) {
+            store.setSaved(path, true)
+            store.setName(path, name)
+        }
+        val editor = prefs.edit()
+        val movedChild = File(second, "nested").path
+        store.remap(editor) { path ->
+            when (path) {
+                first -> second
+                second -> first
+                child -> movedChild
+                else -> path
+            }
+        }
+        editor.commit()
+        assertEquals("甲", store.name(second))
+        assertEquals("乙", store.name(first))
+        assertEquals("子目录", store.name(movedChild))
+        assertFalse(store.contains(child))
+        assertNull(store.name(child))
+        store.setSaved(second, false)
+        store.setSaved(second, true)
+        assertNull(store.name(second))
+    }
     @Test fun archiveMenuOpensTextAndCanExtractFromPreviewToCurrentPath() {
         launch()
         click("navigation.zip")

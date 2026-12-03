@@ -4,6 +4,12 @@
     <string name="bookmarks_empty">暂无书签</string>
     <string name="bookmark_add_current">添加当前路径为书签</string>
     <string name="bookmark_remove_current">删除当前路径书签</string>
+    <string name="bookmark_rename_current">重命名当前路径书签</string>
+    <string name="bookmark_rename">重命名书签</string>
+    <string name="bookmark_remove">删除书签</string>
+    <string name="bookmark_options">书签选项：%1$s</string>
+    <string name="bookmark_name_hint">默认名称：%1$s</string>
+    <string name="bookmark_save">保存</string>
     <string name="bookmark_remove_named">删除书签：%1$s</string>
     <string name="bookmark_added">已添加书签</string>
     <string name="bookmark_removed">已删除书签</string>

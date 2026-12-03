@@ -56,6 +56,7 @@ class MediaPreviewActivity : ComponentActivity() {
     private val layout by lazy { LinearLayoutManager(this, RecyclerView.HORIZONTAL, false) }
     private var items = emptyList<PreviewItem>()
     private var page = RecyclerView.NO_POSITION
+    private var headingPage = RecyclerView.NO_POSITION
     private var started = false
     private var player: ExoPlayer? = null
     private var videoPage: PreviewVideoPage? = null
@@ -87,7 +88,7 @@ class MediaPreviewActivity : ComponentActivity() {
             }
             val restored = savedInstanceState?.getInt("page", -1) ?: -1
             page = if (restored in items.indices) restored else sequence.start
-            refreshHeading()
+            refreshHeading(page)
             pager.adapter = Pages()
             layout.scrollToPositionWithOffset(page, 0)
             pager.doOnNextLayout { settlePage() }
@@ -135,6 +136,12 @@ class MediaPreviewActivity : ComponentActivity() {
             itemAnimator = null
             overScrollMode = View.OVER_SCROLL_NEVER
             addOnScrollListener(object : RecyclerView.OnScrollListener() {
+                override fun onScrolled(view: RecyclerView, dx: Int, dy: Int) {
+                    if (items.getOrNull(page)?.let { previewKind(it.mime) } != PreviewKind.PHOTO) return
+                    val centered = snap.findSnapView(layout) ?: return
+                    refreshHeading(view.getChildAdapterPosition(centered))
+                }
+
                 override fun onScrollStateChanged(view: RecyclerView, state: Int) {
                     if (state == RecyclerView.SCROLL_STATE_IDLE) settlePage()
                 }
@@ -206,13 +213,15 @@ class MediaPreviewActivity : ComponentActivity() {
         if (target in items.indices) pager.smoothScrollToPosition(target)
     }
 
-    private fun refreshHeading() {
-        val item = items.getOrNull(page) ?: return
+    private fun refreshHeading(index: Int) {
+        if (headingPage == index) return
+        val item = items.getOrNull(index) ?: return
+        headingPage = index
         title.text = item.name
-        positionText.text = if (items.size > 1) "${page + 1} / ${items.size}" else ""
+        positionText.text = if (items.size > 1) "${index + 1} / ${items.size}" else ""
         positionText.visibility = if (items.size > 1) View.VISIBLE else View.GONE
-        previous.isEnabled = page > 0
-        next.isEnabled = page < items.lastIndex
+        previous.isEnabled = index > 0
+        next.isEnabled = index < items.lastIndex
         previous.alpha = if (previous.isEnabled) 1f else .30f
         next.alpha = if (next.isEnabled) 1f else .30f
         if (items.size == 1) {
@@ -233,8 +242,8 @@ class MediaPreviewActivity : ComponentActivity() {
             resumeAt = 0
             resumePlaying = true
             draggingSeek = false
-            refreshHeading()
         }
+        refreshHeading(index)
         if (started && view is PreviewVideoPage && view !== videoPage) {
             releaseVideo()
             startVideo(view, items[index])
@@ -367,7 +376,7 @@ class MediaPreviewActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         snapshotVideo()
-        outState.putInt("page", page)
+        outState.putInt("page", headingPage)
         outState.putLong("time", resumeAt)
         outState.putBoolean("playing", resumePlaying)
         outState.putFloat("rate", rate)

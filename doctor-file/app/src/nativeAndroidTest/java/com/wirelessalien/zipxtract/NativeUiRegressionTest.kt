@@ -31,10 +31,15 @@ class NativeUiRegressionTest {
         for(cmd in listOf("appops set ${context.packageName} MANAGE_EXTERNAL_STORAGE allow","pm grant ${context.packageName} android.permission.POST_NOTIFICATIONS"))
             ParcelFileDescriptor.AutoCloseInputStream(ins.uiAutomation.executeShellCommand(cmd)).use{it.readBytes()}
         root=File(context.getExternalFilesDir(null),"native-ui-${System.nanoTime()}").apply{mkdirs()}
-        CreationOptions.retireStoredOptions(context)
+        resetCreationOptions()
         context.getSharedPreferences("native_ui",0).edit().putString("sort","name").putBoolean("descending",false).apply()
     }
-    @After fun cleanup(){scenario?.close();CreationOptions.retireStoredOptions(context);root.deleteRecursively()}
+    @After fun cleanup(){scenario?.close();resetCreationOptions();root.deleteRecursively()}
+    private fun resetCreationOptions() {
+        context.getSharedPreferences("native_creation_options", 0).edit().clear().commit()
+        android.util.AtomicFile(File(context.noBackupFilesDir, "archive-creation-password")).delete()
+        CreationOptions.retireLegacyOptions(context)
+    }
     private fun launch(){
         val intent=Intent(context,MainActivity::class.java).setAction(MainActivity.ACTION_OPEN_DIRECTORY)
             .putExtra(MainActivity.EXTRA_DIRECTORY_PATH,root.path)
@@ -85,26 +90,36 @@ class NativeUiRegressionTest {
         scenario!!.onActivity{it.recycler.scrollToPosition(0)};ins.waitForIdleSync();android.os.SystemClock.sleep(200)
         scenario!!.onActivity{assertEquals(View.INVISIBLE,it.findViewById<View>(R.id.native_top_fade).visibility)}
     }
-    @Test fun creationUsesFreshOptionsAndCurrentSourceEveryTime(){
+    @Test fun creationRemembersOptionsAndStillUsesTheCurrentSource(){
         val a=File(root,"第一份.txt").apply{writeText("one")}
         val other=File(root,"另一个目录").apply{mkdirs()};val b=File(other,"第二份.txt").apply{writeText("two")}
         launch();scenario!!.onActivity{it.showCreate(listOf(a.path))};settle()
         val dialog=androidx.test.espresso.matcher.RootMatchers.isDialog()
-        onView(withId(R.id.archive_name)).inRoot(dialog).check(matches(withText(a.name)))
+        onView(withId(R.id.archive_name)).inRoot(dialog).check(matches(withText(root.name)))
+        onView(withId(R.id.archive_name)).inRoot(dialog).perform(replaceText("自定义压缩名"))
         onView(withId(R.id.archive_path)).inRoot(dialog).check(matches(withText(org.hamcrest.Matchers.containsString(root.name))))
         onView(withId(R.id.archive_format_zip)).inRoot(dialog).perform(click())
+        onView(withId(R.id.archive_password_toggle)).inRoot(dialog).perform(scrollTo(),click())
+        val testPassword = "fixture-password-73"
+        onView(withId(R.id.archive_password)).inRoot(dialog).perform(scrollTo(),replaceText(testPassword),
+            androidx.test.espresso.action.ViewActions.closeSoftKeyboard())
         onView(withId(R.id.archive_delete)).inRoot(dialog).perform(scrollTo(),click())
         onView(withContentDescription("返回")).inRoot(dialog).perform(click());settle()
+        ActiveOperation.init(context)
+        scenario!!.recreate()
         scenario!!.onActivity{it.showCreate(listOf(b.path))};settle()
-        onView(withId(R.id.archive_name)).inRoot(dialog).check(matches(withText(b.name)))
+        onView(withId(R.id.archive_name)).inRoot(dialog).check(matches(withText(other.name)))
         onView(withId(R.id.archive_path)).inRoot(dialog).check(matches(withText(org.hamcrest.Matchers.containsString(other.name))))
-        onView(withId(R.id.archive_delete)).inRoot(dialog).check(matches(isNotChecked()))
-        onView(withId(R.id.archive_password_toggle)).inRoot(dialog).check(matches(isNotChecked()))
+        onView(withId(R.id.archive_delete)).inRoot(dialog).check(matches(isChecked()))
+        onView(withId(R.id.archive_password_toggle)).inRoot(dialog).check(matches(isChecked()))
+        onView(withId(R.id.archive_password)).inRoot(dialog).check(matches(withText(testPassword)))
+        assertEquals("ZIP", CreationOptions.load(context).format)
+        assertFalse(File(context.noBackupFilesDir, "archive-creation-password").readBytes()
+            .toString(Charsets.ISO_8859_1).contains(testPassword))
         onView(withText(org.hamcrest.Matchers.containsString("已记忆"))).check(androidx.test.espresso.assertion.ViewAssertions.doesNotExist())
         onView(withText("无损压缩 · 完整校验")).check(androidx.test.espresso.assertion.ViewAssertions.doesNotExist())
         onView(withText(org.hamcrest.Matchers.containsString("除名称与路径外"))).check(androidx.test.espresso.assertion.ViewAssertions.doesNotExist())
         assertTrue(context.getSharedPreferences("native_creation_secure",0).all.isEmpty())
-        saveScreenshot("create-clean")
     }
     @Test fun removedHistoryAndMemoryAreErasedAndClassesAreAbsent(){
         context.getSharedPreferences("native_tasks",0).edit().putString("items","old task").commit()

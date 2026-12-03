@@ -13,13 +13,13 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.NoMatchingViewException
-import androidx.test.espresso.Espresso.pressBack
 import androidx.test.espresso.action.ViewActions.click
 import androidx.test.espresso.action.ViewActions.longClick
 import androidx.test.espresso.action.ViewActions.pressImeActionButton
 import androidx.test.espresso.action.ViewActions.replaceText
 import androidx.test.espresso.assertion.ViewAssertions.doesNotExist
 import androidx.test.espresso.assertion.ViewAssertions.matches
+import androidx.test.espresso.matcher.RootMatchers.isDialog
 import androidx.test.espresso.matcher.ViewMatchers.hasFocus
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.withContentDescription
@@ -216,11 +216,11 @@ class OpaqueMotionRegressionTest {
         onView(withText("已选 2 项")).check(matches(isDisplayed()))
 
         onView(withContentDescription("压缩")).perform(click())
-        onView(withId(R.id.archive_name)).check(matches(withText("文件归档")))
+        onView(withId(R.id.archive_name)).check(matches(withText(root.name)))
         // MotionDialog settles asynchronously after Espresso first sees its fields.
         android.os.SystemClock.sleep(600)
         ins.waitForIdleSync()
-        pressBack()
+        onView(withContentDescription("返回")).inRoot(isDialog()).perform(click())
         awaitVisible(withText("已选 2 项"))
         onView(withContentDescription("复制")).perform(click())
         android.os.SystemClock.sleep(600)

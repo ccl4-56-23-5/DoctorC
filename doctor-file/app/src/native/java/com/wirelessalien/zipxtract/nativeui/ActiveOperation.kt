@@ -9,7 +9,7 @@ object ActiveOperation {
     var phase="";private set
     @Synchronized fun init(context:Context){
         context.getSharedPreferences("native_tasks",0).edit().clear().apply()
-        CreationOptions.retireStoredOptions(context)
+        CreationOptions.retireLegacyOptions(context)
     }
     @Synchronized fun busy()=running
     @Synchronized fun start(title:String,detail:String){running=true;progress=0;phase=title}

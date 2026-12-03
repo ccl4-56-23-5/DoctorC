@@ -53,7 +53,10 @@ class NativeFileService:Service(){
                 val destination=File(intent.getStringExtra("destination")?:File(files.first()).parent!!)
                 val check={ArchiveSafety.checkCancelled{cancelled.get()}}
                 val retained=if(action=="delete")FileManagerKernel.delete(files,check)else
-                    FileManagerKernel.copyOrMove(files,destination,action=="move",check){EventBus.emit(AppEvent.ArchiveProgress(it))}
+                    FileManagerKernel.copyOrMove(files,destination,action=="move",check) {
+                        val phase = if (action == "move") "正在移动" else "正在复制"
+                        EventBus.emit(AppEvent.ArchiveProgress(it, "$phase $it%"))
+                    }
                 EventBus.emit(AppEvent.ArchiveComplete(destination.path,if(retained.isEmpty())"操作完成" else "操作完成，${retained.size} 个项目因变化或权限问题保留"))
                 FileUtils.scanFiles(this@NativeFileService,files+destination.path)
             }catch(e:Exception){EventBus.emit(AppEvent.ArchiveError(e.message?:"操作未完成"))}

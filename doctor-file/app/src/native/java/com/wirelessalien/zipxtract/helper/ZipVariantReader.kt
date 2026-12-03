@@ -53,7 +53,7 @@ internal class ZipVariantReader private constructor(private val source: Signatur
         val compressedSize = header.compressedSize
         if (data > directory.start || compressedSize > directory.start - data) damaged()
         val key = if (header.isEncrypted) {
-            if (header.encryptionMethod != EncryptionMethod.AES) throw IOException("此DZIP加密方式暂不支持")
+            if (header.encryptionMethod != EncryptionMethod.AES) throw IOException("此压缩包的加密方式暂不支持")
             if (password == null) throw IOException("请输入压缩包密码")
             findPassword(header, data, password)
         } else null
@@ -263,6 +263,6 @@ internal class ZipVariantReader private constructor(private val source: Signatur
         fun <T> read(file: File, check: () -> Unit, action: (ZipVariantReader) -> T): T =
             SignatureFile(file).use { action(ZipVariantReader(it, check)) }
 
-        private fun damaged(): Nothing = throw IOException("DZIP结构无效、条目过多或分卷不完整")
+        private fun damaged(): Nothing = throw IOException("压缩包结构无效、条目过多或分卷不完整")
     }
 }
