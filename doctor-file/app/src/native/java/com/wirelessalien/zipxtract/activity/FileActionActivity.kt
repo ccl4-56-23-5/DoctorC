@@ -27,11 +27,13 @@ import com.wirelessalien.zipxtract.constant.ServiceConstants as S
 import com.wirelessalien.zipxtract.helper.AppEvent
 import com.wirelessalien.zipxtract.helper.ArchiveSafety
 import com.wirelessalien.zipxtract.helper.EventBus
+import com.wirelessalien.zipxtract.helper.ExtractionMode
 import com.wirelessalien.zipxtract.helper.FileOperationsDao
 import com.wirelessalien.zipxtract.lan.*
 import com.wirelessalien.zipxtract.nativeui.*
 import com.wirelessalien.zipxtract.service.NativeFileService
 import com.wirelessalien.zipxtract.service.SafeArchiveService
+import com.wirelessalien.zipxtract.service.SafeExtractionService
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.combine
 import java.io.File
@@ -47,7 +49,6 @@ abstract class FileActionActivity : Activity() {
 
     protected abstract fun storageRoots(): List<File>
     protected abstract fun onFileOperationStarted()
-    protected abstract fun chooseMoveDestination(start: File, paths: List<String>)
 
     override fun onDestroy() {
         popups.dismiss()
@@ -58,8 +59,79 @@ abstract class FileActionActivity : Activity() {
 
     protected fun fileOperation(action: String, start: File, paths: List<String>) {
         if (paths.isEmpty()) return
-        if (action == "move") chooseMoveDestination(start, paths)
-        else folderPicker(start) { startFileJob(action, paths, it) }
+        folderPicker(start) { startFileJob(action, paths, it) }
+    }
+
+    internal fun moveFromStation(group: TransferStation.Group, destination: File): Boolean {
+        if (ActiveOperation.busy()) {
+            notice("请等待当前任务完成")
+            return false
+        }
+        val dao = FileOperationsDao(this)
+        val job = dao.addFilesForJob(group.paths.toList())
+        if (TransferStation.begin(group.id, job) && startPreparedFileJob("move", job, group.paths.size, destination))
+            return true
+        TransferStation.finish(job)
+        dao.deleteFilesForJob(job)
+        return false
+    }
+
+    protected fun isLocalArchivePath(path: String): Boolean =
+        !File(path).isDirectory && CategoryCatalog.matches("压缩包", File(path).name)
+
+    protected fun showBatchExtraction(paths: List<String>, onStarted: () -> Unit) {
+        if (paths.isEmpty() || !paths.all(::isLocalArchivePath)) return
+        popups.showRows("解压 ${paths.size} 个选中项", listOf(
+            NativePopups.Row("解压到当前路径"), NativePopups.Row("智能解压")
+        )) { choice ->
+            val mode = if (choice == 0) ExtractionMode.CURRENT else ExtractionMode.SMART
+            if (startBatchExtraction(paths, mode, null)) onStarted()
+        }
+    }
+
+    private fun startBatchExtraction(paths: List<String>, mode: ExtractionMode, password: String?): Boolean {
+        if (ActiveOperation.busy()) {
+            notice("请等待当前任务完成")
+            return false
+        }
+        val dao = FileOperationsDao(this)
+        val job = dao.addFilesForJob(paths)
+        ActiveOperation.start("解压文件", "${paths.size} 个项目")
+        try {
+            ContextCompat.startForegroundService(this, Intent(this, SafeExtractionService::class.java)
+                .putExtra(S.EXTRA_JOB_ID, job).putExtra(S.EXTRA_PASSWORD, password)
+                .putExtra(SafeExtractionService.EXTRA_BATCH, true)
+                .putExtra(SafeExtractionService.EXTRA_MODE, mode.name))
+        } catch (error: Exception) {
+            dao.deleteFilesForJob(job)
+            EventBus.emit(AppEvent.ExtractionError(error.message ?: "无法启动解压"))
+            return false
+        }
+        onFileOperationStarted()
+        return true
+    }
+
+    protected fun showBatchExtractionResult(result: AppEvent.ExtractionBatchFinished) {
+        val summary = result.summary()
+        if (result.failures.isEmpty()) {
+            notice(summary)
+            return
+        }
+        val details = result.failures.take(8).joinToString("\n") { "${File(it.path).name} · ${it.reason}" }
+        val more = (result.failures.size - 8).takeIf { it > 0 }?.let { "\n另有 ${it} 个压缩包未完成" }.orEmpty()
+        val locked = result.failures.filter { it.passwordRequired }.map { it.path }
+        if (locked.isEmpty() || result.cancelled) {
+            errorDialog(summary, details + more)
+            return
+        }
+        messagePanel(summary, details + more, "输入密码重试", false) {
+            val field = edit("输入压缩包密码").apply {
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            }
+            nativePrompt("重试 ${locked.size} 个压缩包", field, "解压") {
+                startBatchExtraction(locked, result.mode, field.text.toString())
+            }
+        }
     }
 
     protected fun confirmDelete(paths: List<String>, folder: File) {

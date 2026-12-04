@@ -41,6 +41,7 @@ import com.wirelessalien.zipxtract.nativeui.PhotoTimeSync
 import com.wirelessalien.zipxtract.nativeui.CreationOptions
 import com.wirelessalien.zipxtract.nativeui.DockGeometry
 import com.wirelessalien.zipxtract.nativeui.DragSelectionController
+import com.wirelessalien.zipxtract.nativeui.TransferStationView
 import com.wirelessalien.zipxtract.nativeui.GlassMaterial
 import com.wirelessalien.zipxtract.nativeui.LiquidGlassStyle
 import com.wirelessalien.zipxtract.nativeui.LiquidGlassView
@@ -76,6 +77,8 @@ class SearchActivity : FileActionActivity() {
     private lateinit var selectionTitle: TextView
     private lateinit var recycler: RecyclerView
     private lateinit var dragSelection: DragSelectionController
+    private lateinit var transferStation: TransferStationView
+    private lateinit var extractAction: View
     private lateinit var actionHost: FrameLayout
     private lateinit var actionDock: LiquidGlassView
     private lateinit var actionButtons: LinearLayout
@@ -97,15 +100,6 @@ class SearchActivity : FileActionActivity() {
     private val includeHidden by lazy { intent.getBooleanExtra(EXTRA_HIDDEN, false) }
 
     override fun storageRoots() = roots
-
-    override fun chooseMoveDestination(start: File, paths: List<String>) {
-        if (ActiveOperation.busy()) {
-            notice("请等待当前任务完成")
-            return
-        }
-        runCatching { MainActivity.openMoveFromSearch(this, start, paths) }
-            .onFailure { notice(it.message ?: "无法选择移动位置") }
-    }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -172,6 +166,7 @@ class SearchActivity : FileActionActivity() {
         resumed = false
         renameIcon.setHostResumed(false)
         dragSelection.cancelGesture()
+        transferStation.suspendDrag()
         super.onPause()
     }
 
@@ -362,6 +357,8 @@ class SearchActivity : FileActionActivity() {
         actionDock = createActionDock(target)
         actionHost.addView(actionDock, FrameLayout.LayoutParams(1, 1, Gravity.BOTTOM or Gravity.LEFT))
         actionHost.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> layoutActionDock() }
+        transferStation = TransferStationView(actionHost, recycler, colors, scope,
+            onStaged = ::clearSelection)
         addView(actionHost, LinearLayout.LayoutParams(-1, 0, 1f))
         taskBanner = LinearLayout(this@SearchActivity).apply {
             visibility = View.GONE
@@ -384,7 +381,7 @@ class SearchActivity : FileActionActivity() {
         addView(actionButtons, FrameLayout.LayoutParams(-1, -1))
         addAction("compress", "压缩") { createArchive(selected.toList()) }
         addAction("copy", "复制") { transfer("copy") }
-        addAction("move", "移动") { transfer("move") }
+        extractAction = addAction("extract", "解压") { showBatchExtraction(selected.toList(), ::clearSelection) }
         addAction("rename", "重命名") { renameFiles(selected.map(::File), it) }
         addAction("transfer", "传输") { showLanSend(selected.map(::File)) }
         addAction("more", "更多") { showSelectionMenu() }
@@ -394,7 +391,7 @@ class SearchActivity : FileActionActivity() {
         }
     }
 
-    private fun addAction(icon: String, title: String, run: (View) -> Unit) {
+    private fun addAction(icon: String, title: String, run: (View) -> Unit): View {
         val button = LinearLayout(this).apply {
             gravity = Gravity.CENTER
             orientation = LinearLayout.VERTICAL
@@ -413,6 +410,7 @@ class SearchActivity : FileActionActivity() {
             TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(this, 8, 13, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
         }, LinearLayout.LayoutParams(-1, dp(20)))
         actionButtons.addView(button, LinearLayout.LayoutParams(0, -1, 1f))
+        return button
     }
 
     private fun layoutActionDock() {
@@ -426,7 +424,8 @@ class SearchActivity : FileActionActivity() {
             return
         }
         val metrics = DockGeometry.calculate(actionHost.width, resources.displayMetrics.density,
-            resources.configuration.fontScale, DockGeometry.Mode.ACTIONS, actionButtons.childCount, root.paddingBottom)
+            resources.configuration.fontScale, DockGeometry.Mode.ACTIONS,
+            actionButtons.childCount - if (extractAction.visibility == View.GONE) 1 else 0, root.paddingBottom)
         val lp = actionDock.layoutParams as FrameLayout.LayoutParams
         if (lp.width != metrics.capsule.width || lp.height != metrics.capsule.height ||
             lp.leftMargin != metrics.capsule.left || lp.bottomMargin != metrics.bottomClearance) {
@@ -473,6 +472,8 @@ class SearchActivity : FileActionActivity() {
 
     private fun renderSelection() {
         val active = selected.isNotEmpty()
+        extractAction.visibility = if (active && selected.all(::isLocalArchivePath)) View.VISIBLE else View.GONE
+        transferStation.setSelectionAvailable(active)
         selectionTitle.text = "已选 ${selected.size} 项"
         if ((selectionToolbar.visibility == View.VISIBLE) != active) {
             searchToolbar.visibility = if (active) View.GONE else View.VISIBLE
@@ -482,13 +483,14 @@ class SearchActivity : FileActionActivity() {
             layoutActionDock()
             updateSelectionBack(active)
         }
+        layoutActionDock()
         adapter.notifyItemRangeChanged(0, adapter.itemCount, SELECTION_PAYLOAD)
     }
 
     private fun updateSelectionBack(active: Boolean) {
         if (Build.VERSION.SDK_INT < 33) return
         if (active) {
-            val callback = OnBackInvokedCallback { clearSelection() }
+            val callback = OnBackInvokedCallback { if (!transferStation.closePanel()) clearSelection() }
             selectionBack = callback
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
         } else {
@@ -499,6 +501,7 @@ class SearchActivity : FileActionActivity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (transferStation.closePanel()) return
         if (selected.isEmpty()) super.onBackPressed() else clearSelection()
     }
 
@@ -536,6 +539,10 @@ class SearchActivity : FileActionActivity() {
                         refreshResults()
                     }
                     is AppEvent.ExtractionComplete -> refreshResults()
+                    is AppEvent.ExtractionBatchFinished -> {
+                        refreshResults()
+                        if (resumed) showBatchExtractionResult(event)
+                    }
                     is AppEvent.ArchiveEdited -> refreshResults()
                     is AppEvent.RenameComplete -> {
                         if (event.clearSelection) clearSelection()
@@ -678,6 +685,7 @@ class SearchActivity : FileActionActivity() {
     override fun onDestroy() {
         pendingSearch?.cancel()
         updateSelectionBack(false)
+        transferStation.dispose()
         dragSelection.dispose()
         catalog.close()
         super.onDestroy()
@@ -747,7 +755,12 @@ class SearchActivity : FileActionActivity() {
             holder.itemView.setOnLongClickListener {
                 val position = holder.bindingAdapterPosition
                 if (position == RecyclerView.NO_POSITION) return@setOnLongClickListener false
-                if (!dragSelection.beginSelection(position)) toggleSelection(getItem(position).file.path)
+                val path = getItem(position).file.path
+                if (path in selected &&
+                    dragSelection.beginTransfer(position) { transferStation.startIncoming(selected.toList()) }) {
+                    return@setOnLongClickListener true
+                }
+                if (!dragSelection.beginSelection(position)) toggleSelection(path)
                 true
             }
         }

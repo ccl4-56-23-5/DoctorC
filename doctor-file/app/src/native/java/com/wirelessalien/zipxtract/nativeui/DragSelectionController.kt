@@ -148,6 +148,16 @@ class DragSelectionController(
         observeAdapter()
     }
 
+    /** Starts the platform drag only while the original row still owns a stationary press. */
+    fun beginTransfer(position: Int, start: () -> Boolean): Boolean {
+        if (disposed || !pointerDown || !mayBegin || consumingStream ||
+            position != downPosition || recycler.scrollState == RecyclerView.SCROLL_STATE_DRAGGING ||
+            recycler.isComputingLayout) return false
+        if (!start()) return false
+        cancelGesture()
+        return true
+    }
+
     /**
      * Call from the row's existing long-click BEFORE its old toggle/refresh action. True means the
      * controller handled both the initial toggle and the drag. False means no live eligible finger

@@ -27,6 +27,13 @@ sealed class AppEvent {
     data class ExtractionComplete(val dirPath: String, val removedArchivePath: String? = null) : AppEvent()
     data class ExtractionError(val errorMessage: String, val archivePath: String? = null,
                                val passwordRequired: Boolean = false) : AppEvent()
+    data class ExtractionFailure(val path: String, val reason: String, val passwordRequired: Boolean)
+    data class ExtractionBatchFinished(val mode: ExtractionMode, val total: Int, val completed: Int,
+                                       val failures: List<ExtractionFailure>, val removed: Set<String>,
+                                       val cancelled: Boolean) : AppEvent() {
+        fun summary(): String = if (cancelled) "已取消，完成 $completed/$total 个压缩包"
+            else "已解压 $completed/$total 个压缩包"
+    }
     data class ArchiveProgress(val progress: Int, val phase: String? = null) : AppEvent()
     data class ArchiveComplete(val dirPath: String?, val message: String? = null) : AppEvent()
     data class ArchiveEdited(val archivePath: String, val message: String) : AppEvent()

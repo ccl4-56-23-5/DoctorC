@@ -97,8 +97,7 @@ class MainActivity:FileActionActivity(){
     private var hostResumed=false
     private var renameIconView:ClockRenameIconView?=null
     private var sourcePicker=false
-    private data class MoveDestination(val job: String, val origin: Screen?)
-    private var moveDestination: MoveDestination? = null
+    private lateinit var transferStation: TransferStationView
     private var floatProgress=0f
     private var compactProgress=0f
     private val listItems=mutableListOf<Item>()
@@ -282,13 +281,6 @@ class MainActivity:FileActionActivity(){
                     anchor.getInt("position"), anchor.getInt("offset"), anchor.getInt("fallback"))
             }
         }
-        state?.getString("move_job")?.let { job ->
-            val origin = state.getBundle("move_origin")?.let {
-                Screen(Page.valueOf(it.getString("page") ?: Page.DIRECTORY.name), it.getString("directory") ?: directory.path,
-                    it.getString("category").orEmpty(), it.getString("query").orEmpty(), it.getParcelable("scroll"))
-            }
-            moveDestination = MoveDestination(job, origin)
-        }
         WindowCompat.setDecorFitsSystemWindows(window,false)
         WindowCompat.getInsetsController(window,window.decorView).apply{isAppearanceLightStatusBars=!colors.dark;isAppearanceLightNavigationBars=!colors.dark}
         window.statusBarColor=Color.TRANSPARENT;window.navigationBarColor=Color.TRANSPARENT
@@ -296,7 +288,7 @@ class MainActivity:FileActionActivity(){
         if (state == null || intent.action != BookMigration.SEND_ACTION) handleIntent(intent)
     }
     override fun onNewIntent(value:Intent){super.onNewIntent(value);intent=value;handleIntent(value)}
-    override fun onPause(){hostResumed=false;renameIconView?.setHostResumed(false);if(::dragSelection.isInitialized)dragSelection.cancelGesture();pausedAnchor=captureViewport();dock.cancelGesture();dockDragging=false;dockHolding=false;dockAnimator?.cancel();dockModeMotion.finish();dockStrength=0f;renderDock();clearPageMotion();super.onPause()}
+    override fun onPause(){hostResumed=false;transferStation.suspendDrag();renameIconView?.setHostResumed(false);if(::dragSelection.isInitialized)dragSelection.cancelGesture();pausedAnchor=captureViewport();dock.cancelGesture();dockDragging=false;dockHolding=false;dockAnimator?.cancel();dockModeMotion.finish();dockStrength=0f;renderDock();clearPageMotion();super.onPause()}
     override fun onResume(){super.onResume();hostResumed=true;renameIconView?.setHostResumed(true);if(!firstResume){if(restoredScroll==null)pendingAnchor=pausedAnchor;loadPage()};pausedAnchor=null;firstResume=false;presentBookMigration()}
     override fun onSaveInstanceState(out:Bundle){
         val restorable=if(page==Page.ARCHIVE)archiveReturn?.takeIf{it.page!=Page.ARCHIVE}?:Screen(Page.ARCHIVES,directory.path) else screen()
@@ -311,21 +303,12 @@ class MainActivity:FileActionActivity(){
                 putInt("fallback", anchor.fallbackPosition)
             })
         })
-        moveDestination?.let { move ->
-            out.putString("move_job", move.job)
-            move.origin?.let { origin ->
-                out.putBundle("move_origin", Bundle().apply {
-                    putString("page", origin.page.name); putString("directory", origin.directory)
-                    putString("category", origin.category); putString("query", origin.query)
-                    putParcelable("scroll", origin.scroll)
-                })
-            }
-        }
         super.onSaveInstanceState(out)
     }
-    override fun onDestroy(){if(isFinishing)moveDestination?.let{FileOperationsDao(this).deleteFilesForJob(it.job)};if(::dragSelection.isInitialized)dragSelection.dispose();clearPageMotion();dockAnimator?.cancel();if(::dockModeMotion.isInitialized)dockModeMotion.finish();loading?.cancel();pendingBookMigration?.let(::releaseMigration);pendingBookMigration=null;categoryCatalog.close();super.onDestroy()}
+    override fun onDestroy(){if(::transferStation.isInitialized)transferStation.dispose();if(::dragSelection.isInitialized)dragSelection.dispose();clearPageMotion();dockAnimator?.cancel();if(::dockModeMotion.isInitialized)dockModeMotion.finish();loading?.cancel();pendingBookMigration?.let(::releaseMigration);pendingBookMigration=null;categoryCatalog.close();super.onDestroy()}
     @Deprecated("Deprecated in Java") override fun onBackPressed(){
         dragSelection.cancelGesture()
+        if (transferStation.closePanel()) return
         motionDirection=-1
         when{
             selected.isNotEmpty()||selectedEntries.isNotEmpty()->{selected.clear();selectedEntries.clear();refreshViews()}
@@ -336,7 +319,7 @@ class MainActivity:FileActionActivity(){
             page==Page.DIRECTORY->{
                 val base=storageRoots().firstOrNull{directory==it||directory.path.startsWith(it.path+"/")}
                 if(base!=null&&directory!=base&&directory.parentFile!=null)openDirectory(directory.parentFile!!)
-                else if (moveDestination != null) cancelMove() else restore(directoryOrigin?:Screen(Page.HUB,directory.path))
+                else restore(directoryOrigin?:Screen(Page.HUB,directory.path))
             }
             page in listOf(Page.FAVORITES,Page.RECENT)->restore(Screen(Page.HUB,directory.path))
             else->super.onBackPressed()
@@ -419,6 +402,13 @@ class MainActivity:FileActionActivity(){
             }
         }
         root.addView(taskStack,FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM).apply{setMargins(dp(20),0,dp(20),dp(90))})
+        transferStation = TransferStationView(root, recycler, colors, scope,
+            onStaged = { selected.clear(); refreshSelectionChrome() },
+            dropInsets = { dragSelection.topInsetPx to dragSelection.bottomInsetPx },
+            destination = {
+                directory.takeIf { page == Page.DIRECTORY && writableDirectory == it && it.canWrite() }
+            },
+            onMove = ::moveFromStation)
         setContentView(root)
         ViewCompat.setOnApplyWindowInsetsListener(root){v,insets->
             val bars=insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
@@ -494,7 +484,6 @@ class MainActivity:FileActionActivity(){
             else->{}
         }
         if(sourcePicker)box.addView(label("选择文件后，点击下方“压缩”",13f,colors.blue),LinearLayout.LayoutParams(-1,dp(30)))
-        if(moveDestination != null)box.addView(label("选择目标目录",13f,colors.blue),LinearLayout.LayoutParams(-1,dp(30)))
         if(query.isNotBlank())box.addView(label("搜索：$query · 点击清除",13f,colors.blue).apply{setOnClickListener{query="";loadPage()}},LinearLayout.LayoutParams(-1,dp(30)))
         return box
     }
@@ -542,13 +531,18 @@ class MainActivity:FileActionActivity(){
         // Header scrolling never owns dock geometry, selector scale or material.
     }
     /** One owner for dock bounds. No layout transitions are allowed inside a BlurView. */
-    private fun archiveDockActionCount() = if (archiveEditable && selectionCount() == 0) 2 else 1
+    private fun dockActionCount() = when {
+        page == Page.ARCHIVE -> if (archiveEditable && selectionCount() == 0) 2 else 1
+        selectionCount() == 0 -> 2
+        selectedArchives() -> 6
+        else -> 5
+    }
 
     private fun applyDockGeometry(){
         if(!::searchDock.isInitialized)return
-        val normal=selectionCount()==0&&page!=Page.ARCHIVE&&moveDestination==null
+        val normal=selectionCount()==0&&page!=Page.ARCHIVE
         val available=(dockHost.width.takeIf{it>0}?:resources.displayMetrics.widthPixels)-dockHost.paddingLeft-dockHost.paddingRight
-        val actions=if(moveDestination!=null) 3 else if(page==Page.ARCHIVE) archiveDockActionCount() else 6
+        val actions = dockActionCount()
         val metrics=DockGeometry.calculate(available,resources.displayMetrics.density,resources.configuration.fontScale,
             if(normal)DockGeometry.Mode.TABS else DockGeometry.Mode.ACTIONS,actions,root.paddingBottom)
         dockGeometry=metrics
@@ -641,34 +635,33 @@ class MainActivity:FileActionActivity(){
         recycler.post{updateFloating();playPageMotion()}
     }
     private fun updateDock(){
-        dock.dragEnabled=selectionCount()==0&&page!=Page.ARCHIVE&&moveDestination==null
+        dock.dragEnabled=selectionCount()==0&&page!=Page.ARCHIVE
         dock.selectedIndex=tabIndex()
         if(!dockDragging&&!dockHolding)settleDock(tabIndex().toFloat())
-        val mode=when{moveDestination!=null->"move";selectionCount()>0&&page==Page.ARCHIVE->"archive-selection-$archiveEditable";selectionCount()>0->"selection";page==Page.ARCHIVE->"archive-$archiveEditable";else->"tabs"}
+        transferStation.setSelectionAvailable(page != Page.ARCHIVE && selected.isNotEmpty())
+        val mode = when {
+            page == Page.ARCHIVE -> if (selectionCount() > 0) "archive-selection" else "archive-$archiveEditable"
+            selectedArchives() -> "selection-archives"
+            selectionCount() > 0 -> "selection"
+            else -> "tabs"
+        }
         val changed = mode != dockMode
         if (changed) {
-            val selectionToggle = (dockMode == "tabs" && mode == "selection") ||
-                (dockMode == "selection" && mode == "tabs")
-            if (hostResumed && (selectionToggle || dockMode == "move" || mode == "move")) dockModeMotion.capture() else dockModeMotion.finish()
+            val selectionToggle = dockMode == "tabs" && mode.startsWith("selection") ||
+                mode == "tabs" && dockMode.startsWith("selection")
+            if (hostResumed && selectionToggle) dockModeMotion.capture() else dockModeMotion.finish()
         }
         applyDockGeometry()
         if (!changed) return
         dockMode=mode;dockContent.removeAllViews()
-        if (moveDestination != null) {
-            addDock("phone", "存储位置") {
-                val roots = storageRoots()
-                menu("存储位置", roots.map(::displayPath)) { openDirectory(roots[it]) }
-            }
-            addDock("move", "移动到此处") { confirmMoveDestination() }
-            addDock("close", "取消移动") { cancelMove() }
-        } else if(selectionCount()>0){
+        if(selectionCount()>0){
             if(page==Page.ARCHIVE){
                 addDock("extract","解压所选"){archive?.let { startExtraction(it, archivePassword, selectedEntries.toList()) }}
             }
             else {
                 addDock("archive","压缩"){showCreate(selected.toList())}
                 addDock("copy","复制"){fileOperation("copy")}
-                addDock("move","移动"){fileOperation("move")}
+                if (selectedArchives()) addDock("extract", "解压") { showBatchExtraction(selected.toList()) { selected.clear(); refreshSelectionChrome() } }
                 addDock("rename","重命名"){showBatchRename()}
                 addDock("transfer","传输"){showLanSend(selected.map(::File))}
                 addDock("more","更多"){selectionMenu()}
@@ -710,7 +703,7 @@ class MainActivity:FileActionActivity(){
         if(label.maxLines!=1)label.maxLines=1
         // Measure the base size without resetting the live TextView on every layout.
         // Five actions must retain their full labels at 320dp / larger system fonts.
-        val actionCount=if(moveDestination!=null)3 else if(page==Page.ARCHIVE)archiveDockActionCount() else if(selectionCount()>0)5 else 2
+        val actionCount = dockActionCount()
         val cellWidth=(metrics.capsule.width-2*metrics.selectorInset)/actionCount
         val room=(cellWidth-item.paddingLeft-item.paddingRight).coerceAtLeast(1).toFloat()
         val baseSize=android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,metrics.labelSp,resources.displayMetrics)
@@ -983,7 +976,7 @@ class MainActivity:FileActionActivity(){
     }
     private fun fileClick(f:File){
         if(selected.isNotEmpty()){toggleFile(f);return}
-        if(f.isDirectory)openDirectory(f)else if(moveDestination==null){rememberRecent(f);if(isArchive(f))showArchiveActions(f)else openFile(f)}
+        if(f.isDirectory)openDirectory(f)else{rememberRecent(f);if(isArchive(f))showArchiveActions(f)else openFile(f)}
     }
     private fun toggleFile(f:File){if(!selected.add(f.path))selected.remove(f.path);refreshViews()}
     private fun rememberRecent(f:File){val recent=prefs.getStringSet("recent",emptySet())!!.toMutableSet();recent.add(f.path);if(recent.size>300)recent.remove(recent.first());prefs.edit().putStringSet("recent",recent).apply()}
@@ -1017,10 +1010,10 @@ class MainActivity:FileActionActivity(){
     private fun showArchiveActions(file: File, preview: Boolean = true) {
         val actions = mutableListOf<Pair<NativePopups.Row, () -> Unit>>()
         if (preview) actions += NativePopups.Row("预览") to { openArchive(file) }
-        actions += NativePopups.Row("解压到当前路径", "直接提取内容，保留压缩包") to {
+        actions += NativePopups.Row("解压到当前路径") to {
             startExtraction(file, archivePassword.takeIf { archive == file }, mode = ExtractionMode.CURRENT)
         }
-        actions += NativePopups.Row("智能解压", "解压到同名文件夹，成功后删除原包") to {
+        actions += NativePopups.Row("智能解压") to {
             if (FileUtils.isInternalPath(this, file.path)) {
                 notice("请从文件浏览打开原压缩包后使用智能解压")
             } else startExtraction(file, archivePassword.takeIf { archive == file }, mode = ExtractionMode.SMART)
@@ -1220,6 +1213,15 @@ class MainActivity:FileActionActivity(){
                     clearArchivePreview();restore(destination)
                 } else loadPage()
             }
+            is AppEvent.ExtractionBatchFinished -> {
+                categoryCatalog.invalidate()
+                if (archive?.path in event.removed) {
+                    val destination = archiveReturn ?: Screen(Page.ARCHIVES, directory.path)
+                    clearArchivePreview()
+                    restore(destination)
+                } else loadPage()
+                if (hostResumed) showBatchExtractionResult(event)
+            }
             is AppEvent.ArchiveEdited -> {
                 categoryCatalog.invalidate()
                 if (hostResumed) notice(event.message)
@@ -1363,7 +1365,6 @@ class MainActivity:FileActionActivity(){
         if(isArchive(file))actions+="解压到其他位置" to {showExtract(file)}
         actions+="压缩" to {showCreate(listOf(file.path))}
         actions+="复制" to {selected.clear();selected.add(file.path);fileOperation("copy")}
-        actions+="移动" to {selected.clear();selected.add(file.path);fileOperation("move")}
         actions+="重命名" to {
             val f=edit("名称").apply{setText(file.name)}
             nativePrompt("重命名",f,"保存"){
@@ -1405,9 +1406,10 @@ class MainActivity:FileActionActivity(){
         else->null
     }
     private fun startDragSelection(item:Item){
-        if (moveDestination != null) return
         val key=selectionIdentity(item)?:return
         val position=listItems.indexOfFirst{selectionIdentity(it)==key}
+        if (item.file?.path in selected &&
+            dragSelection.beginTransfer(position) { transferStation.startIncoming(selected.toList()) }) return
         if(dragSelection.beginSelection(position))return
         // Accessibility/programmatic long-clicks have no live pointer stream.
         when{item.file!=null->toggleFile(item.file);item.entry!=null->{if(!selectedEntries.add(item.entry))selectedEntries.remove(item.entry);refreshViews()}}
@@ -1428,43 +1430,8 @@ class MainActivity:FileActionActivity(){
     private fun confirmDelete() = confirmDelete(selected.toList(), directory)
     private fun fileOperation(action:String) = fileOperation(action, directory, selected.toList())
 
-    override fun chooseMoveDestination(start: File, paths: List<String>) {
-        if (ActiveOperation.busy()) { notice("请等待当前任务完成"); return }
-        if (moveDestination != null) return
-        startMoveBrowsing(FileOperationsDao(this).addFilesForJob(paths), start, screen())
-    }
+    private fun selectedArchives() = selected.isNotEmpty() && selected.all(::isLocalArchivePath)
 
-    private fun startMoveBrowsing(job: String, start: File, origin: Screen?) {
-        moveDestination = MoveDestination(job, origin)
-        sourcePicker = false
-        openDirectory(start.takeIf(File::isDirectory) ?: Environment.getExternalStorageDirectory())
-    }
-
-    private fun confirmMoveDestination() {
-        val move = moveDestination ?: return
-        if (directory != writableDirectory || !directory.canWrite()) {
-            notice("请选择可写目录")
-            return
-        }
-        val count = FileOperationsDao(this).getFilesForJob(move.job).size
-        if (count == 0) { cancelMove(); return }
-        if (startPreparedFileJob("move", move.job, count, directory)) {
-            moveDestination = null
-            refreshViews()
-        }
-    }
-
-    private fun cancelMove() {
-        val move = moveDestination ?: return
-        moveDestination = null
-        val dao = FileOperationsDao(this)
-        val source = if (move.origin == null) emptyList() else dao.getFilesForJob(move.job)
-        dao.deleteFilesForJob(move.job)
-        if (move.origin == null) { finish(); return }
-        restore(move.origin)
-        selected.addAll(source)
-        refreshSelectionChrome()
-    }
     override fun onFileOperationStarted() = updateBanner()
 
     fun showCreate(paths:List<String>){
@@ -1612,7 +1579,6 @@ class MainActivity:FileActionActivity(){
             }
         }
         trailing.id=R.id.file_trailing;configureTrailing(trailing,item,chosen)
-        if (moveDestination != null && item.file != null) trailing.visibility = View.INVISIBLE
         outer.addView(trailing,LinearLayout.LayoutParams(dp(48),dp(48)).apply{leftMargin=dp(8)})
         if(item.kind=="create"){outer.id=R.id.create_archive}
         outer.setOnClickListener{when{item.action!=null->item.action.invoke();item.file!=null->{if(!item.directory&&isArchive(item.file))outer.menuAnchor();fileClick(item.file)};item.entry!=null->{if(selectedEntries.isNotEmpty()){if(!selectedEntries.add(item.entry))selectedEntries.remove(item.entry);refreshViews()}else if(item.directory)changeArchiveFolder(item.entry.trimEnd('/')+"/")else previewArchiveEntry(item.entry)}}}
@@ -1657,12 +1623,6 @@ class MainActivity:FileActionActivity(){
 
     private fun handleIntent(value:Intent?){
         if(value==null)return
-        if (value.action == ACTION_BROWSE_FOR_MOVE) {
-            val job = value.getStringExtra(EXTRA_MOVE_JOB) ?: return
-            val request = searchMoveRequests.remove(job) ?: return
-            startMoveBrowsing(request.job, request.start, null)
-            return
-        }
         if (value.action == BookMigration.SEND_ACTION) {
             importBookMigration(value)
             return
@@ -1682,24 +1642,6 @@ class MainActivity:FileActionActivity(){
         }
     }
     companion object{
-        private const val ACTION_BROWSE_FOR_MOVE = "com.wirelessalien.zipxtract.BROWSE_FOR_MOVE"
-        private const val EXTRA_MOVE_JOB = "move_job"
-        private data class SearchMove(val job: String, val start: File)
-        private val searchMoveRequests = mutableMapOf<String, SearchMove>()
-
-        internal fun openMoveFromSearch(activity: Activity, start: File, paths: List<String>) {
-            val dao = FileOperationsDao(activity)
-            val job = dao.addFilesForJob(paths)
-            searchMoveRequests[job] = SearchMove(job, start)
-            try {
-                activity.startActivity(Intent(activity, MainActivity::class.java).setAction(ACTION_BROWSE_FOR_MOVE)
-                    .putExtra(EXTRA_MOVE_JOB, job))
-            } catch (error: Exception) {
-                searchMoveRequests.remove(job)
-                dao.deleteFilesForJob(job)
-                throw error
-            }
-        }
         private const val SEARCH_REQUEST = 32
         const val ACTION_CREATE_ARCHIVE="com.wirelessalien.zipxtract.ACTION_CREATE_ARCHIVE"
         const val EXTRA_ARCHIVE_TYPE="com.wirelessalien.zipxtract.EXTRA_ARCHIVE_TYPE"
