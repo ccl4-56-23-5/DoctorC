@@ -4,7 +4,6 @@ import android.app.*
 import android.content.*
 import android.content.pm.ServiceInfo
 import android.os.*
-import android.system.Os
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.wirelessalien.zipxtract.R
@@ -13,6 +12,7 @@ import com.wirelessalien.zipxtract.constant.BroadcastConstants
 import com.wirelessalien.zipxtract.helper.*
 import com.wirelessalien.zipxtract.nativeui.FileManagerKernel
 import com.wirelessalien.zipxtract.nativeui.PhotoTimeSync
+import com.wirelessalien.zipxtract.nativeui.StationFileMove
 import com.wirelessalien.zipxtract.nativeui.TransferStation
 import kotlinx.coroutines.*
 import java.io.File
@@ -55,16 +55,19 @@ class NativeFileService:Service(){
                 } else {
                     val destination=File(intent.getStringExtra("destination")?:File(files.first()).parent!!)
                     val check={ArchiveSafety.checkCancelled{cancelled.get()}}
-                    val retained = when (action) {
-                        "delete" -> FileManagerKernel.delete(files, check)
-                        "move" -> move(job, files, destination, check)
-                        else -> FileManagerKernel.copyOrMove(files, destination, false, check) {
-                            EventBus.emit(AppEvent.ArchiveProgress(it, "正在复制 $it%"))
+                    val message = if (action == "move") {
+                        move(job, check).message()
+                    } else {
+                        val retained = when (action) {
+                            "delete" -> FileManagerKernel.delete(files, check)
+                            else -> FileManagerKernel.copyOrMove(files, destination, false, check) {
+                                EventBus.emit(AppEvent.ArchiveProgress(it, "正在复制 $it%"))
+                            }
                         }
+                        if (retained.isEmpty()) "操作完成"
+                        else "操作完成，${retained.size} 个项目因变化、取消或权限问题保留"
                     }
                     runCatching { FileUtils.scanFiles(this@NativeFileService,files+destination.path) }
-                    val message = if (retained.isEmpty()) "操作完成"
-                        else "操作完成，${retained.size} 个项目因变化、取消或权限问题保留"
                     result = AppEvent.ArchiveComplete(destination.path, message)
                 }
             } catch(e:Exception) {
@@ -84,32 +87,13 @@ class NativeFileService:Service(){
         return START_NOT_STICKY
     }
 
-    private fun move(job: String, files: List<String>, destination: File, check: () -> Unit): List<String> {
-        TransferStation.checkSources(job)
-        val outputs = mutableListOf<Triple<File, Long, Long>>()
-        val retained = try {
-            FileManagerKernel.copyOrMove(files, destination, true, check, onCreated = { file ->
-                val stat = Os.lstat(file.path)
-                outputs += Triple(file, stat.st_dev, stat.st_ino)
-            }) {
-                EventBus.emit(AppEvent.ArchiveProgress(it, "正在移动 $it%"))
-            }
-        } catch (error: Exception) {
-            // A copy failure is still before source deletion. Remove only the entries we opened.
-            for ((file, device, inode) in outputs.asReversed()) {
-                runCatching {
-                    val stat = Os.lstat(file.path)
-                    if (stat.st_dev == device && stat.st_ino == inode) file.delete()
-                }
-            }
-            throw error
+    private fun move(job: String, check: () -> Unit): StationFileMove.Result {
+        val request = TransferStation.moveRequest(job) ?: error("中转站任务已失效，请重新拖动")
+        val result = StationFileMove.execute(request, check) {
+            EventBus.emit(AppEvent.ArchiveProgress(it, "正在移动 $it%"))
         }
-        val moved = if (retained.isEmpty()) files.toSet() else files.filter { path ->
-            val file = File(path)
-            file.parentFile?.list()?.let { file.name !in it } == true
-        }.toSet()
-        TransferStation.finish(job, moved)
-        return retained
+        TransferStation.finish(job, result.moved)
+        return result
     }
     override fun onDestroy(){cancelled.set(true);scope.cancel();unregisterReceiver(receiver);super.onDestroy()}
 }

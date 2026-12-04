@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -83,6 +84,7 @@ class SearchActivity : FileActionActivity() {
     private lateinit var actionDock: LiquidGlassView
     private lateinit var actionButtons: LinearLayout
     private lateinit var renameIcon: ClockRenameIconView
+    private lateinit var renameAction: View
     private lateinit var taskBanner: LinearLayout
     private lateinit var taskText: TextView
     private val adapter by lazy { SearchRows() }
@@ -358,7 +360,8 @@ class SearchActivity : FileActionActivity() {
         actionHost.addView(actionDock, FrameLayout.LayoutParams(1, 1, Gravity.BOTTOM or Gravity.LEFT))
         actionHost.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> layoutActionDock() }
         transferStation = TransferStationView(actionHost, recycler, colors, scope,
-            onStaged = ::clearSelection)
+            onStaged = ::clearSelection,
+            dropInsets = { dragSelection.topInsetPx to dragSelection.bottomInsetPx })
         addView(actionHost, LinearLayout.LayoutParams(-1, 0, 1f))
         taskBanner = LinearLayout(this@SearchActivity).apply {
             visibility = View.GONE
@@ -382,7 +385,7 @@ class SearchActivity : FileActionActivity() {
         addAction("compress", "压缩") { createArchive(selected.toList()) }
         addAction("copy", "复制") { transfer("copy") }
         extractAction = addAction("extract", "解压") { showBatchExtraction(selected.toList(), ::clearSelection) }
-        addAction("rename", "重命名") { renameFiles(selected.map(::File), it) }
+        renameAction = addAction("rename", "重命名") { renameFiles(selected.map(::File), it) }
         addAction("transfer", "传输") { showLanSend(selected.map(::File)) }
         addAction("more", "更多") { showSelectionMenu() }
         glass.applySurface(this, style = LiquidGlassStyle.HAZE_DOCK)
@@ -396,11 +399,16 @@ class SearchActivity : FileActionActivity() {
             gravity = Gravity.CENTER
             orientation = LinearLayout.VERTICAL
             setPadding(dp(4), dp(4), dp(4), dp(4))
-            accessible(if (icon == "rename") "批量重命名" else title)
+            accessible(title)
             setOnClickListener { anchor -> anchor.menuAnchor(); run(anchor) }
         }
         val graphic: View = if (icon == "rename") ClockRenameIconView(this).also { renameIcon = it }
-            else ImageView(this).apply { setImageDrawable(Art.drawable(context, icon)) }
+            else ImageView(this).apply {
+                if (icon == "extract") {
+                    setImageResource(R.drawable.ic_extract_action)
+                    setColorFilter(colors.text)
+                } else setImageDrawable(Art.drawable(context, icon))
+            }
         graphic.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         button.addView(graphic, LinearLayout.LayoutParams(dp(24), dp(24)))
         button.addView(label(title, 13f, colors.text).apply {
@@ -472,6 +480,7 @@ class SearchActivity : FileActionActivity() {
 
     private fun renderSelection() {
         val active = selected.isNotEmpty()
+        renameAction.contentDescription = renameActionDescription(selected.size)
         extractAction.visibility = if (active && selected.all(::isLocalArchivePath)) View.VISIBLE else View.GONE
         transferStation.setSelectionAvailable(active)
         selectionTitle.text = "已选 ${selected.size} 项"
@@ -500,6 +509,11 @@ class SearchActivity : FileActionActivity() {
     }
 
     @Deprecated("Deprecated in Java")
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (::transferStation.isInitialized && transferStation.consumeOutsideTouch(event)) return true
+        return super.dispatchTouchEvent(event)
+    }
+
     override fun onBackPressed() {
         if (transferStation.closePanel()) return
         if (selected.isEmpty()) super.onBackPressed() else clearSelection()
@@ -692,6 +706,12 @@ class SearchActivity : FileActionActivity() {
     }
 
     private fun openResult(file: File, reveal: Boolean = false) {
+        if (!reveal && !file.isDirectory) {
+            DocumentPreviewActivity.intentFor(this, file)?.let {
+                startActivity(it)
+                return
+            }
+        }
         if (!reveal && !file.isDirectory && previewKind(fileMimeType(file)) != null) {
             val files = adapter.currentList.mapNotNull { if (it.folder) null else it.file }
             scope.launch {

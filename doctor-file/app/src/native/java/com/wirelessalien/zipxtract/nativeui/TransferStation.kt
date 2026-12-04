@@ -7,27 +7,42 @@ import kotlinx.coroutines.flow.asStateFlow
 /** Process-local references to staged files. Only a successful directory drop starts disk I/O. */
 internal object TransferStation {
     internal data class Identity(val device: Long, val inode: Long, val mode: Int)
-    data class Group internal constructor(
+    data class Item(
         val id: Long,
-        internal val identities: Map<String, Identity>,
-        val job: String? = null
-    ) {
-        val paths: Set<String> get() = identities.keys
-    }
+        val path: String,
+        internal val identity: Identity,
+        val job: String? = null,
+        val selected: Boolean = false
+    )
 
     private var nextId = 0L
-    private val staged = MutableStateFlow<List<Group>>(emptyList())
-    val groups = staged.asStateFlow()
+    private val staged = MutableStateFlow<List<Item>>(emptyList())
+    private val moveRequests = mutableMapOf<String, StationFileMove.Request>()
+    val items = staged.asStateFlow()
 
     @Synchronized
     fun stage(paths: List<String>): Boolean {
-        val existing = staged.value.flatMap { it.paths }.toHashSet()
-        val identities = paths.distinct().filterNot(existing::contains).mapNotNull { path ->
-            identity(path)?.let { path to it }
-        }.toMap()
-        if (identities.isEmpty()) return false
-        staged.value = staged.value + Group(++nextId, identities)
+        val existing = staged.value.mapTo(hashSetOf()) { it.path }
+        val added = paths.distinct().filterNot(existing::contains).mapNotNull { path ->
+            identity(path)?.let { Item(++nextId, path, it) }
+        }
+        if (added.isEmpty()) return false
+        staged.value = staged.value + added
         return true
+    }
+
+    @Synchronized
+    fun clear(): List<Item> {
+        val (pending, moving) = staged.value.partition { it.job == null }
+        staged.value = moving
+        return pending
+    }
+
+    @Synchronized
+    fun restore(cleared: List<Item>) {
+        val existing = staged.value.mapTo(hashSetOf()) { it.path }
+        val valid = cleared.filter { it.path !in existing && identity(it.path) == it.identity }
+        staged.value = (staged.value + valid).sortedBy { it.id }
     }
 
     @Synchronized
@@ -36,29 +51,49 @@ internal object TransferStation {
     }
 
     @Synchronized
-    fun begin(id: Long, job: String): Boolean {
-        if (staged.value.none { it.id == id && it.job == null }) return false
-        staged.value = staged.value.map { if (it.id == id) it.copy(job = job) else it }
-        return true
-    }
-
-    fun checkSources(job: String) {
-        val group = staged.value.firstOrNull { it.job == job } ?: return
-        val changed = group.identities.entries.firstOrNull { identity(it.key) != it.value } ?: return
-        throw java.io.IOException("中转站中的源文件已变化：${java.io.File(changed.key).name}")
+    fun toggleSelection(id: Long) {
+        staged.value = staged.value.map { item ->
+            if (item.id == id && item.job == null) item.copy(selected = !item.selected) else item
+        }
     }
 
     @Synchronized
+    fun toggleSelectAll() {
+        val pending = staged.value.filter { it.job == null }
+        val select = pending.any { !it.selected }
+        staged.value = staged.value.map { if (it.job == null) it.copy(selected = select) else it }
+    }
+
+    fun dragItems(id: Long): List<Item> {
+        val pending = staged.value.filter { it.job == null }
+        val item = pending.firstOrNull { it.id == id } ?: return emptyList()
+        return if (item.selected) pending.filter(Item::selected) else listOf(item)
+    }
+
+    @Synchronized
+    fun begin(ids: Set<Long>, job: String, request: StationFileMove.Request): Boolean {
+        if (ids.isEmpty() || staged.value.count { it.id in ids && it.job == null } != ids.size) return false
+        moveRequests[job] = request
+        staged.value = staged.value.map { if (it.id in ids) it.copy(job = job) else it }
+        return true
+    }
+
+    @Synchronized
+    fun moveRequest(job: String): StationFileMove.Request? = moveRequests[job]
+
+    @Synchronized
     fun finish(job: String, moved: Set<String> = emptySet()) {
-        staged.value = staged.value.mapNotNull { group ->
-            if (group.job != job) group else {
-                val remaining = group.identities - moved
-                if (remaining.isEmpty()) null else group.copy(identities = remaining, job = null)
+        moveRequests.remove(job)
+        staged.value = staged.value.mapNotNull { item ->
+            when {
+                item.job != job -> item
+                item.path in moved -> null
+                else -> item.copy(job = null)
             }
         }
     }
 
-    private fun identity(path: String): Identity? = runCatching {
+    internal fun identity(path: String): Identity? = runCatching {
         val stat = Os.lstat(path)
         Identity(stat.st_dev, stat.st_ino, stat.st_mode)
     }.getOrNull()

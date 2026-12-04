@@ -12,6 +12,7 @@
 | [RikkaHub](https://github.com/rikkahub/rikkahub) | 按 3.3.1-custom.2 配置将深浅色外观响应与着色移植到 Android View。 | [AGPL-3.0](app/src/main/assets/RikkaHub-AGPL-3.0.txt) |
 | [7-Zip-JBinding-4Android · omicronapps](https://github.com/omicronapps/7-Zip-JBinding-4Android) | Android 原生绑定包含 Igor Pavlov 的 7-Zip 及 p7zip 代码。[对应源码](third_party/sevenzipjbinding-16.02-2.03-source.zip)随仓库分发，归档内含上游声明。 | LGPL-2.1 及适用的 unRAR 限制。[7-Zip 声明](app/src/main/assets/7-Zip-License.txt) · [LGPL](app/src/main/assets/LGPL-2.1.txt) |
 | [Simple Icons](https://simpleicons.org/) | 用于识别局域网设备品牌的图标。 | [CC0](app/src/main/assets/SimpleIcons-CC0.txt) · [商标免责声明](app/src/main/assets/SimpleIcons-DISCLAIMER.txt) |
+| [Gander · Arjun Maniyani](https://github.com/mokshablr/gander/tree/fefd354a20117c18be6c00a7efa1f7c6f00083a8) | Office、PDF、CSV与TXT离线查看页及渲染组件，位于`app/src/main/assets/office`。同目录第三方声明列出docx-preview、SheetJS CE、PPTXjs等组件及上游版本。 | [MIT](app/src/main/assets/office/Gander-LICENSE.txt) · [上游组件声明](app/src/main/assets/office/Third-party-notices.md) |
 | [libarchive 测试样本](https://github.com/libarchive/libarchive/tree/master/libarchive/test) | RAR 及多分卷归档测试资源。 | [样本来源与摘要](app/src/nativeAndroidTest/assets/extraction111/sources.json) · [许可](app/src/nativeAndroidTest/assets/extraction111/LICENSE.txt) |
 
 FileDoctorC 使用 unRAR 组件读取 RAR 文件，其适用限制见 7-Zip 声明。

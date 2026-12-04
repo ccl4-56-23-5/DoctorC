@@ -175,6 +175,15 @@ internal fun fileMimeType(file: File): String {
     val extension = file.extension.lowercase(Locale.ROOT)
     return when (extension) {
         "apk" -> APK_MIME
+        "pdf" -> "application/pdf"
+        "csv" -> "text/csv"
+        "txt" -> "text/plain"
+        "doc" -> "application/msword"
+        "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        "xls" -> "application/vnd.ms-excel"
+        "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        "ppt" -> "application/vnd.ms-powerpoint"
+        "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
         "mkv" -> "video/x-matroska"
         "heic", "heif" -> "image/$extension"
         else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"

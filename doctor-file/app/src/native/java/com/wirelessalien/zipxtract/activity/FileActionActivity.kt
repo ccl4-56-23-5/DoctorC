@@ -62,18 +62,75 @@ abstract class FileActionActivity : Activity() {
         folderPicker(start) { startFileJob(action, paths, it) }
     }
 
-    internal fun moveFromStation(group: TransferStation.Group, destination: File): Boolean {
+    private var stationMovePending = false
+
+    internal fun moveFromStation(items: List<TransferStation.Item>, destination: File): Boolean {
+        if (items.isEmpty() || stationMovePending) return false
         if (ActiveOperation.busy()) {
             notice("请等待当前任务完成")
             return false
         }
+        stationMovePending = true
+        scope.launch {
+            var confirming = false
+            try {
+                val request = withContext(Dispatchers.IO) { StationFileMove.prepare(items, destination) }
+                if (isFinishing || isDestroyed) return@launch
+                if (request.conflicts == 0) {
+                    startStationMove(items, destination, request)
+                } else {
+                    val body = label(
+                        "目标路径有${request.conflicts}个同名项目。覆盖会替换同名文件或整个同名文件夹。" +
+                            "跳过会保留同名原件和中转站条目。类型不符或路径重叠的项目会保留。" +
+                            "两种选择都会移动其余可移动项目。",
+                        15f, colors.text
+                    )
+                    body.setLineSpacing(dp(5).toFloat(), 1f)
+                    roundedPanel(
+                        "目标路径存在同名项目", body, "覆盖同名项目", true, true,
+                        action = { startStationMove(items, destination, request.copy(overwrite = true)) },
+                        alternate = "跳过同名项目" to { startStationMove(items, destination, request) },
+                        dismissed = { stationMovePending = false }
+                    )
+                    confirming = true
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (!isFinishing && !isDestroyed) notice(error.message ?: "无法移动所选项目")
+            } finally {
+                if (!confirming) stationMovePending = false
+            }
+        }
+        return true
+    }
+
+    private fun startStationMove(items: List<TransferStation.Item>, destination: File, request: StationFileMove.Request) {
+        if (ActiveOperation.busy()) {
+            notice("请等待当前任务完成")
+            return
+        }
         val dao = FileOperationsDao(this)
-        val job = dao.addFilesForJob(group.paths.toList())
-        if (TransferStation.begin(group.id, job) && startPreparedFileJob("move", job, group.paths.size, destination))
-            return true
-        TransferStation.finish(job)
-        dao.deleteFilesForJob(job)
-        return false
+        val job = try {
+            dao.addFilesForJob(items.map(TransferStation.Item::path))
+        } catch (error: Exception) {
+            notice(error.message ?: "无法登记移动任务")
+            return
+        }
+        val ids = items.mapTo(hashSetOf(), TransferStation.Item::id)
+        var started = false
+        try {
+            if (TransferStation.begin(ids, job, request)) {
+                started = startPreparedFileJob("move", job, ids.size, destination)
+            } else {
+                notice("中转站中的项目已变化，请重新拖动")
+            }
+        } finally {
+            if (!started) {
+                TransferStation.finish(job)
+                dao.deleteFilesForJob(job)
+            }
+        }
     }
 
     protected fun isLocalArchivePath(path: String): Boolean =
@@ -426,10 +483,42 @@ abstract class FileActionActivity : Activity() {
             }
         }catch(e:Exception){notice(e.message?:"无法分享")}
     }}
-    protected fun renameFiles(files: List<File>, source: View?){
-        if(ActiveOperation.busy()){notice("请等待当前任务完成");return}
-        BatchRenameDialog.show(this,files,source){result->
+    protected fun renameActionDescription(count: Int) = if (count > 1) "批量重命名" else "重命名"
+
+    protected fun renameFiles(files: List<File>, source: View?) {
+        if (files.isEmpty()) return
+        if (ActiveOperation.busy()) {
+            notice("请等待当前任务完成")
+            return
+        }
+        if (files.size == 1) {
+            showSingleRename(files.single())
+            return
+        }
+        BatchRenameDialog.show(this, files, source) { result ->
             completeRename(result.locations)
+        }
+    }
+
+    protected fun showSingleRename(file: File) {
+        val field = edit("名称").apply { setText(file.name) }
+        nativePrompt("重命名", field, "保存") {
+            val wanted = field.text.toString()
+            if (file.isDirectory) {
+                runCatching { FileManagerKernel.rename(file, wanted) }
+                    .onSuccess { completeRename(listOf(BatchRenameEngine.Location(file, it, it, false))) }
+                    .onFailure { notice(it.message ?: "重命名失败") }
+            } else {
+                Thread {
+                    val outcome = runCatching { MediaStoreRename.renameSingle(applicationContext, file, wanted) }
+                    runOnUiThread {
+                        outcome.onSuccess { result ->
+                            completeRename(result.locations)
+                            if (!result.success) errorDialog("重命名", result.message)
+                        }.onFailure { notice(it.message ?: "重命名失败") }
+                    }
+                }.apply { isDaemon = true; name = "single-rename" }.start()
+            }
         }
     }
 
@@ -462,8 +551,11 @@ abstract class FileActionActivity : Activity() {
         val text=label(message,15f,colors.text).apply{setLineSpacing(dp(5).toFloat(),1f)}
         roundedPanel(title,text,button,danger,button!="好",action)
     }
-    private fun roundedPanel(title:String,body:View,button:String,danger:Boolean,cancel:Boolean,action:()->Unit){
-        val d=MotionDialog(this,R.style.NativeTheme);openDialogs.add(d);d.setOnDismissListener{openDialogs.remove(d)}
+    private fun roundedPanel(
+        title: String, body: View, button: String, danger: Boolean, cancel: Boolean,
+        action: () -> Unit, alternate: Pair<String, () -> Unit>? = null, dismissed: () -> Unit = {}
+    ) {
+        val d=MotionDialog(this,R.style.NativeTheme);openDialogs.add(d);d.setOnDismissListener{openDialogs.remove(d);dismissed()}
         val width=minOf(resources.displayMetrics.widthPixels-dp(40),dp(380))
         val box=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(24),dp(24),dp(24),dp(16));background=colors.background(colors.page,dp(28).toFloat());clipToOutline=true}
         box.addView(label(title,21f,colors.text,true).apply{maxLines=3;ellipsize=TextUtils.TruncateAt.MIDDLE},LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=dp(20)})
@@ -471,11 +563,11 @@ abstract class FileActionActivity : Activity() {
         val scroll=ScrollView(this).apply{isVerticalScrollBarEnabled=false;addView(body,FrameLayout.LayoutParams(-1,-2))}
         box.addView(scroll,LinearLayout.LayoutParams(-1,minOf(body.measuredHeight,resources.displayMetrics.heightPixels/2)))
         val buttons=LinearLayout(this).apply{gravity=Gravity.END or Gravity.CENTER_VERTICAL}
-        if (cancel) buttons.addView(label("取消", 15f, colors.text, true).apply {
+        if (cancel) buttons.addView(label(alternate?.first ?: "取消", 15f, colors.text, true).apply {
             gravity = Gravity.CENTER
             isFocusable = true
             background = colors.pressable(colors.surface, dp(14).toFloat())
-            setOnClickListener { d.close {} }
+            setOnClickListener { d.close(alternate?.second ?: {}) }
         }, LinearLayout.LayoutParams(0, dp(48), 1f))
         val alert = if (colors.dark) 0xffffb7b0.toInt() else 0xffae2e26.toInt()
         buttons.addView(label(button, 15f, if (danger) alert else colors.onAccent, true).apply {

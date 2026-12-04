@@ -59,6 +59,8 @@ class MainActivity:FileActionActivity(){
     // One safe-area toolbar owns every action position; list header only reserves scroll space.
     private val toolbarButtons=mutableListOf<LiquidGlassView>()
     private lateinit var compact:TextView
+    private var toolbarSelecting = false
+    private var toolbarDirectory: File? = null
     private lateinit var dock:GestureDock
     private lateinit var dockSelector:View
     private var dockPosition=0f
@@ -79,7 +81,6 @@ class MainActivity:FileActionActivity(){
     private var page=Page.ARCHIVES
     private var directory=Environment.getExternalStorageDirectory()
     private var writableDirectory: File? = null
-    private var directoryOpenRequest = 0
     private var category=""
     private var query=""
     private var entries=listOf<Entry>()
@@ -193,7 +194,7 @@ class MainActivity:FileActionActivity(){
     private fun screen()=Screen(page,directory.path,category,query,recycler.layoutManager?.onSaveInstanceState())
     private fun restore(value:Screen){
         val destination=if(value.page==Page.ARCHIVE&&archive==null)Screen(Page.HUB,value.directory)else value
-        page=destination.page;directory=File(destination.directory);category=destination.category;query=destination.query;restoredScroll=destination.scroll
+        page=destination.page;directory=AndroidFolderAccess.displayFile(File(destination.directory));category=destination.category;query=destination.query;restoredScroll=destination.scroll
         selected.clear();selectedEntries.clear();loadPage()
     }
     private fun openCategory(name:String){categoryReturn=screen();category=name;page=Page.CATEGORY;query="";loadPage()}
@@ -271,7 +272,7 @@ class MainActivity:FileActionActivity(){
         if(state!=null){page=runCatching{Page.valueOf(state.getString("page")?:"ARCHIVES")}.getOrDefault(Page.ARCHIVES)
             // Older builds saved ARCHIVE without its file/entries. Never restore that empty shell.
             if(page==Page.ARCHIVE)page=Page.ARCHIVES
-            directory=File(state.getString("directory")?:directory.path);selected.addAll(state.getStringArrayList("selection")?:emptyList());category=state.getString("category")?:""
+            directory=AndroidFolderAccess.displayFile(File(state.getString("directory")?:directory.path));selected.addAll(state.getStringArrayList("selection")?:emptyList());category=state.getString("category")?:""
             categoryReturn=Screen(runCatching{Page.valueOf(state.getString("category_return")?:"HUB")}.getOrDefault(Page.HUB),directory.path)
             directoryOrigin=Screen(runCatching{Page.valueOf(state.getString("directory_origin")?:"HUB")}.getOrDefault(Page.HUB),directory.path)
             restoredScroll=state.getParcelable("viewport");query=state.getString("query")?:"";collapsedGroups.addAll(state.getStringArrayList("collapsed_groups")?:emptyList())}
@@ -424,8 +425,17 @@ class MainActivity:FileActionActivity(){
         }
         recycler.addOnScrollListener(object:RecyclerView.OnScrollListener(){override fun onScrolled(rv:RecyclerView,dx:Int,dy:Int){if(rv.scrollState==RecyclerView.SCROLL_STATE_DRAGGING){pendingAnchor=null;restoredScroll=null};updateFloating()}})
     }
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (::transferStation.isInitialized && transferStation.consumeOutsideTouch(event)) return true
+        return super.dispatchTouchEvent(event)
+    }
+
     private fun title():String=when(page){Page.ARCHIVES->"压缩";Page.HUB->"浏览";Page.DIRECTORY->if(directory==Environment.getExternalStorageDirectory())"我的手机"else AndroidFolderAccess.displayFile(directory).name;Page.RECENT->"最近文件";Page.CATEGORY->category;Page.FAVORITES->"收藏";Page.ARCHIVE->archive?.name?:"压缩包"}
     private fun selectionCount()=if(page==Page.ARCHIVE)selectedEntries.size else selected.size
+    private fun selectionTitle(): String {
+        val count = selectionCount()
+        return if (count > 0) "已选 ${count} 项" else title()
+    }
     /** The toolbar lens samples the already blurred header without re-exposing list detail. */
     private fun topGlassButton(icon:String,description:String,action:()->Unit):LiquidGlassView{
         val button=object:LiquidGlassView(this){override fun getAccessibilityClassName():CharSequence="android.widget.Button"}.apply{
@@ -452,7 +462,7 @@ class MainActivity:FileActionActivity(){
         val back=page !in listOf(Page.ARCHIVES,Page.HUB)||selectionCount()>0
         if(back)add(if(selectionCount()>0)"close"else"back",if(selectionCount()>0)"取消选择"else"返回",leading=true){onBackPressed()}
         add("more","更多选项",leading=true){showSettings()}
-        compact=label(if(selectionCount()>0)"已选 ${selectionCount()} 项"else title(),19f,colors.text,true).apply{
+        compact=label(selectionTitle(),19f,colors.text,true).apply{
             id=R.id.native_compact_title;maxLines=1;ellipsize=TextUtils.TruncateAt.MIDDLE;alpha=compactProgress
             importantForAccessibility=if(compactProgress>0)View.IMPORTANT_FOR_ACCESSIBILITY_YES else View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
@@ -476,7 +486,7 @@ class MainActivity:FileActionActivity(){
         val box=LinearLayout(this).apply{id=R.id.native_header;orientation=LinearLayout.VERTICAL;setPadding(if(mediaGrid())0 else dp(20),dp(2),if(mediaGrid())0 else dp(20),dp(14))}
         // Actions stay in the fixed root-side toolbar, never in this scrolling/sampled subtree.
         box.addView(View(this),LinearLayout.LayoutParams(-1,dp(54)))
-        box.addView(label(if(selectionCount()>0)"已选 ${selectionCount()} 项"else title(),35f,colors.text,false).apply{id=R.id.native_large_title;maxLines=2;ellipsize=TextUtils.TruncateAt.MIDDLE},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(13);bottomMargin=dp(16)})
+        box.addView(label(selectionTitle(),35f,colors.text,false).apply{id=R.id.native_large_title;maxLines=2;ellipsize=TextUtils.TruncateAt.MIDDLE},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(13);bottomMargin=dp(16)})
         when(page){
             Page.DIRECTORY->box.addView(breadcrumbs(directory),LinearLayout.LayoutParams(-1,dp(40)))
             Page.ARCHIVE->box.addView(label(archivePrefix.ifEmpty { if (archiveEditable) "压缩包内容" else "压缩包内容 · 只读预览" },13f,colors.secondary).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.MIDDLE},LinearLayout.LayoutParams(-1,dp(28)))
@@ -610,13 +620,33 @@ class MainActivity:FileActionActivity(){
             start()
         }
     }
+    private fun rebuildToolbar() {
+        toolbarButtons.clear()
+        if (topControls.childCount > 0) topControls.removeViewAt(0)
+        toolbarSelecting = selectionCount() > 0
+        topControls.addView(buildTop(), 0, LinearLayout.LayoutParams(-1, dp(58)))
+    }
+
+    private fun updateToolbarPath() {
+        val path = directory.takeIf { page == Page.DIRECTORY }
+        if (path == toolbarDirectory) return
+        toolbarDirectory = path
+        if (topControls.childCount > 1) topControls.removeViewAt(1)
+        if (path != null) {
+            topControls.addView(breadcrumbs(path).apply {
+                visibility = if (compactProgress > 0) View.VISIBLE else View.INVISIBLE
+                alpha = compactProgress
+            }, LinearLayout.LayoutParams(-1, dp(40)))
+        }
+    }
+
     private fun refreshSelectionChrome(){
         if(listItems.isNotEmpty())adapter.notifyItemRangeChanged(0,listItems.size,selectionPayload)
-        toolbarButtons.clear();topControls.removeAllViews()
-        topControls.addView(buildTop(),LinearLayout.LayoutParams(-1,dp(58)))
-        if(page==Page.DIRECTORY)topControls.addView(breadcrumbs(directory).apply{
-            visibility=if(compactProgress>0)View.VISIBLE else View.INVISIBLE;alpha=compactProgress
-        },LinearLayout.LayoutParams(-1,dp(40)))
+        if (!::compact.isInitialized || toolbarSelecting != (selectionCount() > 0)) {
+            rebuildToolbar()
+        } else {
+            compact.text = selectionTitle()
+        }
         updateDock();updateBanner()
     }
     private fun refreshViews(finalRows:Boolean=true){
@@ -624,11 +654,8 @@ class MainActivity:FileActionActivity(){
         val background=if(page in listOf(Page.ARCHIVES,Page.HUB))colors.surface else colors.page
         root.setBackgroundColor(background);target.setBackgroundColor(background)
         installListLayout();adapter.notifyDataSetChanged()
-        toolbarButtons.clear();topControls.removeAllViews()
-        topControls.addView(buildTop(),LinearLayout.LayoutParams(-1,dp(58)))
-        if(page==Page.DIRECTORY)topControls.addView(breadcrumbs(directory).apply{
-            visibility=if(compactProgress>0)View.VISIBLE else View.INVISIBLE;alpha=compactProgress
-        },LinearLayout.LayoutParams(-1,dp(40)))
+        rebuildToolbar()
+        updateToolbarPath()
         updateDock();updateBanner()
         if(finalRows)restoreViewport()
         // Navigation starts on the next frame; catalog completion never owns its start time.
@@ -652,8 +679,11 @@ class MainActivity:FileActionActivity(){
             if (hostResumed && selectionToggle) dockModeMotion.capture() else dockModeMotion.finish()
         }
         applyDockGeometry()
-        if (!changed) return
-        dockMode=mode;dockContent.removeAllViews()
+        if (!changed) {
+            (renameIconView?.parent as? View)?.contentDescription = renameActionDescription(selected.size)
+            return
+        }
+        dockMode=mode;renameIconView=null;dockContent.removeAllViews()
         if(selectionCount()>0){
             if(page==Page.ARCHIVE){
                 addDock("extract","解压所选"){archive?.let { startExtraction(it, archivePassword, selectedEntries.toList()) }}
@@ -662,7 +692,7 @@ class MainActivity:FileActionActivity(){
                 addDock("archive","压缩"){showCreate(selected.toList())}
                 addDock("copy","复制"){fileOperation("copy")}
                 if (selectedArchives()) addDock("extract", "解压") { showBatchExtraction(selected.toList()) { selected.clear(); refreshSelectionChrome() } }
-                addDock("rename","重命名"){showBatchRename()}
+                addDock("rename","重命名"){renameSelection()}
                 addDock("transfer","传输"){showLanSend(selected.map(::File))}
                 addDock("more","更多"){selectionMenu()}
             }
@@ -684,12 +714,18 @@ class MainActivity:FileActionActivity(){
     }
 
     private fun addDock(icon:String,text:String,action:()->Unit){
-        val item=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(dp(4),dp(4),dp(4),dp(4));setOnClickListener{menuAnchor();action()};accessible(if(icon=="rename")"批量重命名"else text)
+        val item=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;gravity=Gravity.CENTER;setPadding(dp(4),dp(4),dp(4),dp(4));setOnClickListener{menuAnchor();action()};accessible(if(icon=="rename")renameActionDescription(selected.size)else text)
             }
         val graphic:View=if(icon=="rename"){
             // A real minute clock, not an animation: it only ticks while attached and resumed.
             ClockRenameIconView(this).apply{setHostResumed(hostResumed)}.also{renameIconView=it}
-        }else ImageView(this).apply{scaleType=ImageView.ScaleType.FIT_CENTER;setImageDrawable(Art.drawable(context,when(icon){"archive"->"compress";"folder"->"browse";else->icon}))}
+        }else ImageView(this).apply{
+            scaleType=ImageView.ScaleType.FIT_CENTER
+            if (icon == "extract") {
+                setImageResource(R.drawable.ic_extract_action)
+                setColorFilter(colors.text)
+            } else setImageDrawable(Art.drawable(context,when(icon){"archive"->"compress";"folder"->"browse";else->icon}))
+        }
         item.addView(graphic,LinearLayout.LayoutParams(dp(26),dp(26)))
         item.addView(label(text,13f,colors.text,false).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(-1,dp(22)))
         dockGeometry?.let{sizeDockItem(item,it)}
@@ -769,20 +805,10 @@ class MainActivity:FileActionActivity(){
     private fun protectedAndroidFolder(folder: File) =
         Build.VERSION.SDK_INT >= 30 && folder.name in listOf("data", "obb") && isAndroidRoot(folder.parentFile)
 
-    fun openDirectory(file:File){
+    fun openDirectory(requested: File){
         dragSelection.cancelGesture()
-        val request = ++directoryOpenRequest
-        if (protectedAndroidFolder(file) && storageAllowed()) {
-            val generation = loadGeneration
-            scope.launch {
-                val target = withContext(Dispatchers.IO) { AndroidFolderAccess.resolve(file) }
-                if (request == directoryOpenRequest && generation == loadGeneration) openResolvedDirectory(target)
-            }
-        } else openResolvedDirectory(file)
-    }
-
-    private fun openResolvedDirectory(file: File) {
-        if(!file.isDirectory&&!isAndroidRoot(file)&&!androidSubfolder(AndroidFolderAccess.displayFile(file))){notice("目录不可用");return}
+        val file = AndroidFolderAccess.displayFile(requested)
+        if(!file.isDirectory&&!isAndroidRoot(file)&&!androidSubfolder(file)){notice("目录不可用");return}
         if (file != directory) rememberFolderViewport()
         if(page!=Page.DIRECTORY)directoryOrigin=screen()
         directory=file;page=Page.DIRECTORY;query="";selected.clear();selectedEntries.clear();loadPage()
@@ -794,18 +820,32 @@ class MainActivity:FileActionActivity(){
                 (search.isBlank() || file.name.contains(search, true))
 
         val children = try { folder.listFiles() } catch (_: SecurityException) { null }
-        val displayFolder = AndroidFolderAccess.displayFile(folder)
-        if (children == null && protectedAndroidFolder(displayFolder)) {
-            val own = if (displayFolder.name == "data") getExternalFilesDirs(null) else obbDirs
-            val ownFolders = own.filterNotNull().filter {
-                val appFolder = if (displayFolder.name == "data") it.parentFile else it
-                appFolder?.parentFile == displayFolder && it.isDirectory && it.canRead()
+        if (protectedAndroidFolder(folder)) {
+            val dataFolder = folder.name == "data"
+            val own = if (dataFolder) getExternalFilesDirs(null) else obbDirs
+            val ownFolder = own.filterNotNull().firstOrNull { target ->
+                val packageFolder = if (dataFolder) target.parentFile else target
+                packageFolder?.parentFile == folder && target.isDirectory && target.canRead()
             }
-            val rows = ownFolders.map { target ->
-                Item("FileDoctorC 文件夹", "${displayFolder.name}/$packageName" + if (displayFolder.name == "data") "/files" else "",
-                    "folder", action = { openDirectory(target) })
+            val readable = children.orEmpty().filter { it.canRead() }
+            val packageFolder = readable.firstOrNull { it.name == packageName && it.isDirectory }
+            val packageListsFiles = !dataFolder || runCatching {
+                packageFolder?.list()?.contains("files") == true
+            }.getOrDefault(false)
+            val useOwnShortcut = ownFolder != null && (packageFolder == null || !packageListsFiles)
+            val visible = readable.filter { included(it) && !(useOwnShortcut && it.name == packageName) }
+            val rows = sortFiles(visible).map { fileItem(it) }.toMutableList()
+            if (useOwnShortcut && ownFolder != null &&
+                (search.isBlank() || packageName.contains(search, true) || "FileDoctorC 文件夹".contains(search, true))) {
+                val subtitle = "${folder.name}/$packageName" + if (dataFolder) "/files" else ""
+                rows.add(0, Item("FileDoctorC 文件夹", subtitle, "folder", action = { openDirectory(ownFolder) }))
             }
-            return (rows + Item("系统限制访问", "这台设备没有开放 Android/${displayFolder.name}，仍可浏览 FileDoctorC 自己的文件夹。", kind = "empty")) to false
+            if (readable.none { it.name != packageName }) {
+                rows.add(Item("系统限制访问", "此目录按 Android 授权显示。可访问的 FileDoctorC 文件夹会列在此处。", kind = "empty"))
+            } else if (rows.isEmpty()) {
+                rows.add(Item("没有找到文件", kind = "empty"))
+            }
+            return rows to (children != null && folder.canWrite())
         }
 
         if (isAndroidRoot(folder)) {
@@ -991,6 +1031,10 @@ class MainActivity:FileActionActivity(){
                 }
                 return@launch
             }
+            DocumentPreviewActivity.intentFor(this@MainActivity, f)?.let {
+                startActivity(it)
+                return@launch
+            }
             val handoff=FileHandoff(this@MainActivity)
             val mime = fileMimeType(f)
             if (previewKind(mime) != null) {
@@ -1051,7 +1095,9 @@ class MainActivity:FileActionActivity(){
                 if (route != routeKey()) return@launch
                 archivePassword = password
                 val mime = fileMimeType(file)
+                val document = DocumentPreviewActivity.intentFor(this@MainActivity, file)
                 when {
+                    document != null -> startActivity(document)
                     previewKind(mime) != null -> startActivity(MediaPreviewIntent.create(this@MainActivity, file, listOf(file)))
                     mime.startsWith("text/") || mime in setOf("application/json", "application/xml") ||
                         file.extension.lowercase(Locale.ROOT) in setOf("log", "ini", "md") -> showArchivedText(file)
@@ -1365,27 +1411,7 @@ class MainActivity:FileActionActivity(){
         if(isArchive(file))actions+="解压到其他位置" to {showExtract(file)}
         actions+="压缩" to {showCreate(listOf(file.path))}
         actions+="复制" to {selected.clear();selected.add(file.path);fileOperation("copy")}
-        actions+="重命名" to {
-            val f=edit("名称").apply{setText(file.name)}
-            nativePrompt("重命名",f,"保存"){
-                val wanted=f.text.toString()
-                if(file.isDirectory){
-                    runCatching{FileManagerKernel.rename(file,wanted)}
-                        .onSuccess{completeRename(listOf(BatchRenameEngine.Location(file, it, it, false)))}
-                        .onFailure{notice(it.message?:"重命名失败")}
-                }else{
-                    Thread{
-                        val outcome=runCatching{MediaStoreRename.renameSingle(applicationContext,file,wanted)}
-                        runOnUiThread{
-                            outcome.onSuccess{result->
-                                completeRename(result.locations)
-                                if(!result.success)errorDialog("重命名",result.message)
-                            }.onFailure{notice(it.message?:"重命名失败")}
-                        }
-                    }.apply{isDaemon=true;name="single-rename"}.start()
-                }
-            }
-        }
+        actions+="重命名" to {showSingleRename(file)}
         actions+="分享" to {shareFiles(listOf(file))}
         if (file.isFile || file.isDirectory) actions += "传输" to { showLanSend(listOf(file)) }
         actions+="收藏 / 取消收藏" to {val set=prefs.getStringSet("favorites",emptySet())!!.toMutableSet();if(!set.add(file.path))set.remove(file.path);prefs.edit().putStringSet("favorites",set).apply();notice("收藏已更新")}
@@ -1414,7 +1440,7 @@ class MainActivity:FileActionActivity(){
         // Accessibility/programmatic long-clicks have no live pointer stream.
         when{item.file!=null->toggleFile(item.file);item.entry!=null->{if(!selectedEntries.add(item.entry))selectedEntries.remove(item.entry);refreshViews()}}
     }
-    private fun showBatchRename(){
+    private fun renameSelection(){
         dragSelection.cancelGesture()
         renameFiles(selected.map(::File), window.decorView.getTag(R.id.native_menu_anchor) as? View)
     }
@@ -1484,6 +1510,11 @@ class MainActivity:FileActionActivity(){
     }
     /** Returns true when the existing view was updated in place; false requests a full rebind. */
     private fun applySelectionChrome(root:View,item:Item,position:Int):Boolean{
+        if (item.kind == "header") {
+            val heading = root.findViewById<TextView>(R.id.native_large_title) ?: return false
+            heading.text = selectionTitle()
+            return true
+        }
         if(item.kind!="row"||root.id!=R.id.file_row)return false
         val chosen=item.file?.path?.let{selected.contains(it)}?:item.entry?.let{selectedEntries.contains(it)}?:false
         // Grouped rows keep their page-coloured card background, exactly as rowView() leaves it.
@@ -1627,7 +1658,13 @@ class MainActivity:FileActionActivity(){
             importBookMigration(value)
             return
         }
-        if(value.action==ACTION_OPEN_DIRECTORY){value.getStringExtra(EXTRA_DIRECTORY_PATH)?.let{File(it).takeIf{f->f.isDirectory}?.let{f->openDirectory(f)}};return}
+        if(value.action==ACTION_OPEN_DIRECTORY){
+            value.getStringExtra(EXTRA_DIRECTORY_PATH)?.let { path ->
+                val folder = AndroidFolderAccess.displayFile(File(path))
+                if (folder.isDirectory || isAndroidRoot(folder) || androidSubfolder(folder)) openDirectory(folder)
+            }
+            return
+        }
         val uris=when(value.action){Intent.ACTION_VIEW->listOfNotNull(value.data);Intent.ACTION_SEND->listOfNotNull(value.getParcelableExtra<Uri>(Intent.EXTRA_STREAM));Intent.ACTION_SEND_MULTIPLE->value.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.toList()?:emptyList();else->emptyList()}
         if(uris.isEmpty())return
         scope.launch{
@@ -1636,7 +1673,17 @@ class MainActivity:FileActionActivity(){
                     val handoff=FileHandoff(this@MainActivity)
                     uris.map{uri->handoff.importFile(uri)}
                 }
-                if(value.action==Intent.ACTION_VIEW&&files.size==1&&isArchive(files.first())){showArchiveActions(files.first());return@launch}
+                if (value.action == Intent.ACTION_VIEW && files.size == 1) {
+                    val file = files.first()
+                    if (isArchive(file)) {
+                        showArchiveActions(file)
+                        return@launch
+                    }
+                    DocumentPreviewActivity.intentFor(this@MainActivity, file)?.let {
+                        startActivity(it)
+                        return@launch
+                    }
+                }
                 showCreate(files.map{it.path})
             }catch(e:Exception){errorDialog("无法打开分享文件",e.message?:"请检查来源权限")}
         }
