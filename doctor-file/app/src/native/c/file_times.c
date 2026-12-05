@@ -2,9 +2,12 @@
 #include <fcntl.h>
 #include <jni.h>
 #include <limits.h>
+#include <linux/fs.h>
 #include <stdbool.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 
 static bool read_path(JNIEnv *env, jbyteArray bytes, char path[PATH_MAX]) {
     jsize size = (*env)->GetArrayLength(env, bytes);
@@ -30,10 +33,8 @@ Java_com_wirelessalien_zipxtract_lan_NativeFileTimes_read(JNIEnv *env, jobject s
     return result;
 }
 
-JNIEXPORT jint JNICALL
-Java_com_wirelessalien_zipxtract_lan_NativeFileTimes_write(JNIEnv *env, jobject self, jbyteArray bytes,
+static jint write_times(JNIEnv *env, jbyteArray bytes,
         jlong modified_seconds, jlong modified_nanos, jlong accessed_seconds, jlong accessed_nanos) {
-    (void)self;
     char path[PATH_MAX];
     if (!read_path(env, bytes, path)) return EINVAL;
     if ((jlong)(time_t)modified_seconds != modified_seconds ||
@@ -46,4 +47,27 @@ Java_com_wirelessalien_zipxtract_lan_NativeFileTimes_write(JNIEnv *env, jobject 
         { .tv_sec = (time_t)modified_seconds, .tv_nsec = (long)modified_nanos }
     };
     return utimensat(AT_FDCWD, path, times, AT_SYMLINK_NOFOLLOW) == 0 ? 0 : errno;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_wirelessalien_zipxtract_lan_NativeFileTimes_write(JNIEnv *env, jobject self, jbyteArray bytes,
+        jlong modified_seconds, jlong modified_nanos, jlong accessed_seconds, jlong accessed_nanos) {
+    (void)self;
+    return write_times(env, bytes, modified_seconds, modified_nanos, accessed_seconds, accessed_nanos);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_wirelessalien_zipxtract_privileged_NativeAndroidDataOperations_setTimes(JNIEnv *env, jobject self,
+        jbyteArray bytes, jlong modified_seconds, jlong modified_nanos, jlong accessed_seconds, jlong accessed_nanos) {
+    (void)self;
+    return write_times(env, bytes, modified_seconds, modified_nanos, accessed_seconds, accessed_nanos);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_wirelessalien_zipxtract_privileged_NativeAndroidDataOperations_renameNoReplace(JNIEnv *env, jobject self,
+        jbyteArray from_bytes, jbyteArray to_bytes) {
+    (void)self;
+    char from[PATH_MAX], to[PATH_MAX];
+    if (!read_path(env, from_bytes, from) || !read_path(env, to_bytes, to)) return EINVAL;
+    return syscall(SYS_renameat2, AT_FDCWD, from, AT_FDCWD, to, RENAME_NOREPLACE) == 0 ? 0 : errno;
 }

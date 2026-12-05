@@ -1,6 +1,7 @@
 package com.wirelessalien.zipxtract.nativeui
 
 import java.io.File
+import java.io.IOException
 import java.util.Locale
 
 /** One file-name policy for SQL candidates, filesystem discovery and UI classification. */
@@ -45,25 +46,39 @@ object CatalogRules {
  * A cooperative producer, with cancellation checkpoints, not a truncated catalog.
  * Retains only pending/visited directories, not a cached copy of every encountered filesystem file.
  */
-class CatalogFileWalker(roots:List<File>,private val includeHidden:Boolean=false) {
+class CatalogFileWalker(
+    roots: List<File>,
+    private val includeHidden: Boolean = false,
+    private val authorizedTrees: List<File> = emptyList(),
+    private val listDirectory: (File) -> Array<File>? = { it.listFiles() }
+) {
     private val trusted=roots.map{it.absoluteFile}.distinctBy{it.path}
     private val restricted=trusted.flatMap{listOf(File(it,"Android/data").path,File(it,"Android/obb").path)}
     private val queue=ArrayDeque<File>().apply{
         for(root in trusted){for(name in listOf("Download","Documents","DCIM","Pictures","Movies","Music"))add(File(root,name));add(root)}
+        addAll(authorizedTrees)
     }
     private val visited=HashSet<String>()
     var deniedDirectories=0;private set
     suspend fun forEachFile(check:()->Unit, onDirectory:(suspend(File)->Unit)?=null, found:suspend(File)->Unit) {
         while(queue.isNotEmpty()){
             check();val directory=queue.removeFirst()
-            if(restricted.any{directory.path==it||directory.path.startsWith(it+File.separator)})continue
+            if (restricted.any { within(directory.path, it) } &&
+                authorizedTrees.none { within(directory.path, it.path) }) continue
             if(!includeHidden&&directory.name.startsWith('.'))continue
             val paths=try{directory.canonicalFile to File(directory.parentFile?.canonicalFile,directory.name)}catch(_:Exception){deniedDirectories++;continue}
             val canonical=paths.first
             // Permit an explicitly supplied storage-root alias, but never follow child symlinks.
             if(trusted.none{it.path==directory.path}&&canonical!=paths.second)continue
             if(!visited.add(canonical.path))continue
-            val children=try{directory.listFiles()}catch(_:SecurityException){null}
+            val children = try {
+                listDirectory(directory)
+            } catch (_: SecurityException) {
+                null
+            } catch (_: IOException) {
+                deniedDirectories++
+                continue
+            }
             if(children==null){if(runCatching{directory.exists()}.getOrDefault(false))deniedDirectories++;continue}
             if (onDirectory != null && trusted.none { it.path == directory.path }) onDirectory(directory)
             for(file in children){
@@ -73,4 +88,6 @@ class CatalogFileWalker(roots:List<File>,private val includeHidden:Boolean=false
             }
         }
     }
+
+    private fun within(path: String, root: String) = path == root || path.startsWith(root + File.separator)
 }

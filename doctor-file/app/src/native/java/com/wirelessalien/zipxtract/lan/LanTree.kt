@@ -110,7 +110,7 @@ internal class LanTreePlan private constructor(val offer: LanTreeOffer, private 
                     if (source.directory) {
                         folderCount++
                         record(source, DIRECTORY)
-                        val children = file.listFiles() ?: throw IOException("无法读取文件夹：" + file.name)
+                        val children = source.file.listFiles() ?: throw IOException("无法读取文件夹：" + file.name)
                         pending.addLast(Pending(file, source))
                         for (index in children.indices.reversed()) pending.addLast(Pending(children[index]))
                     } else {

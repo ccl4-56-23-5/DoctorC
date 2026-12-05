@@ -174,8 +174,7 @@ internal class UsbTransfer(
             try {
                 val folder = try { receive.offer.decision.get(120, TimeUnit.SECONDS) }
                 catch (_: TimeoutException) { null }
-                val allowed = folder != null && folder.isDirectory && folder.canWrite() &&
-                    receive.tree.contentBytes <= folder.usableSpace
+                val allowed = LanDestination.canSave(folder, receive.tree.contentBytes)
                 synchronized(writer) {
                     synchronized(state) {
                         if (receiving !== receive || closed.get()) return@dispatch

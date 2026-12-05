@@ -1,5 +1,6 @@
 package com.wirelessalien.zipxtract.service
 
+import com.wirelessalien.zipxtract.nativeui.AndroidFolderAccess
 import android.app.*
 import android.content.*
 import android.content.pm.ServiceInfo
@@ -78,7 +79,7 @@ class SafeExtractionService : Service() {
                     output = result.second
                 } else {
                     if (files.size != 1) throw IOException("每次解压需要一个压缩包入口")
-                    val archive = File(files.single())
+                    val archive = AndroidFolderAccess.file(files.single())
                     source = archive
                     output = extractOne(archive, destination, password, selected, mode, ::updateProgress)
                 }
@@ -146,7 +147,7 @@ class SafeExtractionService : Service() {
 
     private fun extractBatch(paths: List<String>, password: String?, mode: ExtractionMode):
         Pair<AppEvent.ExtractionBatchFinished, File?> {
-        val archives = paths.map(::File).map { SafeExtractionEngine.firstVolume(it) }.distinctBy { it.absolutePath }
+        val archives = paths.map(AndroidFolderAccess::file).map { SafeExtractionEngine.firstVolume(it) }.distinctBy { it.absolutePath }
         if (archives.isEmpty()) throw IOException("没有可解压的压缩包")
         val failures = mutableListOf<AppEvent.ExtractionFailure>()
         val removed = mutableSetOf<String>()

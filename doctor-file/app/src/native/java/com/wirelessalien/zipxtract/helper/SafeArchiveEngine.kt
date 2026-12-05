@@ -1,6 +1,7 @@
 /* Copyright (C) 2026. GPL-3.0-or-later; see License. */
 package com.wirelessalien.zipxtract.helper
 
+import com.wirelessalien.zipxtract.nativeui.AndroidFolderAccess
 import net.lingala.zip4j.ZipFile
 import net.lingala.zip4j.model.ZipParameters
 import net.sf.sevenzipjbinding.*
@@ -40,7 +41,7 @@ class SafeArchiveEngine(private val cancelled: () -> Boolean = { false },
         }
         var stem = options.name.removeSuffix(extension)
         require(stem.isNotBlank() && stem != "." && stem != "..") { "请输入压缩包名称，不能只填写扩展名" }
-        val outputDir = options.outputDir.canonicalFile
+        val outputDir = AndroidFolderAccess.file(options.outputDir).canonicalFile
         phase("正在检查源文件…")
         val plan = ArchiveSafety.capture(paths, ::check)
         plan.assertOutputOutsideSources(outputDir)
@@ -52,16 +53,20 @@ class SafeArchiveEngine(private val cancelled: () -> Boolean = { false },
             it.name == stem + extension || (options.splitSize > 0 && it.name.matches(Regex(Regex.escape(stem) + "\\.z[0-9]+")))
         }
         while (collision()) { check(); suffix++; stem = "$originalStem ($suffix)" }
-        val stage = File(outputDir, ".sevenzip-${UUID.randomUUID()}")
-        if (!stage.mkdir()) throw IOException("无法创建临时输出目录")
+        val remoteOutput = AndroidFolderAccess.remote(outputDir)
+        val stage = if (remoteOutput) AndroidFolderAccess.temporaryDirectory() else File(outputDir, ".sevenzip-${UUID.randomUUID()}")
+        if (!stage.isDirectory && !stage.mkdir()) throw IOException("无法创建临时输出目录")
         val archive = File(stage, stem + extension)
         val published = mutableListOf<File>()
         val identities = mutableMapOf<String, Pair<Long, Long>>()
         var committed = false
-        fun remember(file: File) { val stat = Os.lstat(file.path); identities[file.path] = stat.st_dev to stat.st_ino }
+        fun remember(file: File) {
+            val stat = AndroidFolderAccess.identity(file) ?: throw IOException("压缩包已消失")
+            identities[file.path] = stat.device to stat.inode
+        }
         fun owned(file: File): Boolean = runCatching {
-            val stat = Os.lstat(file.path)
-            identities[file.path] == (stat.st_dev to stat.st_ino) && !ArchiveSafety.isLink(file)
+            val stat = AndroidFolderAccess.identity(file) ?: return@runCatching false
+            identities[file.path] == (stat.device to stat.inode) && !ArchiveSafety.isLink(file)
         }.getOrDefault(false)
         try {
             phase("正在压缩…")
@@ -92,8 +97,16 @@ class SafeArchiveEngine(private val cancelled: () -> Boolean = { false },
             for (part in parts.sortedBy { it == archive }) {
                 check()
                 if (!owned(part)) throw IOException("临时压缩包已被替换；源文件已保留")
-                val target = File(outputDir, part.name)
-                if (Build.VERSION.SDK_INT >= 26) {
+                val target = AndroidFolderAccess.child(outputDir, part.name)
+                if (remoteOutput) {
+                    AndroidFolderAccess.output(target, exclusive = true).use { output ->
+                        val stat = Os.fstat(output.fd)
+                        identities[target.path] = stat.st_dev to stat.st_ino
+                        published += target
+                        part.inputStream().use { copy(it, output) }
+                        output.fd.sync()
+                    }
+                } else if (Build.VERSION.SDK_INT >= 26) {
                     java.nio.file.Files.move(part.toPath(), target.toPath()) // No REPLACE_EXISTING or ATOMIC_MOVE.
                     published += target; identities[target.path] = identities.getValue(part.path)
                 } else {
@@ -102,15 +115,15 @@ class SafeArchiveEngine(private val cancelled: () -> Boolean = { false },
                     val stat = Os.fstat(fd); identities[target.path] = stat.st_dev to stat.st_ino; published += target
                     FileOutputStream(fd).use { output -> part.inputStream().use { copy(it, output) }; output.fd.sync() }
                 }
-                if (!owned(target) || target.inputStream().use { ArchiveSafety.digest(it, ::check) } != hashes[part.name])
+                if (!owned(target) || AndroidFolderAccess.input(target).use { ArchiveSafety.digest(it, ::check) } != hashes[part.name])
                     throw IOException("发布后的压缩包校验失败；源文件已保留")
             }
             committed = true
-            val output = File(outputDir, archive.name)
+            val output = AndroidFolderAccess.child(outputDir, archive.name)
             val retained = if (options.deleteSources) {
                 phase("校验通过，正在删除源文件…")
                 for (part in published) {
-                    if (!owned(part) || part.inputStream().use { ArchiveSafety.digest(it) {} } != hashes[part.name])
+                    if (!owned(part) || AndroidFolderAccess.input(part).use { ArchiveSafety.digest(it) {} } != hashes[part.name])
                         throw IOException("最终压缩包已变化，停止删除源文件")
                 }
                 plan.deleteVerifiedSources(::check, retainingOnInterruption = true)
@@ -154,7 +167,7 @@ class SafeArchiveEngine(private val cancelled: () -> Boolean = { false },
                         override fun getStream(index: Int): ISequentialInStream? {
                             check(); val e = plan.entries[index]
                             if (e.directory) return null
-                            val stream = e.file.inputStream(); streams += stream
+                            val stream = AndroidFolderAccess.input(e.file); streams += stream
                             return object : ISequentialInStream {
                                 override fun read(buffer: ByteArray): Int {
                                     check()
@@ -190,7 +203,7 @@ class SafeArchiveEngine(private val cancelled: () -> Boolean = { false },
                         }
                     }
                     zip.putNextEntry(params)
-                    if (!entry.directory) entry.file.inputStream().use { input -> copy(input, zip) { count ->
+                    if (!entry.directory) AndroidFolderAccess.input(entry.file).use { input -> copy(input, zip) { count ->
                         completed += count; progress((completed * 95 / total).toInt().coerceIn(0, 95))
                     } }
                     zip.closeEntry(); progress((index + 1) * 95 / plan.entries.size)
@@ -215,7 +228,7 @@ class SafeArchiveEngine(private val cancelled: () -> Boolean = { false },
                         size = e.size; modTime = Date(e.modified)
                     }
                     tar.putArchiveEntry(item)
-                    if (!e.directory) e.file.inputStream().use { input -> copy(input, tar) }
+                    if (!e.directory) AndroidFolderAccess.input(e.file).use { input -> copy(input, tar) }
                     tar.closeArchiveEntry(); progress((i + 1) * 95 / plan.entries.size)
                 }
                 tar.finish()

@@ -32,7 +32,7 @@ class CategoryCatalog(context:Context):AutoCloseable {
         val files:List<File> get()=entries.map{it.file}
         val durations:Map<String,Long> get()=entries.filter{it.duration>0}.associate{it.file.path to it.duration}
     }
-    private data class Key(val type:String,val search:String,val roots:List<String>,val hidden:Boolean)
+    private data class Key(val type:String,val search:String,val roots:List<String>,val hidden:Boolean,val protectedData:Boolean)
     private data class Cached(val time:Long,val value:Snapshot)
     private val resolver=context.applicationContext.contentResolver
     private val cache=object:LinkedHashMap<Key,Cached>(8,.75f,true){override fun removeEldestEntry(eldest:MutableMap.MutableEntry<Key,Cached>?)=size>8}
@@ -42,7 +42,8 @@ class CategoryCatalog(context:Context):AutoCloseable {
     // Observe the authority, not only /external/file: image/video/audio and removable-volume
     // notifications have sibling paths and must invalidate the same category cache as file rows.
     init{runCatching{resolver.registerContentObserver(Uri.parse("content://media"),true,observer);registered=true}}
-    private fun key(type:String,search:String,roots:List<File>,includeHidden:Boolean)=Key(type,search,roots.map{it.absolutePath},includeHidden)
+    private fun key(type:String,search:String,roots:List<File>,includeHidden:Boolean)=
+        Key(type,search,roots.map{it.absolutePath},includeHidden,AndroidFolderAccess.isAvailable())
     @Synchronized fun invalidate(){generation++;cache.clear()}
     @Synchronized fun cached(type:String,search:String="",roots:List<File> = listOf(Environment.getExternalStorageDirectory()),includeHidden:Boolean=false):Snapshot? =
         cache[key(type,search,roots,includeHidden)]?.takeIf{SystemClock.elapsedRealtime()-it.time<CACHE_MILLIS}?.value?.copy(cached=true)
@@ -84,7 +85,7 @@ class CategoryCatalog(context:Context):AutoCloseable {
                     }
                     return true
                 }
-                for(path in recent.asSequence().take(RECENT_HISTORY_LIMIT)){task.ensureActive();val f=File(path);if(accepts(f)&&f.isFile)found[f.path]=Entry(f,f.lastModified(),f.length())}
+                for(path in recent.asSequence().take(RECENT_HISTORY_LIMIT)){task.ensureActive();val f=AndroidFolderAccess.file(File(path));if(accepts(f)&&f.isFile)found[f.path]=Entry(f,f.lastModified(),f.length())}
                 if(found.isNotEmpty())publish(force=true)
                 val uri:Uri=when(type){"图片"->MediaStore.Images.Media.EXTERNAL_CONTENT_URI;"视频"->MediaStore.Video.Media.EXTERNAL_CONTENT_URI;"音乐"->MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;else->MediaStore.Files.getContentUri("external")}
                 val duration=type=="视频"||type=="音乐"
@@ -96,7 +97,7 @@ class CategoryCatalog(context:Context):AutoCloseable {
                         var accepted=0
                         while((!recentOnly||accepted<RECENT_INDEX_CANDIDATES)&&cursor.moveToNext()){
                             task.ensureActive()
-                            val path=cursor.getString(0)?:continue;val f=File(path)
+                            val path=cursor.getString(0)?:continue;val f=AndroidFolderAccess.file(File(path))
                             if(!accepts(f)||!f.isFile)continue
                             val modified=cursor.getLong(1)*1000L;val bytes=cursor.getLong(2)
                             found[path]=Entry(f,if(modified>0)modified else f.lastModified(),if(bytes>0)bytes else f.length(),if(duration)cursor.getLong(3).coerceAtLeast(0L)else 0L)
@@ -110,7 +111,7 @@ class CategoryCatalog(context:Context):AutoCloseable {
                 if(recentOnly){publish(complete=true,force=true);close();return@launch}
                 publish(force=true)
                 val indexed=found.keys.toHashSet()
-                val walker=CatalogFileWalker(roots,includeHidden)
+                val walker=CatalogFileWalker(roots,includeHidden,authorizedDataRoots(roots),AndroidFolderAccess::listForDisplay)
                 var checked=0
                 walker.forEachFile({task.ensureActive()}){file->
                     if(accepts(file)&&file.path !in indexed&&file.isFile){found[file.path]=Entry(file,file.lastModified(),file.length());publish()}
@@ -132,5 +133,11 @@ class CategoryCatalog(context:Context):AutoCloseable {
         private const val RECENT_HISTORY_LIMIT=300
         private const val RECENT_INDEX_CANDIDATES=400
         fun matches(type:String,name:String)=CatalogRules.matches(type,name)
+        internal fun authorizedDataRoots(roots: List<File>): List<File> {
+            if (!AndroidFolderAccess.isAvailable()) return emptyList()
+            return roots.map { File(it, "Android/data") }
+                .filter(AndroidFolderAccess::isProtected)
+                .map(AndroidFolderAccess::file)
+        }
     }
 }

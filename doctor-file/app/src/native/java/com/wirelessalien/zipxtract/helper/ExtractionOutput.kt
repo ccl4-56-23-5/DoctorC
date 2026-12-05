@@ -1,7 +1,7 @@
 package com.wirelessalien.zipxtract.helper
 
+import com.wirelessalien.zipxtract.nativeui.AndroidFolderAccess
 import android.system.Os
-import android.system.OsConstants
 import java.io.*
 import java.util.UUID
 
@@ -12,8 +12,8 @@ internal class ExtractionOutput(parent: File, private val stem: String, selected
                                 private val check: () -> Unit) : AutoCloseable {
     data class Entry(val name: String, val directory: Boolean, val included: Boolean)
     private data class Owned(val file: File, val device: Long, val inode: Long)
-    private val parent = parent.canonicalFile
-    val root = File(this.parent, ".ZipDoctorC-extract-${UUID.randomUUID()}")
+    private val parent = AndroidFolderAccess.file(parent).canonicalFile
+    val root = AndroidFolderAccess.child(this.parent, ".ZipDoctorC-extract-${UUID.randomUUID()}")
     private val owned = mutableListOf<Owned>()
     private val directories = mutableListOf<Pair<File, Long>>()
     private val names = mutableSetOf<String>()
@@ -27,7 +27,17 @@ internal class ExtractionOutput(parent: File, private val stem: String, selected
         remember(root)
     }
     private fun remember(file: File) {
-        val stat = Os.lstat(file.path); owned += Owned(file, stat.st_dev, stat.st_ino)
+        val entry = AndroidFolderAccess.identity(file) ?: throw IOException("临时项目消失：${file.name}")
+        owned += Owned(file, entry.device, entry.inode)
+    }
+    private fun remember(file: File, output: FileOutputStream) {
+        try {
+            val stat = Os.fstat(output.fd)
+            owned += Owned(file, stat.st_dev, stat.st_ino)
+        } catch (error: Exception) {
+            output.close()
+            throw error
+        }
     }
     fun entry(name: String, directory: Boolean, link: Boolean = false): Entry {
         check()
@@ -39,7 +49,7 @@ internal class ExtractionOutput(parent: File, private val stem: String, selected
         return Entry(path, directory, path.isNotEmpty() && (wanted.isEmpty() || matches.isNotEmpty()))
     }
     private fun destination(name: String): File {
-        val file = File(root, name)
+        val file = AndroidFolderAccess.child(root, name)
         if (ArchiveSafety.isLink(root) || file.canonicalFile != file.absoluteFile ||
             !file.path.startsWith(root.path + File.separator)) throw ExtractionPolicyException("解压路径已变化：$name")
         return file
@@ -57,16 +67,15 @@ internal class ExtractionOutput(parent: File, private val stem: String, selected
     fun file(entry: Entry, modified: Long, size: Long = -1): OutputStream {
         check(); require(entry.included && !entry.directory)
         val file = destination(entry.name); mkdirs(file.parentFile!!)
-        val fd = try { Os.open(file.path, OsConstants.O_WRONLY or OsConstants.O_CREAT or OsConstants.O_EXCL or OsConstants.O_NOFOLLOW, 0x180) }
+        val output = try { AndroidFolderAccess.output(file, exclusive = true) }
             catch (e: Exception) { throw IOException("无法创建文件，可能存在同名条目：${entry.name}", e) }
-        remember(file)
-        val output = FileOutputStream(fd)
+        remember(file, output)
         return object : FilterOutputStream(output) {
             var count = 0L; var closed = false
             override fun write(b: Int) { write(byteArrayOf(b.toByte()), 0, 1) }
             override fun write(b: ByteArray, off: Int, len: Int) {
                 check()
-                if (len > 0 && root.usableSpace < len + 1024L * 1024) throw IOException("空间不足，解压已停止")
+                if (len > 0 && root.usableSpace in 1 until len + 1024L * 1024) throw IOException("空间不足，解压已停止")
                 out.write(b, off, len); count = Math.addExact(count, len.toLong()); written += len
             }
             override fun close() {
@@ -84,8 +93,8 @@ internal class ExtractionOutput(parent: File, private val stem: String, selected
         fun verify(file: File) {
             check()
             val item = inventory[file.path] ?: throw ExtractionPolicyException("临时目录出现外来文件")
-            val stat = Os.lstat(file.path)
-            if (stat.st_dev != item.device || stat.st_ino != item.inode || ArchiveSafety.isLink(file))
+            val stat = AndroidFolderAccess.identity(file)
+            if (stat?.device != item.device || stat.inode != item.inode || ArchiveSafety.isLink(file))
                 throw ExtractionPolicyException("临时解压内容被外部修改")
             if (file.isDirectory) (file.listFiles() ?: throw IOException("目录不可读取")).forEach(::verify)
         }
@@ -95,7 +104,7 @@ internal class ExtractionOutput(parent: File, private val stem: String, selected
         var index = 0
         while (true) {
             check()
-            val target = File(parent, stem + if (index == 0) "" else " ($index)")
+            val target = AndroidFolderAccess.child(parent, stem + if (index == 0) "" else " ($index)")
             index++
             // Reserving the final directory is exclusive and never overwrites an existing item.
             if (!target.mkdir()) {
@@ -109,25 +118,19 @@ internal class ExtractionOutput(parent: File, private val stem: String, selected
             try {
                 for (child in root.listFiles() ?: throw IOException("临时目录不可读取")) {
                     check()
-                    val destination = File(target, child.name)
+                    val destination = AndroidFolderAccess.child(target, child.name)
                     if (destination.exists() || !child.renameTo(destination)) throw IOException("无法保存解压文件：${child.name}")
                     moved += destination
                 }
                 root.delete(); committed = true; return target
             } catch (e: Exception) {
                 // Move our own completed children back. Never recursively delete a final directory.
-                for (file in moved.asReversed()) file.renameTo(File(root, file.name))
+                for (file in moved.asReversed()) file.renameTo(AndroidFolderAccess.child(root, file.name))
                 target.delete(); throw e
             }
         }
     }
-    private fun exists(file: File): Boolean = try {
-        Os.lstat(file.path)
-        true
-    } catch (e: android.system.ErrnoException) {
-        if (e.errno != OsConstants.ENOENT) throw e
-        false
-    }
+    private fun exists(file: File): Boolean = AndroidFolderAccess.identity(file) != null
 
     /** Publish without overwriting. On error, the same ownership checks also roll back these paths. */
     private fun publishCurrent(children: Array<File>): File {
@@ -138,18 +141,16 @@ internal class ExtractionOutput(parent: File, private val stem: String, selected
                 if (!target.mkdir()) throw IOException("无法创建目录：${target.name}")
                 remember(target)
                 val contents = source.listFiles() ?: throw IOException("临时目录不可读取")
-                for (child in contents) publish(child, File(target, child.name))
+                for (child in contents) publish(child, AndroidFolderAccess.child(target, child.name))
             } else {
-                val fd = try {
-                    Os.open(target.path, OsConstants.O_WRONLY or OsConstants.O_CREAT or
-                        OsConstants.O_EXCL or OsConstants.O_NOFOLLOW, 0x180)
+                val output = try {
+                    AndroidFolderAccess.output(target, exclusive = true)
                 } catch (e: Exception) {
                     throw IOException("无法保存解压文件：${target.name}", e)
                 }
-                FileOutputStream(fd).use { output ->
-                    val stat = Os.fstat(fd)
-                    owned += Owned(target, stat.st_dev, stat.st_ino)
-                    source.inputStream().use { input ->
+                output.use {
+                    remember(target, output)
+                    AndroidFolderAccess.input(source).use { input ->
                         val buffer = ByteArray(64 * 1024)
                         while (true) {
                             check()
@@ -163,9 +164,9 @@ internal class ExtractionOutput(parent: File, private val stem: String, selected
             target.setLastModified(source.lastModified())
         }
         for (child in children) {
-            if (exists(File(parent, child.name))) throw IOException("当前路径已有同名项目：${child.name}")
+            if (exists(AndroidFolderAccess.child(parent, child.name))) throw IOException("当前路径已有同名项目：${child.name}")
         }
-        for (child in children) publish(child, File(parent, child.name))
+        for (child in children) publish(child, AndroidFolderAccess.child(parent, child.name))
         check()
         cleanOwned(owned.filter { it.file.path.startsWith(root.path + File.separator) || it.file == root })
         committed = true
@@ -179,8 +180,8 @@ internal class ExtractionOutput(parent: File, private val stem: String, selected
     private fun cleanOwned(items: List<Owned>) {
         items.asReversed().forEach { item ->
             try {
-                val now = Os.lstat(item.file.path)
-                if (now.st_dev == item.device && now.st_ino == item.inode && !ArchiveSafety.isLink(item.file)) item.file.delete()
+                val now = AndroidFolderAccess.identity(item.file)
+                if (now?.device == item.device && now.inode == item.inode && !ArchiveSafety.isLink(item.file)) item.file.delete()
             } catch (_: Exception) { /* Missing or replaced paths are not ours to delete. */ }
         }
     }

@@ -1,9 +1,8 @@
 package com.wirelessalien.zipxtract.nativeui
 
-import android.system.Os
 import android.system.OsConstants
-import android.system.StructStat
 import java.io.File
+import java.io.IOException
 
 internal object PhotoTimeSync {
     const val ACTION = "sync_photo_time"
@@ -38,13 +37,15 @@ internal object PhotoTimeSync {
         var failed = 0
         var processed = 0
         var lastProgress = 0
-        val selected = files.distinctBy { it.absolutePath }
+        val selected = files.map(AndroidFolderAccess::file).distinctBy { it.absolutePath }
         for (file in selected) {
             if (cancelled()) break
             val outcome = try {
                 sync(file)
             } catch (_: android.system.ErrnoException) {
                 Outcome(Status.FAILED, "文件不可访问或已移动")
+            } catch (error: IOException) {
+                Outcome(Status.FAILED, error.message ?: "文件不可访问或已移动")
             } catch (_: SecurityException) {
                 Outcome(Status.FAILED, "没有访问权限")
             }
@@ -68,29 +69,26 @@ internal object PhotoTimeSync {
     }
 
     private fun sync(file: File): Outcome {
-        val before = Os.lstat(file.path)
-        if (!OsConstants.S_ISREG(before.st_mode) || !MediaFacts.isExifPhotoCandidate(file)) {
+        val before = AndroidFolderAccess.identity(file) ?: return Outcome(Status.FAILED, "文件已移动")
+        if (!OsConstants.S_ISREG(before.mode) || !MediaFacts.isExifPhotoCandidate(file)) {
             return Outcome(Status.SKIPPED, "非照片文件")
         }
         val modified = file.lastModified()
         val capture = MediaFacts.exifCaptureDate(file)?.millis
             ?: return Outcome(Status.SKIPPED, "缺少或无法读取有效的 EXIF 拍摄时间")
         if (capture < 0) return Outcome(Status.SKIPPED, "拍摄时间早于文件修改时间支持的范围")
-        val current = Os.lstat(file.path)
-        if (!sameFile(before, current) || current.st_size != before.st_size ||
-            current.st_ctime != before.st_ctime || file.lastModified() != modified
-        ) {
+        if (AndroidFolderAccess.identity(file) != before) {
             return Outcome(Status.FAILED, "读取期间文件发生变化")
         }
         if (modified == capture) return Outcome(Status.MATCHING)
         if (!file.setLastModified(capture)) return Outcome(Status.FAILED, "存储位置拒绝更新时间")
         val actual = file.lastModified()
-        if (!sameFile(before, Os.lstat(file.path)) || (actual != capture && actual != capture / 1000 * 1000)) {
+        if (!sameFile(before, AndroidFolderAccess.identity(file)) || (actual != capture && actual != capture / 1000 * 1000)) {
             return Outcome(Status.FAILED, "回读时间与拍摄时间不符")
         }
         return Outcome(if (actual == modified) Status.MATCHING else Status.UPDATED)
     }
 
-    private fun sameFile(first: StructStat, second: StructStat) =
-        first.st_dev == second.st_dev && first.st_ino == second.st_ino && OsConstants.S_ISREG(second.st_mode)
+    private fun sameFile(first: AndroidFolderAccess.Identity, second: AndroidFolderAccess.Identity?) =
+        second != null && first.device == second.device && first.inode == second.inode && OsConstants.S_ISREG(second.mode)
 }

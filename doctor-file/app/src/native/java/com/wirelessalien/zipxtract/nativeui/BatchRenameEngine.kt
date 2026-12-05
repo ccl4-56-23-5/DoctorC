@@ -101,8 +101,8 @@ object BatchRenameEngine {
             var source = input.absoluteFile
             var stamp: Stamp? = null
             try {
-                if (Files.isSymbolicLink(source.toPath())) throw IOException("不支持符号链接，请选择真实文件")
-                source = source.toPath().toRealPath().toFile()
+                if (symbolicLink(source)) throw IOException("不支持符号链接，请选择真实文件")
+                source = realFile(source)
                 stamp = snapshot(source, identity)
             } catch (e: Exception) { errors += "无法安全读取源项目：${e.message}" }
             var name = source.name
@@ -129,13 +129,12 @@ object BatchRenameEngine {
     }
 
     private fun snapshot(source: File, identity: (File, BasicFileAttributes) -> Any?): Stamp {
-        val path = source.toPath()
-        val attrs = Files.readAttributes(path, BasicFileAttributes::class.java, *noFollow)
+        val attrs = attributes(source)
         if (attrs.isSymbolicLink || (!attrs.isRegularFile && !attrs.isDirectory))
             throw IOException("仅支持普通文件和真实文件夹")
         val parent = source.parentFile ?: throw IOException("不能重命名存储根目录")
-        val parentAttrs = Files.readAttributes(parent.toPath(), BasicFileAttributes::class.java, *noFollow)
-        if (!parentAttrs.isDirectory || parentAttrs.isSymbolicLink || !Files.isWritable(parent.toPath()))
+        val parentAttrs = attributes(parent)
+        if (!parentAttrs.isDirectory || parentAttrs.isSymbolicLink || !writable(parent))
             throw IOException("父目录不可写或不是可验证的真实目录")
         return Stamp(source, identity(source, attrs) ?: throw IOException("文件系统未提供可靠文件身份"),
             attrs.size(), attrs.lastModifiedTime(), attrs.isDirectory, parent,
@@ -191,11 +190,10 @@ object BatchRenameEngine {
         val sources = drafts.map { it.source }.toSet()
         drafts.filter { it.stamp != null && it.errors.isEmpty() }.forEach { draft ->
             try {
-                val target = draft.target.toPath()
-                if (draft.target.parentFile.canonicalFile != draft.stamp!!.parent)
+                        if (draft.target.parentFile.canonicalFile != draft.stamp!!.parent)
                     throw IOException("目标超出原父目录")
-                if (Files.exists(target, *noFollow)) {
-                    if (Files.isSymbolicLink(target) || draft.target.canonicalFile !in sources)
+                if (AndroidFolderAccess.existsNoFollow(draft.target)) {
+                    if (symbolicLink(draft.target) || draft.target.canonicalFile !in sources)
                         draft.errors += "目标已存在，不能覆盖：${draft.target.name}"
                 }
             } catch (e: Exception) { draft.errors += "无法验证目标：${e.message}" }
@@ -247,7 +245,7 @@ object BatchRenameEngine {
                         // consider this item to be, and an indexed row is rejected by Android for
                         // hidden names; the media backend then cannot preserve the original row.
                         val candidate = File(stamp.parent, stagingName(entry.source.name))
-                        if (collisionKey(candidate) !in reserved && !Files.exists(candidate.toPath(), *noFollow)) {
+                        if (collisionKey(candidate) !in reserved && !AndroidFolderAccess.existsNoFollow(candidate)) {
                             reserved += collisionKey(candidate); temporary = candidate
                         }
                     }
@@ -278,7 +276,7 @@ object BatchRenameEngine {
     private fun checkedMove(from: File, to: File, stamp: Stamp, strict: Boolean, move: (File, File) -> Unit) {
         if (!sameParent(stamp) || !matches(from, stamp, strict)) throw IOException("项目或父目录已变化：${from.path}")
         if (to.parentFile.canonicalFile != stamp.parent) throw IOException("目标超出原父目录：${to.path}")
-        if (Files.exists(to.toPath(), *noFollow)) throw IOException("目标已出现，拒绝覆盖：${to.path}")
+        if (AndroidFolderAccess.existsNoFollow(to)) throw IOException("目标已出现，拒绝覆盖：${to.path}")
         move(from, to)
         if (!matches(to, stamp, strict)) throw IOException("移动后无法核实文件身份：${to.path}")
         if (realFile(to).name != to.name) throw IOException("文件系统改变了目标名称：${to.path}")
@@ -333,21 +331,50 @@ object BatchRenameEngine {
     }
 
     private fun sameParent(stamp: Stamp): Boolean = try {
-        val attrs = Files.readAttributes(stamp.parent.toPath(), BasicFileAttributes::class.java, *noFollow)
+        val attrs = attributes(stamp.parent)
         attrs.isDirectory && !attrs.isSymbolicLink && stamp.identity(stamp.parent, attrs) == stamp.parentKey && realFile(stamp.parent).path == stamp.parent.path
     } catch (_: Exception) { false }
 
     private fun matches(file: File, stamp: Stamp, strict: Boolean): Boolean = try {
-        val attrs = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, *noFollow)
+        val attrs = attributes(file)
         !attrs.isSymbolicLink && stamp.identity(file, attrs) == stamp.key && attrs.isDirectory == stamp.directory &&
             (attrs.isDirectory || attrs.isRegularFile) &&
             (!strict || (attrs.size() == stamp.size && attrs.lastModifiedTime() == stamp.modified))
     } catch (_: Exception) { false }
 
-    private fun occupiedOrUnknown(file: File): Boolean = try { Files.exists(file.toPath(), *noFollow) }
+    private fun occupiedOrUnknown(file: File): Boolean = try { AndroidFolderAccess.existsNoFollow(file) }
         catch (_: Exception) { true }
 
-    private fun realFile(file: File): File = file.toPath().toRealPath().toFile()
+    private fun realFile(file: File): File = if (AndroidFolderAccess.remote(file)) {
+        AndroidFolderAccess.file(file).canonicalFile
+    } else file.toPath().toRealPath().toFile()
+
+    private fun symbolicLink(file: File): Boolean =
+        if (AndroidFolderAccess.remote(file)) {
+            AndroidFolderAccess.identity(file)?.let { android.system.OsConstants.S_ISLNK(it.mode) } == true
+        } else Files.isSymbolicLink(file.toPath())
+
+    private fun writable(file: File): Boolean =
+        if (AndroidFolderAccess.remote(file)) AndroidFolderAccess.file(file).canWrite() else Files.isWritable(file.toPath())
+
+    private fun attributes(file: File): BasicFileAttributes {
+        if (!AndroidFolderAccess.remote(file)) {
+            return Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, *noFollow)
+        }
+        val entry = AndroidFolderAccess.identity(file) ?: throw IOException("项目已不存在：${file.name}")
+        val modified = FileTime.fromMillis(entry.modified)
+        return object : BasicFileAttributes {
+            override fun lastModifiedTime() = modified
+            override fun lastAccessTime() = modified
+            override fun creationTime() = modified
+            override fun isRegularFile() = android.system.OsConstants.S_ISREG(entry.mode)
+            override fun isDirectory() = android.system.OsConstants.S_ISDIR(entry.mode)
+            override fun isSymbolicLink() = android.system.OsConstants.S_ISLNK(entry.mode)
+            override fun isOther() = !isRegularFile() && !isDirectory() && !isSymbolicLink()
+            override fun size() = entry.size
+            override fun fileKey() = AndroidFolderAccess.Inode(entry.device, entry.inode)
+        }
+    }
     /**
      * Staging name that keeps the media identity: visible (no leading dot) and carrying the same
      * extension, so Android's file manager and MediaProvider still see the same kind of item.
@@ -357,7 +384,7 @@ object BatchRenameEngine {
         val extension = if (dot > 0) original.substring(dot) else ""
         return "ZipDoctorC-rename-${UUID.randomUUID()}$extension"
     }
-    private fun moveNoReplace(source: File, target: File) { Files.move(source.toPath(), target.toPath()) }
+    private fun moveNoReplace(source: File, target: File) = AndroidFolderAccess.move(source, target)
     private fun <T> immutable(items: List<T>): List<T> = Collections.unmodifiableList(ArrayList(items))
 
     /** Interrupt pathological backtracking without a leaked worker thread or unsafe Thread.stop. */

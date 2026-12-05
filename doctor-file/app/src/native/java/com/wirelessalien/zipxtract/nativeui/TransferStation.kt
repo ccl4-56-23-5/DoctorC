@@ -1,8 +1,8 @@
 package com.wirelessalien.zipxtract.nativeui
 
-import android.system.Os
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.File
 
 /** Process-local references to staged files. Only a successful directory drop starts disk I/O. */
 internal object TransferStation {
@@ -94,7 +94,6 @@ internal object TransferStation {
     }
 
     internal fun identity(path: String): Identity? = runCatching {
-        val stat = Os.lstat(path)
-        Identity(stat.st_dev, stat.st_ino, stat.st_mode)
+        AndroidFolderAccess.identity(File(path))?.let { Identity(it.device, it.inode, it.mode) }
     }.getOrNull()
 }

@@ -23,6 +23,7 @@ FileDoctorC 使用 unRAR 组件读取 RAR 文件，其适用限制见 7-Zip 声�
 
 | 项目 | 用途 | 许可 |
 | --- | --- | --- |
+| [Shizuku API 13.1.5](https://github.com/RikkaApps/Shizuku-API) | 用户授权后的Android/data文件访问服务 | [MIT](app/src/main/assets/Shizuku-API-LICENSE.txt) |
 | [zip4j](https://github.com/srikanth-lingala/zip4j) | ZIP 读写与加密 | Apache-2.0 |
 | [Apache Commons Compress](https://commons.apache.org/proper/commons-compress/) | 归档格式读写 | Apache-2.0 |
 | [XZ for Java](https://tukaani.org/xz/java.html) | XZ 压缩和解压 | 0BSD |

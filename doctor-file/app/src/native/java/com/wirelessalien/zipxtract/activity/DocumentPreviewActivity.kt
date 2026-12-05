@@ -1,5 +1,6 @@
 package com.wirelessalien.zipxtract.activity
 
+import com.wirelessalien.zipxtract.nativeui.AndroidFolderAccess
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ComponentName
@@ -53,7 +54,7 @@ internal class DocumentPreviewActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val file = intent.getStringExtra(EXTRA_PATH)?.let(::File)
+        val file = intent.getStringExtra(EXTRA_PATH)?.let(AndroidFolderAccess::file)
         val type = file?.let(::pageFor)
         if (file == null || type == null) {
             finish()
@@ -98,7 +99,9 @@ internal class DocumentPreviewActivity : Activity() {
         }
 
         scope.launch {
-            val failure = withContext(Dispatchers.IO) { checkFile(file, type) }
+            val failure = withContext(Dispatchers.IO) {
+                runCatching { checkFile(file, type) }.getOrElse { it.message ?: "当前无法读取文件" }
+            }
             if (failure == null) showDocument(file, type) else status.text = failure
         }
     }
@@ -115,7 +118,7 @@ internal class DocumentPreviewActivity : Activity() {
         // for ZIP-backed formats, and leave parse errors to the corresponding format reader.
         if (file.extension.lowercase(Locale.ROOT) in setOf("doc", "xls", "rtf", "pdf", "csv", "txt")) return true
         return runCatching {
-            ZipFile(file).use { zip ->
+            AndroidFolderAccess.withLocalInput(file) { local -> ZipFile(local).use { zip ->
                 var total = 0L
                 for (entry in zip.entries()) {
                     val size = entry.size.coerceAtLeast(0)
@@ -123,8 +126,8 @@ internal class DocumentPreviewActivity : Activity() {
                     total += size
                 }
                 true
-            }
-        }.getOrDefault(true)
+            } }
+        }.getOrDefault(!AndroidFolderAccess.remote(file))
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -174,7 +177,7 @@ internal class DocumentPreviewActivity : Activity() {
                 if (path == documentPath && pdf == null) {
                     return runCatching {
                         val encoding = if (extension == "txt" || extension == "csv") DocumentTextEncoding.guess(file) else null
-                        resource("application/octet-stream", file.inputStream(), encoding)
+                        resource("application/octet-stream", AndroidFolderAccess.input(file), encoding)
                     }.getOrElse { missing() }
                 }
                 if (!path.startsWith(ASSET_PATH)) return missing()

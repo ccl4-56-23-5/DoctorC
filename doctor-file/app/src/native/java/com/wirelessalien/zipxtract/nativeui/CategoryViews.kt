@@ -63,7 +63,8 @@ object CategoryViews {
             importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         tile.addView(image,FrameLayout.LayoutParams(-1,-1))
-        val request=Glide.with(c).load(file).disallowHardwareConfig().centerCrop()
+        val model = if (AndroidFolderAccess.isProtected(file)) AndroidFolderAccess.uri(c, file) ?: file else file
+        val request=Glide.with(c).load(model).disallowHardwareConfig().centerCrop()
             .placeholder(Art.drawable(c,if(video)"video"else"image"))
             .error(Art.drawable(c,if(video)"video"else"image"))
         if(video)request.frame(1_000_000L)

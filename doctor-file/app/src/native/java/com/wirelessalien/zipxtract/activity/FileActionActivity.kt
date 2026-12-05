@@ -133,16 +133,26 @@ abstract class FileActionActivity : Activity() {
         }
     }
 
-    protected fun isLocalArchivePath(path: String): Boolean =
-        !File(path).isDirectory && CategoryCatalog.matches("压缩包", File(path).name)
+    private fun isLocalArchivePath(path: String): Boolean =
+        CategoryCatalog.matches("压缩包", File(path).name) &&
+            runCatching { AndroidFolderAccess.file(path).isFile }.getOrDefault(false)
 
     protected fun showBatchExtraction(paths: List<String>, onStarted: () -> Unit) {
-        if (paths.isEmpty() || !paths.all(::isLocalArchivePath)) return
-        popups.showRows("解压 ${paths.size} 个选中项", listOf(
-            NativePopups.Row("解压到当前路径"), NativePopups.Row("智能解压")
-        )) { choice ->
-            val mode = if (choice == 0) ExtractionMode.CURRENT else ExtractionMode.SMART
-            if (startBatchExtraction(paths, mode, null)) onStarted()
+        if (paths.isEmpty()) return
+        val anchor = window.decorView.getTag(R.id.native_menu_anchor) as? View
+        scope.launch {
+            if (!withContext(Dispatchers.IO) { paths.all(::isLocalArchivePath) }) {
+                notice("所选压缩包不可用")
+                return@launch
+            }
+            if (isFinishing || isDestroyed || anchor?.isAttachedToWindow == false) return@launch
+            anchor?.menuAnchor()
+            popups.showRows("解压 ${paths.size} 个选中项", listOf(
+                NativePopups.Row("解压到当前路径"), NativePopups.Row("智能解压")
+            )) { choice ->
+                val mode = if (choice == 0) ExtractionMode.CURRENT else ExtractionMode.SMART
+                if (startBatchExtraction(paths, mode, null)) onStarted()
+            }
         }
     }
 
@@ -244,6 +254,7 @@ abstract class FileActionActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        AndroidFolderAccess.refreshAccess()
         lanUiResumed = true
         lan.update(LanDevice.current(this, foldDetected))
         showIncoming(lan.pending.value)
@@ -391,8 +402,9 @@ abstract class FileActionActivity : Activity() {
         val prefs = getSharedPreferences("native_ui", MODE_PRIVATE)
         val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
         val roots = storageRoots()
-        var folder = prefs.getString("lan_receive_folder", null)?.let(::File)?.takeIf { saved ->
-            saved.isDirectory && roots.any { saved == it || saved.path.startsWith(it.path + "/") }
+        var folder = prefs.getString("lan_receive_folder", null)?.let(AndroidFolderAccess::file)?.takeIf { saved ->
+            roots.any { saved == it || saved.path.startsWith(it.path + "/") } &&
+                runCatching { saved.isDirectory }.getOrDefault(false)
         } ?: downloads.takeIf { it.isDirectory } ?: roots.first()
         val page = fullDialog("接收 ${offer.description}")
         val content = lanForm(page)
@@ -405,8 +417,10 @@ abstract class FileActionActivity : Activity() {
         val actions = LinearLayout(this)
         val reject = primary("拒绝") { page.dialog.close { offer.decision.complete(null) } }
         val accept = primary("保存到此处并接收") {
-            val target = runCatching { folder.canonicalFile }.getOrNull()
-            if (target == null || !target.isDirectory || !target.canWrite()) {
+            val target = runCatching {
+                AndroidFolderAccess.file(folder).canonicalFile.takeIf { it.isDirectory && it.canWrite() }
+            }.getOrNull()
+            if (target == null) {
                 notice("请选择可写的保存目录")
             } else {
                 page.dialog.close {
@@ -461,9 +475,29 @@ abstract class FileActionActivity : Activity() {
     }
 
     protected fun showInfoPanel(file: File, onLocation: () -> Unit) {
-        val dialog = FileInfoPanel.show(this, file, fileArt(file), if (file.isDirectory) "文件夹" else size(file.length()), onLocation)
-        openDialogs.add(dialog)
-        dialog.setOnDismissListener { openDialogs.remove(dialog) }
+        fun show(metadata: File) {
+            if (isFinishing || isDestroyed) return
+            val directory = metadata.isDirectory
+            val dialog = FileInfoPanel.show(this, metadata, fileArt(metadata, directory),
+                if (directory) "文件夹" else size(metadata.length()), onLocation)
+            openDialogs.add(dialog)
+            dialog.setOnDismissListener { openDialogs.remove(dialog) }
+        }
+        if (!AndroidFolderAccess.remote(file)) {
+            show(file)
+            return
+        }
+        scope.launch {
+            try {
+                val metadata = withContext(Dispatchers.IO) { AndroidFolderAccess.statForDisplay(file) }
+                if (metadata == null) notice("文件已移动或当前无法读取")
+                else show(metadata)
+            } catch (failure: CancellationException) {
+                throw failure
+            } catch (failure: Exception) {
+                notice(failure.message ?: "无法读取文件信息")
+            }
+        }
     }
 
     protected fun newFolder(parent:File,done:()->Unit){val field=edit("文件夹名称");nativePrompt("新建文件夹",field,"创建"){runCatching{FileManagerKernel.createFolder(parent,field.text.toString())}.onSuccess{done()}.onFailure{notice(it.message?:"创建失败")}}}
@@ -500,25 +534,28 @@ abstract class FileActionActivity : Activity() {
         }
     }
 
-    protected fun showSingleRename(file: File) {
+    protected fun showSingleRename(path: File) {
+        val file = AndroidFolderAccess.file(path)
         val field = edit("名称").apply { setText(file.name) }
         nativePrompt("重命名", field, "保存") {
             val wanted = field.text.toString()
-            if (file.isDirectory) {
-                runCatching { FileManagerKernel.rename(file, wanted) }
-                    .onSuccess { completeRename(listOf(BatchRenameEngine.Location(file, it, it, false))) }
-                    .onFailure { notice(it.message ?: "重命名失败") }
-            } else {
-                Thread {
-                    val outcome = runCatching { MediaStoreRename.renameSingle(applicationContext, file, wanted) }
-                    runOnUiThread {
-                        outcome.onSuccess { result ->
-                            completeRename(result.locations)
-                            if (!result.success) errorDialog("重命名", result.message)
-                        }.onFailure { notice(it.message ?: "重命名失败") }
+            Thread {
+                val outcome = runCatching {
+                    if (file.isDirectory) {
+                        val target = FileManagerKernel.rename(file, wanted)
+                        BatchRenameEngine.Result(true, if (target == file) 0 else 1, "", false,
+                            listOf(BatchRenameEngine.Location(file, target, target, false)))
+                    } else MediaStoreRename.renameSingle(applicationContext, file, wanted)
+                }
+                runOnUiThread {
+                    outcome.onSuccess { result ->
+                        completeRename(result.locations)
+                        if (!result.success) errorDialog("重命名", result.message)
+                    }.onFailure {
+                        if (!isDestroyed && !isFinishing) notice(it.message ?: "重命名失败")
                     }
-                }.apply { isDaemon = true; name = "single-rename" }.start()
-            }
+                }
+            }.apply { isDaemon = true; name = "single-rename" }.start()
         }
     }
 
@@ -632,9 +669,11 @@ abstract class FileActionActivity : Activity() {
         browsePicker(start, archive) { _, files -> chosen(files) }
 
     private fun browsePicker(start: File, archive: File?, chosen: (File, List<File>) -> Unit) {
-        var current=if(start.isDirectory)start else Environment.getExternalStorageDirectory()
+        var current = if (AndroidFolderAccess.isProtected(start) || start.isDirectory) AndroidFolderAccess.displayFile(start)
+            else Environment.getExternalStorageDirectory()
         val pickingFiles = archive != null
         val selected = linkedSetOf<File>()
+        data class PickerEntry(val file: File, val directory: Boolean)
         val dialog=fullDialog(if (pickingFiles) "选择要移入压缩包的文件" else "选择保存位置")
         val path=label(displayPath(current),13f,colors.secondary).apply{id=R.id.picker_path;setPadding(dp(22),dp(10),dp(22),dp(10));maxLines=2}
         dialog.body.addView(path,LinearLayout.LayoutParams(-1,-2))
@@ -645,22 +684,27 @@ abstract class FileActionActivity : Activity() {
         buttons.addView(up,LinearLayout.LayoutParams(0,dp(48),1f));buttons.addView(storage,LinearLayout.LayoutParams(0,dp(48),1f))
         if (!pickingFiles) buttons.addView(create,LinearLayout.LayoutParams(0,dp(48),1f))
         dialog.body.addView(buttons)
+        val status = label("", 13f, colors.secondary).apply { setPadding(dp(22), dp(8), dp(22), dp(8)) }
+        dialog.body.addView(status, LinearLayout.LayoutParams(-1, -2))
+        val authorize = primary("授权访问Android/data") { AndroidFolderAccess.requestAccess(this) }.apply { visibility = View.GONE }
+        dialog.body.addView(authorize, LinearLayout.LayoutParams(-1, dp(46)).apply { setMargins(dp(22), 0, dp(22), dp(8)) })
         val list=ListView(this).apply{divider=null;setPadding(dp(12),0,dp(12),0)};dialog.body.addView(list,LinearLayout.LayoutParams(-1,0,1f))
-        var contents = listOf<File>()
+        var contents = listOf<PickerEntry>()
+        var listing: Job? = null
+        var writable = false
         val submit = primary(if (pickingFiles) "移入压缩包" else "选择此文件夹") {
-            if (!pickingFiles || selected.isNotEmpty()) {
-                val folder = current
+            if ((pickingFiles && selected.isNotEmpty()) || (!pickingFiles && writable)) {
+                val folder = AndroidFolderAccess.file(current)
                 val files = selected.toList()
                 dialog.dialog.close { chosen(folder, files) }
             }
-        }.apply { id = R.id.picker_choose; isEnabled = !pickingFiles }
+        }.apply { id = R.id.picker_choose; isEnabled = false }
         val adapter = object : BaseAdapter() {
             override fun getCount() = contents.size
             override fun getItem(position: Int) = contents[position]
             override fun getItemId(position: Int) = position.toLong()
             override fun getView(position: Int, view: View?, parent: ViewGroup): View {
-                val file = getItem(position)
-                val folder = file.isDirectory
+                val (file, folder) = getItem(position)
                 return LinearLayout(this@FileActionActivity).apply {
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(dp(15), dp(12), dp(15), dp(12))
@@ -683,33 +727,93 @@ abstract class FileActionActivity : Activity() {
             list.getChildAt(0)?.let { positions[current] = list.firstVisiblePosition to it.top }
         }
         fun refresh() {
-            if (list.isAttachedToWindow) UiMotion.enter(list, true)
-            path.text = displayPath(current)
-            contents = current.listFiles().orEmpty().filter {
-                (it.isDirectory || pickingFiles && it != archive && it.isFile && !it.name.startsWith('.')) &&
-                    !ArchiveSafety.isLink(it)
-            }.sortedWith(compareBy<File> { !it.isDirectory }.thenBy { it.name.lowercase(Locale.ROOT) })
+            listing?.cancel()
+            val folder = current
+            val roots = storageRoots()
+            path.text = displayPath(folder)
+            status.text = "正在读取…"
+            status.visibility = View.VISIBLE
+            authorize.visibility = View.GONE
+            writable = false
+            create.isEnabled = false
+            submit.isEnabled = pickingFiles && selected.isNotEmpty()
+            contents = emptyList()
             adapter.notifyDataSetChanged()
-            val (index, top) = positions[current] ?: (0 to 0)
-            list.setSelectionFromTop(index.coerceAtMost(contents.lastIndex.coerceAtLeast(0)), top)
+            listing = scope.launch {
+                val (entries, canWrite, message) = withContext(Dispatchers.IO) {
+                    val selectedFolder = AndroidFolderAccess.file(folder)
+                    val direct = runCatching {
+                        AndroidFolderAccess.listForDisplay(selectedFolder) ?: throw java.io.IOException("目录不可读取")
+                    }
+                    val remoteListing = direct.isSuccess && AndroidFolderAccess.remote(selectedFolder)
+                    val listResult = direct.recoverCatching { failure ->
+                        if (AndroidFolderAccess.isProtected(folder)) File(folder.path).listFiles() ?: throw failure
+                        else throw failure
+                    }
+                    val rows = listResult.getOrNull().orEmpty().mapNotNull { file ->
+                        runCatching {
+                            val directory = file.isDirectory
+                            if ((directory || pickingFiles && file != archive && file.isFile && !file.name.startsWith('.')) &&
+                                (remoteListing || !ArchiveSafety.isLink(file))) PickerEntry(file, directory) else null
+                        }.getOrNull()
+                    }.toMutableList()
+                    if (folder.name == "Android" && roots.any { folder.parentFile == it }) {
+                        val data = File(folder, "data")
+                        if (AndroidFolderAccess.isProtected(data) && rows.none { it.file == data }) {
+                            rows += PickerEntry(data, true)
+                        }
+                    }
+                    val ordered = rows.sortedWith(compareBy<PickerEntry> { !it.directory }.thenBy { it.file.name.lowercase(Locale.ROOT) })
+                    val canWrite = runCatching { selectedFolder.isDirectory && selectedFolder.canWrite() }.getOrDefault(false)
+                    Triple(ordered, canWrite, listResult.exceptionOrNull()?.message)
+                }
+                if (folder != current || !dialog.dialog.isShowing) return@launch
+                if (list.isAttachedToWindow) UiMotion.enter(list, true)
+                contents = entries
+                writable = canWrite
+                create.isEnabled = writable
+                submit.isEnabled = if (pickingFiles) selected.isNotEmpty() else writable
+                val canAuthorize = AndroidFolderAccess.isProtected(folder) && !AndroidFolderAccess.isAvailable()
+                authorize.visibility = if (canAuthorize) View.VISIBLE else View.GONE
+                status.text = if (canAuthorize) AndroidFolderAccess.statusMessage() else message.orEmpty()
+                status.visibility = if (status.text.isEmpty()) View.GONE else View.VISIBLE
+                adapter.notifyDataSetChanged()
+                val (index, top) = positions[folder] ?: (0 to 0)
+                list.setSelectionFromTop(index.coerceAtMost(contents.lastIndex.coerceAtLeast(0)), top)
+            }
         }
-        fun go(folder: File) { remember(); current = folder; refresh() }
+        fun go(folder: File) { remember(); current = AndroidFolderAccess.displayFile(folder); refresh() }
         fun goUp():Boolean{val parent=current.parentFile?.takeIf{f->storageRoots().any{f.path==it.path||f.path.startsWith(it.path+"/")}}?:return false;go(parent);return true};up.setOnClickListener{goUp()};dialog.dialog.onBackAction={goUp()}
         storage.setOnClickListener{it.menuAnchor();val roots=storageRoots();menu("存储位置",roots.mapIndexed{i,f->if(i==0)"内部存储"else"存储卡 ${f.name}"}){go(roots[it])}}
-        create.setOnClickListener{newFolder(current){remember();refresh()}}
+        create.setOnClickListener{if(writable)newFolder(AndroidFolderAccess.file(current)){remember();refresh()}}
         list.setOnItemClickListener { _, _, position, _ ->
-            val file = contents[position]
-            if (file.isDirectory) {
+            val (file, folder) = contents[position]
+            if (folder) {
                 go(file)
             } else {
-                if (!selected.add(file)) selected.remove(file)
+                val chosenFile = AndroidFolderAccess.file(file)
+                if (!selected.add(chosenFile)) selected.remove(chosenFile)
                 submit.isEnabled = selected.isNotEmpty()
                 submit.text = if (selected.isEmpty()) "移入压缩包" else "移入 ${selected.size} 个文件"
                 adapter.notifyDataSetChanged()
             }
         }
         dialog.body.addView(submit,LinearLayout.LayoutParams(-1,dp(52)).apply{setMargins(dp(22),dp(12),dp(22),dp(20))})
-        refresh();sizeDialog(dialog);dialog.dialog.show()
+        val observer = AndroidFolderAccess.observeAccess {
+            runOnUiThread {
+                if (!dialog.dialog.isShowing || isDestroyed || isFinishing) return@runOnUiThread
+                if (!AndroidFolderAccess.isAvailable() && selected.removeAll(AndroidFolderAccess::isProtected)) {
+                    submit.text = if (selected.isEmpty()) "移入压缩包" else "移入 ${selected.size} 个文件"
+                }
+                if (AndroidFolderAccess.isProtected(current) || current.name == "Android") refresh()
+            }
+        }
+        dialog.dialog.setOnDismissListener {
+            listing?.cancel()
+            observer.close()
+            openDialogs.remove(dialog.dialog)
+        }
+        sizeDialog(dialog);dialog.dialog.show();refresh()
     }
 
     protected fun createArchive(paths:List<String>){

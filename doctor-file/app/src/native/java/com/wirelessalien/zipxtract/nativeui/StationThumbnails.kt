@@ -1,5 +1,6 @@
 package com.wirelessalien.zipxtract.nativeui
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -7,7 +8,6 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfRenderer
-import android.os.ParcelFileDescriptor
 import android.util.LruCache
 import android.util.Xml
 import android.widget.ImageView
@@ -30,11 +30,12 @@ internal class StationThumbnails(private val scope: CoroutineScope) {
     private val cache = LruCache<Key, Bitmap>(24)
     private val previewDispatcher = Dispatchers.IO.limitedParallelism(2)
 
-    fun bind(view: ImageView, file: File): Job? {
+    fun bind(view: ImageView, requested: File, directory: Boolean): Job? {
+        val file = AndroidFolderAccess.file(requested)
         val glide = Glide.with(view)
         glide.clear(view)
         val extension = file.extension.lowercase(Locale.ROOT)
-        val kind = if (file.isDirectory) "folder" else when {
+        val kind = if (directory) "folder" else when {
             CategoryCatalog.matches("图片", file.name) -> "image"
             CategoryCatalog.matches("视频", file.name) -> "video"
             CategoryCatalog.matches("压缩包", file.name) -> "archive"
@@ -43,24 +44,27 @@ internal class StationThumbnails(private val scope: CoroutineScope) {
         val icon = Art.drawable(view.context, kind)
         view.setImageDrawable(icon)
         if (kind == "image" || kind == "video") {
-            val request = glide.load(file).disallowHardwareConfig().centerCrop().override(144, 154)
+            val model = if (AndroidFolderAccess.isProtected(file)) AndroidFolderAccess.uri(view.context, file) ?: file else file
+            val request = glide.load(model).disallowHardwareConfig().centerCrop().override(144, 154)
                 .placeholder(icon).error(icon)
             if (kind == "video") request.frame(300_000L)
             request.into(view)
             return null
         }
-        if (file.isDirectory || extension !in previewExtensions) return null
+        if (directory || extension !in previewExtensions) return null
         return scope.launch {
             val bitmap = withContext(previewDispatcher) {
-                val key = Key(file.path, file.lastModified(), file.length())
-                cache.get(key) ?: runCatching { readPreview(file, extension) }.getOrNull()?.also { cache.put(key, it) }
+                runCatching {
+                    val key = Key(file.path, file.lastModified(), file.length())
+                    cache.get(key) ?: readPreview(view.context, file, extension, key.bytes)?.also { cache.put(key, it) }
+                }.getOrNull()
             }
             if (bitmap != null) view.setImageBitmap(bitmap)
         }
     }
 
-    private fun readPreview(file: File, ext: String): Bitmap? = when (ext) {
-        "pdf" -> ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { input ->
+    private fun readPreview(context: Context, file: File, ext: String, bytes: Long): Bitmap? = when (ext) {
+        "pdf" -> AndroidFolderAccess.descriptor(file).use { input ->
             PdfRenderer(input).use { pdf ->
                 if (pdf.pageCount == 0) null else pdf.openPage(0).use { page ->
                     val height = (128L * page.height / page.width.coerceAtLeast(1)).toInt().coerceIn(104, 180)
@@ -74,13 +78,27 @@ internal class StationThumbnails(private val scope: CoroutineScope) {
             }
         }
         "txt", "md", "log", "csv", "rtf" -> readLines(file)?.let { draw(it, false) }
-        else -> ZipFile(file).use { zip ->
-            embedded(zip) ?: sampleOffice(zip, ext)?.let { draw(it, ext in slides) }
-        }
+        else -> if (!AndroidFolderAccess.remote(file)) readOffice(file, ext)
+        else if (bytes in 1L..maxOfficeBytes.toLong()) {
+            val staged = File.createTempFile("station-thumb-", ".$ext", context.cacheDir)
+            try {
+                val copied = AndroidFolderAccess.input(file).use { input ->
+                    staged.outputStream().use { output -> LimitedInput(input, maxOfficeBytes + 1).copyTo(output) }
+                }
+                if (copied == bytes) readOffice(staged, ext) else null
+            } finally {
+                staged.delete()
+            }
+        } else null
     }
 
+    private fun readOffice(file: File, ext: String): Bitmap? =
+        ZipFile(file).use { zip ->
+            embedded(zip) ?: sampleOffice(zip, ext)?.let { draw(it, ext in slides) }
+        }
+
     private fun readLines(file: File): List<String>? =
-        LimitedInput(file.inputStream(), 8192).bufferedReader().useLines { lines ->
+        LimitedInput(AndroidFolderAccess.input(file), 8192).bufferedReader().useLines { lines ->
             lines.map(String::trim).filter(String::isNotBlank).take(10).toList().takeIf { it.isNotEmpty() }
         }
 
@@ -175,6 +193,7 @@ internal class StationThumbnails(private val scope: CoroutineScope) {
     }
 
     private companion object {
+        const val maxOfficeBytes = 16 * 1024 * 1024
         val slides = setOf("pptx", "pptm", "ppsx", "potx")
         val spreadsheets = setOf("xlsx", "xlsm", "xltx")
         val previewExtensions = slides + spreadsheets + setOf("docx", "docm", "dotx", "pdf", "txt", "md", "log", "csv", "rtf")

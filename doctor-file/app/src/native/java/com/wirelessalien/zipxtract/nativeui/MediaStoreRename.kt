@@ -54,7 +54,10 @@ object MediaStoreRename {
             return@synchronized BatchRenameEngine.Result(false, 0,
                 "媒体库执行前检查失败，尚未移动文件：${explanation(error)}", false, emptyList())
         }
-        val result = BatchRenameEngine.executeWithMover(plan, session::move)
+        val result = BatchRenameEngine.executeWithMover(plan) { source, target ->
+            if (AndroidFolderAccess.remote(source)) AndroidFolderAccess.move(source, target)
+            else session.move(source, target)
+        }
         session.verifyResult(result)
     }
 
@@ -92,7 +95,7 @@ object MediaStoreRename {
             throw IOException("需要 Android 8/API26 或更新版本")
         if (!plan.canExecute) throw IOException((plan.errors + plan.entries.flatMap { it.errors })
             .distinct().joinToString("\n").ifEmpty { "没有可执行的重命名项目" })
-        val items = plan.entries.filter { it.changed }.map { entry ->
+        val items = plan.entries.filter { it.changed && !AndroidFolderAccess.remote(it.source) }.map { entry ->
             val source = entry.source.canonicalFile
             val attrs = attributes(source)
             if (!attrs.isRegularFile || attrs.isSymbolicLink)
@@ -217,7 +220,7 @@ object MediaStoreRename {
 
         fun verifyResult(result: BatchRenameEngine.Result): BatchRenameEngine.Result {
             val failures = mutableListOf<String>()
-            val locations = items.map { item ->
+            val verifiedLocal = items.map { item ->
                 reconcile(item, item.entry.source, item.entry.target)
                 val current = item.current.takeIf { sameIdentity(it, item) }
                 try {
@@ -243,6 +246,8 @@ object MediaStoreRename {
                 BatchRenameEngine.Location(item.entry.source, item.entry.target, current,
                     current == item.entry.source)
             }
+            val localSources = verifiedLocal.mapTo(hashSetOf()) { it.source.path }
+            val locations = verifiedLocal + result.locations.filter { it.source.path !in localSources }
             if (failures.isEmpty()) return result.copy(locations = locations)
             val prefix = if (result.success) "执行后保留性核验失败" else result.message
             return result.copy(success = false, renamedCount = 0, rolledBack = false, locations = locations,

@@ -8,7 +8,7 @@ import java.nio.charset.Charset
 /** BOMs and UTF-8 take precedence over the legacy Chinese code page. */
 internal object DocumentTextEncoding {
     fun guess(file: File): String? {
-        val sample = file.inputStream().use { source ->
+        val sample = AndroidFolderAccess.input(file).use { source ->
             val bytes = ByteArray(8192)
             val count = source.read(bytes).coerceAtLeast(0)
             bytes.copyOf(count)

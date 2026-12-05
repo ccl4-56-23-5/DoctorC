@@ -518,7 +518,7 @@ internal class TransferStationView(
             holder.name.text = file.name
             bindCardState(holder, item)
             holder.thumbnail?.cancel()
-            holder.thumbnail = thumbnails.bind(holder.image, file)
+            holder.thumbnail = thumbnails.bind(holder.image, file, android.system.OsConstants.S_ISDIR(item.identity.mode))
         }
 
         override fun onBindViewHolder(holder: Card, position: Int, payloads: MutableList<Any>) {
@@ -531,7 +531,7 @@ internal class TransferStationView(
             val available = item.job == null
             holder.detail.text = when {
                 !available -> "正在移动"
-                file.isDirectory -> "文件夹"
+                android.system.OsConstants.S_ISDIR(item.identity.mode) -> "文件夹"
                 else -> file.extension.uppercase().ifBlank { "文件" }
             }
             holder.row.contentDescription = when {

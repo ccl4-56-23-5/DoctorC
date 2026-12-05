@@ -1,5 +1,6 @@
 package com.wirelessalien.zipxtract.helper
 
+import com.wirelessalien.zipxtract.nativeui.AndroidFolderAccess
 import me.zhanghai.android.libarchive.Archive
 import me.zhanghai.android.libarchive.ArchiveEntry
 import net.lingala.zip4j.ZipFile
@@ -10,7 +11,6 @@ import java.io.*
 import java.nio.ByteBuffer
 import java.util.Date
 import java.util.concurrent.CancellationException
-import android.system.Os
 import android.system.OsConstants
 
 enum class ExtractionMode { FOLDER, CURRENT, SMART }
@@ -24,6 +24,7 @@ class SafeExtractionEngine(private val cancelled: () -> Boolean = { false }, pri
     /** Preview uses the same container layer as extraction, notably compressed TAR streams. */
     fun list(source: File, password: String? = null): List<Item> {
         val file = firstVolume(source)
+        if (AndroidFolderAccess.remote(file)) return withArchiveCopy(file) { list(it, password) }
         if (isZipCandidate(file) && ZipVariantReader.matches(file)) return ZipVariantReader.read(file, ::check) { archive ->
             if (password == null && archive.headers.any { it.isEncrypted }) throw IOException("请输入压缩包密码")
             archive.headers.map { check(); Item(ExtractionOutput.normalize(it.fileName, it.isDirectory), it.isDirectory, it.uncompressedSize) }
@@ -70,19 +71,24 @@ class SafeExtractionEngine(private val cancelled: () -> Boolean = { false }, pri
         } finally { volumes.close() }
     }
     fun extract(source: File, parent: File, password: String? = null, selected: List<String>? = null,
-                mode: ExtractionMode = ExtractionMode.FOLDER): File {
+                mode: ExtractionMode = ExtractionMode.FOLDER): File = extract(source, parent, password, selected, mode, false)
+
+    private fun extract(source: File, parent: File, password: String?, selected: List<String>?,
+                        mode: ExtractionMode, preserveSource: Boolean): File {
         check()
         val file = firstVolume(source)
         if (!file.isFile || !file.canRead() || ArchiveSafety.isLink(file)) throw IOException("压缩包不可读取或为链接")
         val stem = outputStem(file.name).takeUnless { it == "." || it == ".." } ?: "解压文件"
-        val original = if (mode == ExtractionMode.SMART) {
+        val original = if (!preserveSource && mode == ExtractionMode.SMART) {
             if (selected != null || isMultipart(source)) throw IOException("智能解压仅适用于完整的单卷压缩包")
             ArchiveFileState.read(file)
         } else null
         fun attempt(decoder: (ExtractionOutput) -> Unit): File = ExtractionOutput(parent, stem, selected, ::check).use { out ->
             decoder(out); check(); out.finish(mode)
         }
-        val output = when {
+        val output = if (AndroidFolderAccess.remote(file)) {
+            withArchiveCopy(file) { local -> extract(local, parent, password, selected, mode, preserveSource = true) }
+        } else when {
             isZipCandidate(file) && ZipVariantReader.matches(file) -> attempt { extractZipVariant(file, password, it) }
             isZipCandidate(file) -> attempt { zip(file, password, it) }
             file.extension.lowercase(java.util.Locale.ROOT) in filters -> attempt { libarchive(file, password, it) }
@@ -103,6 +109,33 @@ class SafeExtractionEngine(private val cancelled: () -> Boolean = { false }, pri
         }
         return output
     }
+    private fun <T> withArchiveCopy(file: File, block: (File) -> T): T {
+        val directory = AndroidFolderAccess.temporaryDirectory()
+        try {
+            val members = when {
+                file.name.matches(Regex("(?i).*\\.(7z|zip)\\.001")) ->
+                    Regex(Regex.escape(file.name.dropLast(3)) + "[0-9]+", RegexOption.IGNORE_CASE)
+                file.extension.equals("zip", true) ->
+                    Regex(Regex.escape(file.nameWithoutExtension) + "\\.z[0-9]+", RegexOption.IGNORE_CASE)
+                file.extension.equals("rar", true) -> {
+                    val stem = file.name.replace(Regex("(?i)(\\.part[0-9]+)?\\.rar$"), "")
+                    Regex(Regex.escape(stem) + "(\\.part[0-9]+\\.rar|\\.r[0-9]+)", RegexOption.IGNORE_CASE)
+                }
+                else -> null
+            }
+            val volumes = if (members == null) emptyList() else
+                file.parentFile?.listFiles()?.filter { it != file && members.matches(it.name) }.orEmpty()
+            for (part in listOf(file) + volumes) {
+                val identity = ArchiveFileState.read(part)
+                AndroidFolderAccess.stage(part, File(directory, part.name), ::check)
+                if (ArchiveFileState.read(part) != identity) throw IOException("读取时压缩分卷已变化：${part.name}")
+            }
+            return block(File(directory, file.name))
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     private fun zip(file: File, password: String?, out: ExtractionOutput) {
         ZipFile(file, password?.toCharArray()).use { zip ->
             if (!zip.isValidZipFile) throw IOException("ZIP 文件损坏或分卷不完整")
@@ -230,7 +263,9 @@ class SafeExtractionEngine(private val cancelled: () -> Boolean = { false }, pri
             file.extension.equals("zip", true) || file.extension.equals("dzip", true)
 
         fun isEditableZip(file: File): Boolean =
-            file.extension.equals("zip", true) && !ZipVariantReader.matches(file) && !isMultipart(file)
+            file.extension.equals("zip", true) && if (AndroidFolderAccess.remote(file)) {
+                SafeExtractionEngine().withArchiveCopy(AndroidFolderAccess.file(file)) { isEditableZip(it) }
+            } else !ZipVariantReader.matches(file) && !isMultipart(file)
 
         fun needsPassword(error: Throwable): Boolean = generateSequence(error) { it.cause }.take(20).any {
             val message = it.message.orEmpty()
@@ -240,6 +275,8 @@ class SafeExtractionEngine(private val cancelled: () -> Boolean = { false }, pri
         fun isMultipart(source: File): Boolean {
             val file = firstVolume(source)
             if (file != source || file.name.matches(Regex("(?i).*\\.(?:(?:7z|zip)\\.\\d+|[zr]\\d+|part\\d+\\.rar)$"))) return true
+            if (AndroidFolderAccess.remote(file))
+                return SafeExtractionEngine().withArchiveCopy(file) { isMultipart(it) }
             if (isZipCandidate(file) && !ZipVariantReader.matches(file)) return ZipFile(file).use { it.isSplitArchive }
             if (!file.extension.equals("rar", true)) return false
             val part = Regex(Regex.escape(file.nameWithoutExtension) + "\\.r\\d+", RegexOption.IGNORE_CASE)
@@ -247,7 +284,8 @@ class SafeExtractionEngine(private val cancelled: () -> Boolean = { false }, pri
         }
 
         fun outputStem(name: String): String = name.replace(Regex("(?i)\\.(tar\\.(gz|bz2|xz|zst|zstd|lzma|lz4)|7z\\.\\d+|zip\\.\\d+|part\\d+\\.rar|[a-z0-9]+)$"), "").ifBlank { "解压文件" }
-        fun firstVolume(file: File): File {
+        fun firstVolume(source: File): File {
+            val file = AndroidFolderAccess.file(source)
             val name = file.name
             val master = when {
                 Regex("(?i).*\\.z\\d+$").matches(name) -> name.replace(Regex("(?i)\\.z\\d+$"), ".zip")
@@ -259,7 +297,7 @@ class SafeExtractionEngine(private val cancelled: () -> Boolean = { false }, pri
                 Regex("(?i).*\\.r\\d+$").matches(name) -> name.replace(Regex("(?i)\\.r\\d+$"), ".rar")
                 else -> name
             }
-            val direct = File(file.parentFile, master)
+            val direct = file.parentFile?.let { AndroidFolderAccess.child(it, master) } ?: File(master)
             return if (direct.exists()) direct else file.parentFile?.listFiles()?.filter { it.name.equals(master, true) }?.singleOrNull() ?: direct
         }
     }
@@ -329,12 +367,12 @@ class SafeExtractionEngine(private val cancelled: () -> Boolean = { false }, pri
 
 /** Detect changes and path replacement between reading and publishing an archive. */
 internal data class ArchiveFileState(val device: Long, val inode: Long, val size: Long,
-                                     val modified: Long, val changed: Long) {
+                                     val modified: Long, val changed: Long, val changedNanos: Long = 0) {
     companion object {
         fun read(file: File): ArchiveFileState {
-            val stat = Os.lstat(file.path)
-            if (!OsConstants.S_ISREG(stat.st_mode)) throw IOException("压缩包不可读取或为链接")
-            return ArchiveFileState(stat.st_dev, stat.st_ino, stat.st_size, file.lastModified(), stat.st_ctime)
+            val stat = AndroidFolderAccess.identity(file) ?: throw IOException("压缩包不存在")
+            if (!OsConstants.S_ISREG(stat.mode)) throw IOException("压缩包不可读取或为链接")
+            return ArchiveFileState(stat.device, stat.inode, stat.size, stat.modified, stat.changed, stat.changedNanos)
         }
     }
 }

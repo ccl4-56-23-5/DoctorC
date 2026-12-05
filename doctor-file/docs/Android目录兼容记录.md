@@ -1,5 +1,10 @@
 # Android 目录兼容记录
 
+## 1.2.9+43
+
+- FileDoctorC从原目录入口请求Shizuku授权，授权后文件列表、打开和文件操作使用同一个服务。用真实的其他应用目录检查读写，验收入口为`AndroidDirectoryNavigationTest`中的两个`authorizedAndroidData`用例，并传入`-e fdTestAuthorizedAndroidData true`。
+- Android/data的目录及权限状态以设备当前挂载为准。拒绝或停止服务后保留普通应用可访问的目录。以下条目用于复验旧版。
+
 ## 1.2.8+42
 
 - 从「文件 → 我的手机 → Android」可进入data、obb和media。目录列表使用系统提供的普通路径。

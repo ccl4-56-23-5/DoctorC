@@ -1,6 +1,7 @@
 /* Copyright (C) 2026. GPL-3.0-or-later; see License. */
 package com.wirelessalien.zipxtract.helper
 
+import com.wirelessalien.zipxtract.nativeui.AndroidFolderAccess
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -42,7 +43,7 @@ class ArchiveSafety private constructor(val roots: List<File>, val base: File, v
             val file = entry.file
             val same = file.canonicalFile == file.absoluteFile && !isLink(file) && file.exists() && file.isDirectory == entry.directory &&
                 (entry.directory || (file.length() == entry.size && file.lastModified() == entry.modified &&
-                    file.inputStream().use { digest(it, check) } == entry.hash))
+                    AndroidFolderAccess.input(file).use { digest(it, check) } == entry.hash))
             if (!same || !file.delete()) retained += entry.name
             } catch (e: Exception) {
                 if (!retainingOnInterruption) throw e
@@ -55,7 +56,9 @@ class ArchiveSafety private constructor(val roots: List<File>, val base: File, v
 
     companion object {
         fun checkCancelled(cancelled: () -> Boolean) { if (cancelled()) throw CancellationException("操作已取消；源文件保留") }
-        fun isLink(file: File): Boolean = file.canonicalFile != File(file.parentFile?.canonicalFile, file.name)
+        fun isLink(file: File): Boolean = if (AndroidFolderAccess.remote(file)) {
+            AndroidFolderAccess.identity(file)?.let { android.system.OsConstants.S_ISLNK(it.mode) } == true
+        } else file.canonicalFile != File(file.parentFile?.canonicalFile, file.name)
 
         fun digest(input: InputStream, check: () -> Unit): String {
             val hash = MessageDigest.getInstance("SHA-256")
@@ -71,7 +74,7 @@ class ArchiveSafety private constructor(val roots: List<File>, val base: File, v
 
         fun capture(paths: List<String>, check: () -> Unit = {}): ArchiveSafety {
             if (paths.isEmpty()) throw IOException("未选择文件 / No sources")
-            val selected = paths.map { File(it).absoluteFile }.distinct().sortedBy { it.path.length }
+            val selected = paths.map { AndroidFolderAccess.file(it).absoluteFile }.distinct().sortedBy { it.path.length }
             val roots = mutableListOf<File>()
             for (file in selected) {
                 check()
@@ -90,7 +93,7 @@ class ArchiveSafety private constructor(val roots: List<File>, val base: File, v
                 if (!directory && !file.isFile) throw IOException("不支持的文件类型: ${file.name}")
                 val modified = file.lastModified()
                 val size = if (directory) 0L else file.length()
-                val hash = if (directory) "" else file.inputStream().use { digest(it, check) }
+                val hash = if (directory) "" else AndroidFolderAccess.input(file).use { digest(it, check) }
                 if (!directory && (file.length() != size || file.lastModified() != modified)) throw IOException("读取时源文件变化")
                 entries += Entry(file, file.relativeTo(base).invariantSeparatorsPath, directory, size, modified, hash)
                 if (directory) (file.listFiles() ?: throw IOException("目录不可读取: ${file.name}"))

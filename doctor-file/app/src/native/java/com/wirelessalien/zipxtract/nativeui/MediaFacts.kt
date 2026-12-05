@@ -58,7 +58,9 @@ object MediaFacts {
         if (isExifPhotoCandidate(file)) runCatching { photoDate(file) }.getOrNull() else null
 
     private fun photoDate(file: File): RenamerRules.CaptureDate? {
-        val exif = ExifInterface(file)
+        val exif = if (AndroidFolderAccess.remote(file)) {
+            AndroidFolderAccess.input(file).use { ExifInterface(it) }
+        } else ExifInterface(file)
         val date = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL)?.trim() ?: return null
         val offset = exif.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL)?.trim()
         // A photo without an EXIF offset is a local wall-clock time.
@@ -84,7 +86,9 @@ object MediaFacts {
     private fun videoDate(file: File): Long? {
         val reader = MediaMetadataRetriever()
         val raw = try {
-            reader.setDataSource(file.path)
+            if (AndroidFolderAccess.remote(file)) {
+                AndroidFolderAccess.descriptor(file).use { reader.setDataSource(it.fileDescriptor) }
+            } else reader.setDataSource(file.path)
             reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DATE)
         } catch (_: Exception) {
             null
@@ -113,7 +117,9 @@ object MediaFacts {
     fun duration(file:File):Long{
         cache[file.path]?.takeIf{it.modified==file.lastModified()&&it.bytes==file.length()}?.let{return it.duration}
         val reader=MediaMetadataRetriever()
-        val result=try{reader.setDataSource(file.path);reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?:0L}
+        val result=try{if (AndroidFolderAccess.remote(file)) {
+                AndroidFolderAccess.descriptor(file).use { reader.setDataSource(it.fileDescriptor) }
+            } else reader.setDataSource(file.path);reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?:0L}
             catch(_:Exception){0L}finally{runCatching{reader.release()}}
         if(cache.size>512)cache.clear()
         cache[file.path]=Value(file.lastModified(),file.length(),result)

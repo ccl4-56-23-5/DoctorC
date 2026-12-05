@@ -34,6 +34,11 @@
 -keep class me.zhanghai.android.libarchive.** { *; }
 -keep class com.github.luben.zstd.** { *; }
 
+# Shizuku loads this UserService via its public Context constructor.
+-keep class com.wirelessalien.zipxtract.privileged.AndroidDataService {
+    public <init>(android.content.Context);
+}
+
 # Keep native method names
 -keepclasseswithmembernames class * {
     native <methods>;

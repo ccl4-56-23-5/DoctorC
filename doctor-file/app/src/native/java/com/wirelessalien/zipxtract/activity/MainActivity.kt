@@ -96,6 +96,7 @@ class MainActivity:FileActionActivity(){
     private lateinit var dragSelection:DragSelectionController
     private val selectionPayload=Any()
     private var hostResumed=false
+    private var androidDataObserver: AutoCloseable? = null
     private var renameIconView:ClockRenameIconView?=null
     private var sourcePicker=false
     private lateinit var transferStation: TransferStationView
@@ -286,6 +287,18 @@ class MainActivity:FileActionActivity(){
         WindowCompat.getInsetsController(window,window.decorView).apply{isAppearanceLightStatusBars=!colors.dark;isAppearanceLightNavigationBars=!colors.dark}
         window.statusBarColor=Color.TRANSPARENT;window.navigationBarColor=Color.TRANSPARENT
         buildShell();observeEvents();loadPage()
+        androidDataObserver = AndroidFolderAccess.observeAccess {
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                categoryCatalog.invalidate()
+                if (!AndroidFolderAccess.isAvailable()) {
+                    if (selected.removeAll { AndroidFolderAccess.isProtected(File(it)) }) refreshSelectionChrome()
+                    if (writableDirectory?.let(AndroidFolderAccess::isProtected) == true) writableDirectory = null
+                }
+                if (hostResumed && (page == Page.DIRECTORY && AndroidFolderAccess.isProtected(directory) ||
+                        page in listOf(Page.CATEGORY, Page.RECENT, Page.FAVORITES))) loadPage()
+            }
+        }
         if (state == null || intent.action != BookMigration.SEND_ACTION) handleIntent(intent)
     }
     override fun onNewIntent(value:Intent){super.onNewIntent(value);intent=value;handleIntent(value)}
@@ -306,7 +319,7 @@ class MainActivity:FileActionActivity(){
         })
         super.onSaveInstanceState(out)
     }
-    override fun onDestroy(){if(::transferStation.isInitialized)transferStation.dispose();if(::dragSelection.isInitialized)dragSelection.dispose();clearPageMotion();dockAnimator?.cancel();if(::dockModeMotion.isInitialized)dockModeMotion.finish();loading?.cancel();pendingBookMigration?.let(::releaseMigration);pendingBookMigration=null;categoryCatalog.close();super.onDestroy()}
+    override fun onDestroy(){androidDataObserver?.close();if(::transferStation.isInitialized)transferStation.dispose();if(::dragSelection.isInitialized)dragSelection.dispose();clearPageMotion();dockAnimator?.cancel();if(::dockModeMotion.isInitialized)dockModeMotion.finish();loading?.cancel();pendingBookMigration?.let(::releaseMigration);pendingBookMigration=null;categoryCatalog.close();super.onDestroy()}
     @Deprecated("Deprecated in Java") override fun onBackPressed(){
         dragSelection.cancelGesture()
         if (transferStation.closePanel()) return
@@ -407,7 +420,7 @@ class MainActivity:FileActionActivity(){
             onStaged = { selected.clear(); refreshSelectionChrome() },
             dropInsets = { dragSelection.topInsetPx to dragSelection.bottomInsetPx },
             destination = {
-                directory.takeIf { page == Page.DIRECTORY && writableDirectory == it && it.canWrite() }
+                writableDirectory?.takeIf { page == Page.DIRECTORY && directory == it }
             },
             onMove = ::moveFromStation)
         setContentView(root)
@@ -477,7 +490,9 @@ class MainActivity:FileActionActivity(){
                 refreshViews()
             }
         } else {
-            if(page==Page.DIRECTORY&&directory==writableDirectory)add("newfolder","新建文件夹"){newFolder(directory){loadPage()}}
+            if(page==Page.DIRECTORY&&directory==writableDirectory)add("newfolder","新建文件夹"){
+                newFolder(AndroidFolderAccess.file(directory)){loadPage()}
+            }
             if(page in listOf(Page.DIRECTORY,Page.CATEGORY))add("sort","排序"){showSort()}
         }
         return row
@@ -693,7 +708,7 @@ class MainActivity:FileActionActivity(){
                 addDock("copy","复制"){fileOperation("copy")}
                 if (selectedArchives()) addDock("extract", "解压") { showBatchExtraction(selected.toList()) { selected.clear(); refreshSelectionChrome() } }
                 addDock("rename","重命名"){renameSelection()}
-                addDock("transfer","传输"){showLanSend(selected.map(::File))}
+                addDock("transfer","传输"){showLanSend(selectedFiles())}
                 addDock("more","更多"){selectionMenu()}
             }
         }else if(page==Page.ARCHIVE){
@@ -807,8 +822,11 @@ class MainActivity:FileActionActivity(){
 
     fun openDirectory(requested: File){
         dragSelection.cancelGesture()
-        val file = AndroidFolderAccess.displayFile(requested)
-        if(!file.isDirectory&&!isAndroidRoot(file)&&!androidSubfolder(file)){notice("目录不可用");return}
+        val file = AndroidFolderAccess.displayFile(File(requested.path))
+        if (!AndroidFolderAccess.isProtected(file) && !file.isDirectory && !isAndroidRoot(file) && !androidSubfolder(file)) {
+            notice("目录不可用")
+            return
+        }
         if (file != directory) rememberFolderViewport()
         if(page!=Page.DIRECTORY)directoryOrigin=screen()
         directory=file;page=Page.DIRECTORY;query="";selected.clear();selectedEntries.clear();loadPage()
@@ -818,6 +836,17 @@ class MainActivity:FileActionActivity(){
         fun included(file: File) =
             (hidden || !file.name.startsWith('.') || file.path == reveal) &&
                 (search.isBlank() || file.name.contains(search, true))
+
+        val protectedData = AndroidFolderAccess.isProtected(folder)
+        val authorized = protectedData && AndroidFolderAccess.isAvailable()
+        if (authorized) runCatching {
+            val authorizedFolder = AndroidFolderAccess.file(folder)
+            val listing = AndroidFolderAccess.listForDisplay(authorizedFolder)
+            if (listing != null) {
+                val rows = sortFiles(listing.filter(::included)).map { fileItem(it) }
+                return rows.ifEmpty { listOf(Item("这里没有文件", kind = "empty")) } to authorizedFolder.canWrite()
+            }
+        }
 
         val children = try { folder.listFiles() } catch (_: SecurityException) { null }
         if (protectedAndroidFolder(folder)) {
@@ -840,7 +869,9 @@ class MainActivity:FileActionActivity(){
                 val subtitle = "${folder.name}/$packageName" + if (dataFolder) "/files" else ""
                 rows.add(0, Item("FileDoctorC 文件夹", subtitle, "folder", action = { openDirectory(ownFolder) }))
             }
-            if (readable.none { it.name != packageName }) {
+            if (protectedData) {
+                rows.add(0, androidDataAccessRow(authorized))
+            } else if (readable.none { it.name != packageName }) {
                 rows.add(Item("系统限制访问", "此目录按 Android 授权显示。可访问的 FileDoctorC 文件夹会列在此处。", kind = "empty"))
             } else if (rows.isEmpty()) {
                 rows.add(Item("没有找到文件", kind = "empty"))
@@ -866,12 +897,21 @@ class MainActivity:FileActionActivity(){
             return rows.ifEmpty { listOf(Item("没有找到文件", kind = "empty")) } to
                 (Build.VERSION.SDK_INT < 30 && children != null && folder.canWrite())
         }
+        if (children == null && protectedData) return listOf(androidDataAccessRow(authorized)) to false
         if (children == null) return listOf(Item("无法读取此目录",
             if (androidSubfolder(folder)) "目录不存在，或当前系统未开放访问。" else "请检查系统权限，或返回上一层。",
             kind = "empty")) to false
         val rows = sortFiles(children.filter(::included)).map { fileItem(it) }
         return rows.ifEmpty { listOf(Item("这里没有文件", kind = "empty")) } to folder.canWrite()
     }
+
+    private fun androidDataAccessRow(authorized: Boolean): Item =
+        if (authorized) {
+            Item("无法读取此目录", "请检查目录是否存在，以及Shizuku是否有此目录的读取权限。", kind = "empty")
+        } else {
+            Item("授权访问Android/data", AndroidFolderAccess.statusMessage(), "folder",
+                action = { AndroidFolderAccess.requestAccess(this) }, kind = "permission")
+        }
     private fun loadPage(){
         dragSelection.cancelGesture()
         val samePage=renderedKey==routeKey();val sameRoute=samePage&&renderedSearch==query
@@ -922,11 +962,11 @@ class MainActivity:FileActionActivity(){
                 loading=scope.launch{
                     val (rows, writable)=withContext(Dispatchers.IO){listDirectory(folder, search, hidden, reveal)}
                     if(ticket!=loadGeneration||requestedRoute!=routeKey())return@launch
-                    writableDirectory = folder.takeIf { writable }
+                    writableDirectory = if (writable) AndroidFolderAccess.file(folder) else null
                     publish(rows)
                 }
             }
-            Page.FAVORITES->{val paths=prefs.getStringSet("favorites",emptySet())!!.toList();loading=scope.launch{val rows=withContext(Dispatchers.IO){paths.map{File(it)}.filter{it.exists()}.map{fileItem(it)}};publish(if(rows.isEmpty())listOf(Item("还没有收藏","在文件的更多菜单中添加收藏。",kind="empty"))else rows)}}
+            Page.FAVORITES->{val paths=prefs.getStringSet("favorites",emptySet())!!.toList();loading=scope.launch{val rows=withContext(Dispatchers.IO){paths.map { AndroidFolderAccess.file(File(it)) }.filter{it.exists()}.map{fileItem(it)}};publish(if(rows.isEmpty())listOf(Item("还没有收藏","在文件的更多菜单中添加收藏。",kind="empty"))else rows)}}
             else->{
                 val wanted=if(page==Page.RECENT)"最近"else category
                 val search=query;val categoryPage=page==Page.CATEGORY
@@ -1014,12 +1054,24 @@ class MainActivity:FileActionActivity(){
         val modified=metadata?.modified?:f.lastModified();val bytes=metadata?.bytes?:f.length()
         return Item(f.name,(if(directory)"文件夹"else (if(isArchive(f))f.extension.uppercase()+" · "else "")+size(bytes))+"  ·  "+SimpleDateFormat("yyyy/MM/dd",Locale.getDefault()).format(Date(modified)),fileArt(f,directory),f,directory=directory)
     }
-    private fun fileClick(f:File){
+    private fun fileClick(f:File, folder: Boolean = f.isDirectory){
         if(selected.isNotEmpty()){toggleFile(f);return}
-        if(f.isDirectory)openDirectory(f)else{rememberRecent(f);if(isArchive(f))showArchiveActions(f)else openFile(f)}
+        if(folder)openDirectory(f)else{
+            val file = AndroidFolderAccess.file(f)
+            rememberRecent(file)
+            if(isArchive(file))showArchiveActions(file)else openFile(file)
+        }
     }
     private fun toggleFile(f:File){if(!selected.add(f.path))selected.remove(f.path);refreshViews()}
-    private fun rememberRecent(f:File){val recent=prefs.getStringSet("recent",emptySet())!!.toMutableSet();recent.add(f.path);if(recent.size>300)recent.remove(recent.first());prefs.edit().putStringSet("recent",recent).apply()}
+    private fun rememberRecent(file: File) = rememberRecent(listOf(file))
+    private fun rememberRecent(files: List<File>) {
+        val recent = prefs.getStringSet("recent", emptySet()).orEmpty().toMutableSet()
+        for (file in files) {
+            recent.add(file.path)
+            if (recent.size > 300) recent.remove(recent.first())
+        }
+        prefs.edit().putStringSet("recent", recent).apply()
+    }
     private fun openFile(f:File){scope.launch{
         try{
             if (BookMigration.isMigration(f.name)) {
@@ -1250,7 +1302,29 @@ class MainActivity:FileActionActivity(){
     }
     private fun observeEvents(){scope.launch{EventBus.events.collect{event->
         when(event){
-            is AppEvent.ArchiveComplete->{categoryCatalog.invalidate();if(hostResumed)event.message?.let{notice(it)};selected.clear();sourcePicker=false;event.dirPath?.let{dir->File(dir).listFiles()?.filter{isArchive(it)}?.forEach{rememberRecent(it)}};loadPage()}
+            is AppEvent.ArchiveComplete -> {
+                categoryCatalog.invalidate()
+                if (hostResumed) event.message?.let(::notice)
+                selected.clear()
+                sourcePicker = false
+                loadPage()
+                event.dirPath?.let { path ->
+                    scope.launch {
+                        val archives = withContext(Dispatchers.IO) {
+                            runCatching {
+                                AndroidFolderAccess.listForDisplay(File(path)).orEmpty().filter { it.isFile && isArchive(it) }
+                            }.getOrDefault(emptyList())
+                        }
+                        if (archives.isNotEmpty()) {
+                            rememberRecent(archives)
+                            if (page == Page.RECENT) {
+                                categoryCatalog.invalidate()
+                                loadPage()
+                            }
+                        }
+                    }
+                }
+            }
             is AppEvent.ExtractionComplete->{
                 quickExtraction=null;categoryCatalog.invalidate();selectedEntries.clear()
                 if(hostResumed)notice(if(event.removedArchivePath==null) "解压完成" else "解压完成，已删除原压缩包")
@@ -1333,8 +1407,11 @@ class MainActivity:FileActionActivity(){
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != SEARCH_REQUEST || resultCode != RESULT_OK) return
         data?.getStringExtra(SearchActivity.EXTRA_RESULT)?.let { path ->
-            if (data.getBooleanExtra(SearchActivity.EXTRA_REVEAL, false)) revealFile(File(path))
-            else fileClick(File(path))
+            val file = AndroidFolderAccess.file(File(path))
+            if (data.getBooleanExtra(SearchActivity.EXTRA_REVEAL, false)) revealFile(file)
+            else if (data.hasExtra(SearchActivity.EXTRA_RESULT_DIRECTORY)) {
+                fileClick(file, data.getBooleanExtra(SearchActivity.EXTRA_RESULT_DIRECTORY, false))
+            } else fileClick(file)
         }
     }
 
@@ -1406,14 +1483,14 @@ class MainActivity:FileActionActivity(){
             if (!storageAllowed()) askStorage() else openDirectory(File(bookmarks[index].path))
         }
     }
-    private fun fileMenu(file:File){
+    private fun fileMenu(file:File, folder: Boolean){
         val actions=mutableListOf<Pair<String,()->Unit>>()
-        if(isArchive(file))actions+="解压到其他位置" to {showExtract(file)}
+        if(!folder&&isArchive(file))actions+="解压到其他位置" to {showExtract(file)}
         actions+="压缩" to {showCreate(listOf(file.path))}
         actions+="复制" to {selected.clear();selected.add(file.path);fileOperation("copy")}
         actions+="重命名" to {showSingleRename(file)}
         actions+="分享" to {shareFiles(listOf(file))}
-        if (file.isFile || file.isDirectory) actions += "传输" to { showLanSend(listOf(file)) }
+        if (folder || AndroidFolderAccess.remote(file) || file.isFile) actions += "传输" to { showLanSend(listOf(file)) }
         actions+="收藏 / 取消收藏" to {val set=prefs.getStringSet("favorites",emptySet())!!.toMutableSet();if(!set.add(file.path))set.remove(file.path);prefs.edit().putStringSet("favorites",set).apply();notice("收藏已更新")}
         actions+="文件信息" to {showFileInfo(file)}
         actions+="删除" to {selected.clear();selected.add(file.path);confirmDelete()}
@@ -1442,10 +1519,11 @@ class MainActivity:FileActionActivity(){
     }
     private fun renameSelection(){
         dragSelection.cancelGesture()
-        renameFiles(selected.map(::File), window.decorView.getTag(R.id.native_menu_anchor) as? View)
+        renameFiles(selectedFiles(), window.decorView.getTag(R.id.native_menu_anchor) as? View)
     }
+    private fun selectedFiles() = selected.map { AndroidFolderAccess.file(File(it)) }
     private fun selectionMenu() {
-        val files = selected.map(::File)
+        val files = selectedFiles()
         if (files.isEmpty()) return
         val actions = mutableListOf<Pair<String, () -> Unit>>("分享" to { shareFiles(files) })
         addPhotoTimeSyncAction(actions, files)
@@ -1456,7 +1534,12 @@ class MainActivity:FileActionActivity(){
     private fun confirmDelete() = confirmDelete(selected.toList(), directory)
     private fun fileOperation(action:String) = fileOperation(action, directory, selected.toList())
 
-    private fun selectedArchives() = selected.isNotEmpty() && selected.all(::isLocalArchivePath)
+    private fun selectedArchives(): Boolean {
+        if (selected.isEmpty()) return false
+        return listItems.count { item ->
+            item.file?.let { !item.directory && it.path in selected && isArchive(it) } == true
+        } == selected.size
+    }
 
     override fun onFileOperationStarted() = updateBanner()
 
@@ -1486,7 +1569,7 @@ class MainActivity:FileActionActivity(){
         override fun onBindViewHolder(holder:Holder,position:Int){bindItem(holder,position)}
         private fun bindItem(holder:Holder,position:Int){
             val item=listItems[position];holder.box.removeAllViews()
-            val view=when(item.kind){"header"->header();"section"->label(item.title,15f,colors.secondary).apply{setPadding(dp(23),dp(24),dp(23),dp(10))};"empty"->emptyView(item);"categories"->categories();"homeActions"->homeActions();"date"->CategoryViews.heading(this@MainActivity,item.title,item.count,item.groupKey in collapsedGroups,position>1){toggleDateGroup(item.groupKey)};"media"->CategoryViews.thumbnail(this@MainActivity,item.file!!,category=="视频",item.duration,selected.contains(item.file.path),selectionCount()>0,{fileClick(item.file)},{startDragSelection(item)});else->rowView(item)}
+            val view=when(item.kind){"header"->header();"section"->label(item.title,15f,colors.secondary).apply{setPadding(dp(23),dp(24),dp(23),dp(10))};"empty"->emptyView(item);"categories"->categories();"homeActions"->homeActions();"date"->CategoryViews.heading(this@MainActivity,item.title,item.count,item.groupKey in collapsedGroups,position>1){toggleDateGroup(item.groupKey)};"media"->CategoryViews.thumbnail(this@MainActivity,item.file!!,category=="视频",item.duration,selected.contains(item.file.path),selectionCount()>0,{fileClick(item.file, false)},{startDragSelection(item)});else->rowView(item)}
             val grouped=page in listOf(Page.ARCHIVES,Page.HUB)&&item.kind in listOf("row","bookmark")
             val params=FrameLayout.LayoutParams(-1,-2)
             if(grouped && wideArchives() && item.kind == "bookmark"){
@@ -1595,7 +1678,11 @@ class MainActivity:FileActionActivity(){
         val image=ImageView(this).apply{setImageDrawable(Art.drawable(context,if(item.directory)"folder"else item.icon))}
         icon.addView(image,FrameLayout.LayoutParams(-1,-1))
         outer.addView(icon,LinearLayout.LayoutParams(dp(42),dp(42)))
-        item.file?.takeIf{matches(it,"图片")}?.let{image.setPadding(0,0,0,0);image.scaleType=ImageView.ScaleType.CENTER_CROP;Glide.with(this).load(it).disallowHardwareConfig().thumbnail(.15f).into(image)}
+        item.file?.takeIf{!item.directory&&matches(it,"图片")}?.let{
+            val model = if (AndroidFolderAccess.isProtected(it)) AndroidFolderAccess.uri(this, it) ?: it else it
+            image.setPadding(0,0,0,0);image.scaleType=ImageView.ScaleType.CENTER_CROP
+            Glide.with(this).load(model).disallowHardwareConfig().thumbnail(.15f).into(image)
+        }
         val words=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(0,dp(2),0,dp(2))}
         val name=label(item.title,17f,colors.text,false).apply{id=R.id.file_title;maxLines=2;ellipsize=TextUtils.TruncateAt.END;setLineSpacing(dp(3).toFloat(),1f)}
         words.addView(name,LinearLayout.LayoutParams(-1,-2))
@@ -1604,7 +1691,8 @@ class MainActivity:FileActionActivity(){
         val trailing=iconButton("more","更多"){
             when {
                 item.kind == "bookmark" -> showBookmarkActions(item.groupKey, item.title)
-                item.file != null -> if (selected.isNotEmpty()) toggleFile(item.file) else fileMenu(item.file)
+                item.file != null -> if (selected.isNotEmpty()) toggleFile(item.file)
+                    else fileMenu(AndroidFolderAccess.file(item.file), item.directory)
                 item.entry != null -> { if (!selectedEntries.add(item.entry)) selectedEntries.remove(item.entry); refreshViews() }
                 else -> item.action?.invoke()
             }
@@ -1612,7 +1700,7 @@ class MainActivity:FileActionActivity(){
         trailing.id=R.id.file_trailing;configureTrailing(trailing,item,chosen)
         outer.addView(trailing,LinearLayout.LayoutParams(dp(48),dp(48)).apply{leftMargin=dp(8)})
         if(item.kind=="create"){outer.id=R.id.create_archive}
-        outer.setOnClickListener{when{item.action!=null->item.action.invoke();item.file!=null->{if(!item.directory&&isArchive(item.file))outer.menuAnchor();fileClick(item.file)};item.entry!=null->{if(selectedEntries.isNotEmpty()){if(!selectedEntries.add(item.entry))selectedEntries.remove(item.entry);refreshViews()}else if(item.directory)changeArchiveFolder(item.entry.trimEnd('/')+"/")else previewArchiveEntry(item.entry)}}}
+        outer.setOnClickListener{when{item.action!=null->item.action.invoke();item.file!=null->{if(!item.directory&&isArchive(item.file))outer.menuAnchor();fileClick(item.file,item.directory)};item.entry!=null->{if(selectedEntries.isNotEmpty()){if(!selectedEntries.add(item.entry))selectedEntries.remove(item.entry);refreshViews()}else if(item.directory)changeArchiveFolder(item.entry.trimEnd('/')+"/")else previewArchiveEntry(item.entry)}}}
         outer.setOnLongClickListener{startDragSelection(item);true}
         icon.setOnClickListener{outer.performClick()}
         icon.setOnLongClickListener{outer.performLongClick()}
@@ -1661,7 +1749,7 @@ class MainActivity:FileActionActivity(){
         if(value.action==ACTION_OPEN_DIRECTORY){
             value.getStringExtra(EXTRA_DIRECTORY_PATH)?.let { path ->
                 val folder = AndroidFolderAccess.displayFile(File(path))
-                if (folder.isDirectory || isAndroidRoot(folder) || androidSubfolder(folder)) openDirectory(folder)
+                if (AndroidFolderAccess.isProtected(folder) || folder.isDirectory || isAndroidRoot(folder) || androidSubfolder(folder)) openDirectory(folder)
             }
             return
         }

@@ -6,7 +6,10 @@ import android.system.OsConstants
 import android.system.StructStat
 import android.webkit.MimeTypeMap
 import androidx.annotation.Keep
+import com.wirelessalien.zipxtract.nativeui.AndroidFolderAccess
 import com.wirelessalien.zipxtract.nativeui.FileManagerKernel
+import com.wirelessalien.zipxtract.privileged.AndroidDataAccess
+import com.wirelessalien.zipxtract.privileged.AndroidDataEntry
 import org.json.JSONObject
 import java.io.EOFException
 import java.io.DataInputStream
@@ -59,6 +62,18 @@ internal data class FileTimes(val modified: String, val accessed: String?) {
     fun restore(file: File): Int {
         val modification = checkNotNull(parse(modified))
         val access = accessed?.let { checkNotNull(parse(it)) }
+        if (AndroidFolderAccess.remote(file)) {
+            val restored = runCatching {
+                AndroidDataAccess.setTimes(file, modification.seconds, modification.nanos, access?.seconds ?: 0, access?.nanos ?: -1)
+            }.isSuccess
+            if (!restored && access != null) {
+                runCatching { AndroidDataAccess.setTimes(file, modification.seconds, modification.nanos) }
+            }
+            val actual = runCatching { AndroidDataAccess.stat(file) }.getOrNull()
+            val mtime = actual != null && actual.modifiedSeconds == modification.seconds && actual.modifiedNanos == modification.nanos
+            val atime = access == null || (actual != null && actual.accessedSeconds == access.seconds && actual.accessedNanos == access.nanos)
+            return (if (mtime) 0 else 1) or (if (atime) 0 else 2)
+        }
         val path = file.path.toByteArray(Charsets.UTF_8)
         var error = NativeFileTimes.write(path, modification.seconds, modification.nanos,
             access?.seconds ?: 0, access?.nanos ?: -1)
@@ -80,6 +95,9 @@ internal data class FileTimes(val modified: String, val accessed: String?) {
                 ?: throw IOException("无法读取文件时间：${file.name}")
             return FileTimes(format(value[0], value[1]), format(value[2], value[3]))
         }
+
+        fun read(entry: AndroidDataEntry) = FileTimes(format(entry.modifiedSeconds, entry.modifiedNanos),
+            format(entry.accessedSeconds, entry.accessedNanos))
 
         fun valid(value: String) = parse(value) != null
 
@@ -123,51 +141,67 @@ internal class LanSource private constructor(
     val file: File,
     val meta: LanFile,
     val directory: Boolean,
-    private val stat: StructStat
+    private val stat: SourceState
 ) {
     fun check() {
-        val current = Os.lstat(file.path)
-        if (!matches(current) || FileTimes.read(file).modified != meta.times.modified) changed()
+        val (current, times) = state(file)
+        if (!matches(current) || times.modified != meta.times.modified) changed()
     }
 
     fun writePayload(output: OutputStream, check: () -> Unit, progress: (Long) -> Unit) {
         val digest = MessageDigest.getInstance("SHA-256")
-        val descriptor = Os.open(file.path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or OsConstants.O_NONBLOCK, 0)
-        try {
-            if (!matches(Os.fstat(descriptor))) changed()
-            FileInputStream(descriptor).use { input ->
-                streamBytes(input, output, meta.size, check, progress, digest)
-                if (input.read() >= 0) changed()
+        fun copy(input: FileInputStream) {
+            if (!matches(sourceState(Os.fstat(input.fd)))) changed()
+            streamBytes(input, output, meta.size, check, progress, digest)
+            if (input.read() >= 0) changed()
+        }
+        if (AndroidFolderAccess.remote(file)) {
+            AndroidFolderAccess.input(file).use(::copy)
+        } else {
+            val descriptor = Os.open(file.path, OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW or OsConstants.O_NONBLOCK, 0)
+            try {
+                FileInputStream(descriptor).use(::copy)
+            } finally {
+                if (descriptor.valid()) Os.close(descriptor)
             }
-        } finally {
-            if (descriptor.valid()) Os.close(descriptor)
         }
         this.check()
         output.write(digest.digest())
     }
 
-    private fun matches(current: StructStat): Boolean {
-        val sameChangeTime = if (Build.VERSION.SDK_INT >= 27) stat.st_ctim == current.st_ctim
-        else stat.st_ctime == current.st_ctime
-        val expectedType = if (directory) OsConstants.S_ISDIR(current.st_mode) else OsConstants.S_ISREG(current.st_mode)
-        return sameInode(stat, current) && expectedType && (directory || current.st_size == meta.size) && sameChangeTime
+    private fun matches(current: SourceState): Boolean {
+        val expectedType = if (directory) OsConstants.S_ISDIR(current.mode) else OsConstants.S_ISREG(current.mode)
+        return stat.device == current.device && stat.inode == current.inode && expectedType &&
+            (directory || current.size == meta.size) && stat.changed == current.changed && stat.changedNanos == current.changedNanos
     }
 
     private fun changed(): Nothing = throw IOException("源项目已变化：" + file.name)
 
+    private data class SourceState(val device: Long, val inode: Long, val mode: Int, val size: Long,
+                                   val changed: Long, val changedNanos: Long)
+
     companion object {
-        fun inspect(file: File, allowDirectory: Boolean = false): LanSource {
-            val stat = Os.lstat(file.path)
-            val directory = OsConstants.S_ISDIR(stat.st_mode)
-            require((OsConstants.S_ISREG(stat.st_mode) || (allowDirectory && directory)) && LanFile.validName(file.name)) {
+        private fun sourceState(stat: StructStat) = SourceState(stat.st_dev, stat.st_ino, stat.st_mode, stat.st_size,
+            stat.st_ctime, if (Build.VERSION.SDK_INT >= 27) stat.st_ctim.tv_nsec else 0)
+
+        private fun state(file: File): Pair<SourceState, FileTimes> =
+            if (AndroidFolderAccess.remote(file)) {
+                val stat = AndroidDataAccess.stat(file) ?: throw IOException("无法读取文件信息：" + file.name)
+                SourceState(stat.device, stat.inode, stat.mode, stat.size, stat.changed, stat.changedNanos) to FileTimes.read(stat)
+            } else sourceState(Os.lstat(file.path)) to FileTimes.read(file)
+
+        fun inspect(requested: File, allowDirectory: Boolean = false): LanSource {
+            val file = AndroidFolderAccess.file(requested)
+            val (stat, times) = state(file)
+            val directory = OsConstants.S_ISDIR(stat.mode)
+            require((OsConstants.S_ISREG(stat.mode) || (allowDirectory && directory)) && LanFile.validName(file.name)) {
                 "无法发送文件或文件夹：" + file.name
             }
-            val times = FileTimes.read(file)
             val mime = if (directory) "inode/directory" else
                 MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase(Locale.ROOT))
                     ?: "application/octet-stream"
             return LanSource(file, LanFile(UUID.randomUUID().toString(), file.name,
-                if (directory) 0L else stat.st_size, times, mime), directory, stat)
+                if (directory) 0L else stat.size, times, mime), directory, stat)
         }
     }
 }
@@ -177,15 +211,25 @@ internal class HashMismatch : IOException("文件 SHA-256 校验失败")
 internal const val LAN_DIGEST_BYTES = 32
 
 internal object LanDestination {
+    fun canSave(folder: File?, bytes: Long): Boolean {
+        val target = folder?.let(AndroidFolderAccess::file) ?: return false
+        return runCatching {
+            requireDirectory(target)
+            val volume = if (AndroidFolderAccess.remote(target)) File(target.path.substringBefore("/Android/data")) else target
+            target.canWrite() && bytes <= volume.usableSpace
+        }.getOrDefault(false)
+    }
+
     fun requireDirectory(folder: File) {
-        require(folder.isDirectory && folder.canonicalFile == folder) { "接收目录已移动或不可用" }
+        val directory = AndroidFolderAccess.file(folder)
+        require(directory.isDirectory && directory.canonicalFile == directory) { "接收目录已移动或不可用" }
     }
 
     fun createDirectory(parent: File, name: String, renameOnConflict: Boolean): File {
         requireDirectory(parent)
         require(LanFile.validName(name)) { "文件夹名称无效" }
         for (index in 0..(if (renameOnConflict) 9999 else 0)) {
-            val target = File(parent, if (index == 0) name else "$name ($index)")
+            val target = AndroidFolderAccess.child(parent, if (index == 0) name else "$name ($index)")
             if (target.mkdir()) return target
             if (!target.exists()) throw IOException("无法创建文件夹：" + target.name)
         }
@@ -202,16 +246,22 @@ internal object LanDestination {
     ): LanReceipt {
         requireDirectory(folder)
         require(LanFile.validName(meta.name)) { "文件名无效" }
-        val staging = File.createTempFile(".filedoctor-lan-", ".part", folder)
+        val remote = AndroidFolderAccess.remote(folder)
+        val staging = if (remote) AndroidFolderAccess.child(folder, ".filedoctor-lan-${UUID.randomUUID()}.part")
+            else File.createTempFile(".filedoctor-lan-", ".part", folder)
+        var stagingInode: AndroidFolderAccess.Inode? = null
         try {
             val digest = MessageDigest.getInstance("SHA-256")
-            staging.outputStream().use { output ->
+            AndroidFolderAccess.output(staging, exclusive = remote).use { output ->
+                val stat = Os.fstat(output.fd)
+                stagingInode = AndroidFolderAccess.Inode(stat.st_dev, stat.st_ino)
                 streamBytes(input, output, meta.size, check, progress, digest)
                 val expected = ByteArray(LAN_DIGEST_BYTES)
                 DataInputStream(input).readFully(expected)
                 if (!MessageDigest.isEqual(expected, digest.digest())) throw HashMismatch()
                 output.fd.sync()
             }
+            if (!owned(staging, stagingInode)) throw IOException("接收暂存文件已变化")
             val warnings = meta.times.restore(staging)
             check()
             requireDirectory(folder)
@@ -220,8 +270,14 @@ internal object LanDestination {
             val actual = runCatching { meta.times.restore(target) }.getOrDefault(warnings or 3)
             return LanReceipt(target.name, actual)
         } finally {
-            staging.delete()
+            runCatching { if (owned(staging, stagingInode) || (!remote && stagingInode == null)) staging.delete() }
         }
+    }
+
+    private fun owned(file: File, inode: AndroidFolderAccess.Inode?): Boolean {
+        if (inode == null) return false
+        val current = AndroidFolderAccess.identity(file) ?: return false
+        return inode.device == current.device && inode.inode == current.inode && OsConstants.S_ISREG(current.mode)
     }
 
     private fun publish(staging: File, folder: File, name: String, renameOnConflict: Boolean): File {
@@ -229,32 +285,30 @@ internal object LanDestination {
         val stem = if (dot > 0) name.substring(0, dot) else name
         val suffix = if (dot > 0) name.substring(dot) else ""
         for (index in 0..(if (renameOnConflict) 9999 else 0)) {
-            val target = File(folder, if (index == 0) name else "$stem ($index)$suffix")
+            val target = AndroidFolderAccess.child(folder, if (index == 0) name else "$stem ($index)$suffix")
             if (!target.createNewFile()) continue
-            val reserved = Os.lstat(target.path)
+            val reserved = AndroidFolderAccess.identity(target) ?: throw IOException("目标文件已移动")
             var published = false
             try {
-                val current = Os.lstat(target.path)
-                if (!sameEntry(reserved, current) || current.st_size != 0L) throw IOException("目标文件已变化")
-                Os.rename(staging.path, target.path)
+                if (!isReservation(reserved, target)) throw IOException("目标文件已变化")
+                AndroidFolderAccess.move(staging, target, replace = true)
                 published = true
                 return target
             } finally {
                 if (!published) runCatching {
-                    val current = Os.lstat(target.path)
-                    if (sameEntry(reserved, current) && current.st_size == 0L) target.delete()
+                    if (isReservation(reserved, target)) target.delete()
                 }
             }
         }
         throw IOException("目标文件名称冲突：" + name)
     }
+
+    private fun isReservation(reserved: AndroidFolderAccess.Identity, target: File): Boolean {
+        val current = AndroidFolderAccess.identity(target) ?: return false
+        return reserved.device == current.device && reserved.inode == current.inode &&
+            OsConstants.S_ISREG(current.mode) && current.size == 0L
+    }
 }
-
-internal fun sameInode(before: StructStat, after: StructStat) =
-    before.st_dev == after.st_dev && before.st_ino == after.st_ino
-
-private fun sameEntry(before: StructStat, after: StructStat) =
-    sameInode(before, after) && OsConstants.S_ISREG(after.st_mode)
 
 internal fun streamBytes(input: InputStream, output: OutputStream, size: Long,
                          check: () -> Unit, progress: (Long) -> Unit, digest: MessageDigest? = null) {

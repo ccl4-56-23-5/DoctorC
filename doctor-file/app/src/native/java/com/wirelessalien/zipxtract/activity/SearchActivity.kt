@@ -34,6 +34,7 @@ import com.wirelessalien.zipxtract.R
 import com.wirelessalien.zipxtract.helper.AppEvent
 import com.wirelessalien.zipxtract.helper.EventBus
 import com.wirelessalien.zipxtract.nativeui.ActiveOperation
+import com.wirelessalien.zipxtract.nativeui.AndroidFolderAccess
 import com.wirelessalien.zipxtract.nativeui.Art
 import com.wirelessalien.zipxtract.nativeui.CatalogFileWalker
 import com.wirelessalien.zipxtract.nativeui.CategoryCatalog
@@ -91,6 +92,8 @@ class SearchActivity : FileActionActivity() {
     private val selected = linkedSetOf<String>()
     private var selectionBack: OnBackInvokedCallback? = null
     private var resumed = false
+    private var androidDataObserver: AutoCloseable? = null
+    private var androidDataChanged = false
     private var startedOperation = false
     private var type: String? = null
     private var source: String? = null
@@ -98,7 +101,9 @@ class SearchActivity : FileActionActivity() {
     private var showKeyboardOnFocus = false
     private val chips = mutableListOf<Pair<TextView, Boolean>>()
     private val roots by lazy { intent.getStringArrayListExtra(EXTRA_ROOTS).orEmpty().map(::File) }
-    private val directory by lazy { intent.getStringExtra(EXTRA_DIRECTORY)?.let(::File) }
+    private val directory by lazy {
+        intent.getStringExtra(EXTRA_DIRECTORY)?.let { AndroidFolderAccess.displayFile(File(it)) }
+    }
     private val includeHidden by lazy { intent.getBooleanExtra(EXTRA_HIDDEN, false) }
 
     override fun storageRoots() = roots
@@ -155,6 +160,13 @@ class SearchActivity : FileActionActivity() {
         } else submit(restored, refresh = true)
         renderSelection()
         observeFileEvents()
+        androidDataObserver = AndroidFolderAccess.observeAccess {
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                catalog.invalidate()
+                if (resumed) refreshResults() else androidDataChanged = true
+            }
+        }
     }
 
     override fun onResume() {
@@ -162,6 +174,10 @@ class SearchActivity : FileActionActivity() {
         resumed = true
         renameIcon.setHostResumed(selected.isNotEmpty())
         updateTaskBanner()
+        if (androidDataChanged) {
+            androidDataChanged = false
+            refreshResults()
+        }
     }
 
     override fun onPause() {
@@ -385,8 +401,8 @@ class SearchActivity : FileActionActivity() {
         addAction("compress", "压缩") { createArchive(selected.toList()) }
         addAction("copy", "复制") { transfer("copy") }
         extractAction = addAction("extract", "解压") { showBatchExtraction(selected.toList(), ::clearSelection) }
-        renameAction = addAction("rename", "重命名") { renameFiles(selected.map(::File), it) }
-        addAction("transfer", "传输") { showLanSend(selected.map(::File)) }
+        renameAction = addAction("rename", "重命名") { renameFiles(selectedFiles(), it) }
+        addAction("transfer", "传输") { showLanSend(selectedFiles()) }
         addAction("more", "更多") { showSelectionMenu() }
         glass.applySurface(this, style = LiquidGlassStyle.HAZE_DOCK)
         addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
@@ -481,7 +497,10 @@ class SearchActivity : FileActionActivity() {
     private fun renderSelection() {
         val active = selected.isNotEmpty()
         renameAction.contentDescription = renameActionDescription(selected.size)
-        extractAction.visibility = if (active && selected.all(::isLocalArchivePath)) View.VISIBLE else View.GONE
+        val selectedArchives = if (active) adapter.currentList.count {
+            !it.folder && it.file.path in selected && CategoryCatalog.matches("压缩包", it.file.name)
+        } else 0
+        extractAction.visibility = if (active && selectedArchives == selected.size) View.VISIBLE else View.GONE
         transferStation.setSelectionAvailable(active)
         selectionTitle.text = "已选 ${selected.size} 项"
         if ((selectionToolbar.visibility == View.VISIBLE) != active) {
@@ -525,17 +544,19 @@ class SearchActivity : FileActionActivity() {
     }
 
     private fun showSelectionMenu() {
-        val paths = selected.toList()
-        if (paths.isEmpty()) return
-        val actions = mutableListOf<Pair<String, () -> Unit>>("分享" to { shareFiles(paths.map(::File)) })
-        addPhotoTimeSyncAction(actions, paths.map(::File))
-        if (paths.size == 1) actions.add("文件信息" to {
-            val file = File(paths.single())
+        val files = selectedFiles()
+        if (files.isEmpty()) return
+        val actions = mutableListOf<Pair<String, () -> Unit>>("分享" to { shareFiles(files) })
+        addPhotoTimeSyncAction(actions, files)
+        if (files.size == 1) actions.add("文件信息" to {
+            val file = files.single()
             showInfoPanel(file) { openResult(file, reveal = true) }
         })
         actions.add("取消选择" to ::clearSelection)
-        menu("已选 ${paths.size} 项", actions.map { it.first }) { actions[it].second() }
+        menu("已选 ${files.size} 项", actions.map { it.first }) { actions[it].second() }
     }
+
+    private fun selectedFiles() = selected.map { AndroidFolderAccess.file(File(it)) }
 
     override fun onFileOperationStarted() {
         startedOperation = true
@@ -637,7 +658,9 @@ class SearchActivity : FileActionActivity() {
             } catch (failure: CancellationException) {
                 throw failure
             } catch (_: Exception) {
-                showStatus("无法读取搜索结果")
+                publish(emptyList(), true)
+                showStatus(if (directory?.let(AndroidFolderAccess::isProtected) == true && !AndroidFolderAccess.isAvailable())
+                    "请返回Android/data授权后搜索。" else "无法读取搜索结果")
             }
         }
     }
@@ -653,7 +676,10 @@ class SearchActivity : FileActionActivity() {
         }
         val local = directory
         if (selectedSource == null && local != null) {
-            for (file in local.listFiles() ?: throw java.io.IOException("Directory unavailable")) {
+            val files = (if (AndroidFolderAccess.isProtected(local)) {
+                runCatching { AndroidFolderAccess.listForDisplay(local) }.getOrNull() ?: local.listFiles()
+            } else local.listFiles()) ?: throw java.io.IOException("目录不可读取")
+            for (file in files) {
                 task.ensureActive()
                 if (includeHidden || !file.name.startsWith('.')) add(file, file.isDirectory)
             }
@@ -662,7 +688,9 @@ class SearchActivity : FileActionActivity() {
                 SOURCES.getValue(selectedSource).map { File(root, it) }
             }.filter { it.isDirectory }
             val directories: (suspend (File) -> Unit)? = if (wanted == "文件夹") ({ file -> add(file, true) }) else null
-            CatalogFileWalker(locations, includeHidden).forEachFile({ task.ensureActive() }, directories) {
+            val authorizedTrees = if (selectedSource == null) CategoryCatalog.authorizedDataRoots(locations) else emptyList()
+            CatalogFileWalker(locations, includeHidden, authorizedTrees, AndroidFolderAccess::listForDisplay)
+                .forEachFile({ task.ensureActive() }, directories) {
                 add(it, false)
             }
         }
@@ -676,7 +704,7 @@ class SearchActivity : FileActionActivity() {
             val valid = matches.mapTo(hashSetOf()) { it.file.path }
             if (selected.retainAll(valid)) renderSelection()
         }
-        adapter.submitList(matches)
+        adapter.submitList(matches) { if (selected.isNotEmpty()) renderSelection() }
         showStatus(when {
             !complete -> "正在查找…"
             matches.isEmpty() -> "没有找到文件"
@@ -697,6 +725,7 @@ class SearchActivity : FileActionActivity() {
     }
 
     override fun onDestroy() {
+        androidDataObserver?.close()
         pendingSearch?.cancel()
         updateSelectionBack(false)
         transferStation.dispose()
@@ -705,14 +734,14 @@ class SearchActivity : FileActionActivity() {
         super.onDestroy()
     }
 
-    private fun openResult(file: File, reveal: Boolean = false) {
-        if (!reveal && !file.isDirectory) {
+    private fun openResult(file: File, reveal: Boolean = false, folder: Boolean = !reveal && file.isDirectory) {
+        if (!reveal && !folder) {
             DocumentPreviewActivity.intentFor(this, file)?.let {
                 startActivity(it)
                 return
             }
         }
-        if (!reveal && !file.isDirectory && previewKind(fileMimeType(file)) != null) {
+        if (!reveal && !folder && previewKind(fileMimeType(file)) != null) {
             val files = adapter.currentList.mapNotNull { if (it.folder) null else it.file }
             scope.launch {
                 try {
@@ -725,7 +754,8 @@ class SearchActivity : FileActionActivity() {
             }
             return
         }
-        setResult(RESULT_OK, Intent().putExtra(EXTRA_RESULT, file.path).putExtra(EXTRA_REVEAL, reveal))
+        setResult(RESULT_OK, Intent().putExtra(EXTRA_RESULT, file.path).putExtra(EXTRA_REVEAL, reveal)
+            .putExtra(EXTRA_RESULT_DIRECTORY, folder))
         finish()
     }
 
@@ -770,7 +800,7 @@ class SearchActivity : FileActionActivity() {
             holder.icon.setImageDrawable(Art.drawable(this@SearchActivity, fileArt(item.file, item.folder)))
             bindSelection(holder, item.file.path)
             holder.itemView.setOnClickListener {
-                if (selected.isEmpty()) openResult(item.file) else toggleSelection(item.file.path)
+                if (selected.isEmpty()) openResult(item.file, folder = item.folder) else toggleSelection(item.file.path)
             }
             holder.itemView.setOnLongClickListener {
                 val position = holder.bindingAdapterPosition
@@ -818,6 +848,7 @@ class SearchActivity : FileActionActivity() {
         const val EXTRA_HIDDEN = "search_hidden"
         const val EXTRA_QUERY = "search_query"
         const val EXTRA_RESULT = "search_result"
+        const val EXTRA_RESULT_DIRECTORY = "search_result_directory"
         const val EXTRA_REVEAL = "search_reveal"
         private const val SELECTION_PAYLOAD = "search_selection"
         private val TYPES = listOf("文档", "图片", "视频", "音乐", "压缩包", "安装包", "文件夹")

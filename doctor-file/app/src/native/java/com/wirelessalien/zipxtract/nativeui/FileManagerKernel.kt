@@ -9,39 +9,42 @@ object FileManagerKernel {
     fun validName(value:String):Boolean=value.isNotBlank() && value!="." && value!=".." && value.none{it=='/'||it=='\\'||it=='\u0000'}
     fun rename(file:File,name:String):File {
         require(validName(name)){"名称不能包含路径分隔符"}
-        val target=File(file.parentFile,name)
+        val source=AndroidFolderAccess.file(file)
+        val target=AndroidFolderAccess.child(source.parentFile ?: throw IOException("不能重命名根目录"),name)
         if(target.exists())throw IOException("同名文件已存在")
-        if(ArchiveSafety.isLink(file)||!file.renameTo(target))throw IOException("无法重命名，请检查权限")
+        if(ArchiveSafety.isLink(source)||!source.renameTo(target))throw IOException("无法重命名，请检查权限")
         return target
     }
     fun createFolder(parent:File,name:String):File {
         require(validName(name)){"文件夹名称无效"}
-        return File(parent,name).apply{if(!mkdir())throw IOException("无法创建文件夹，可能同名目录已存在")}
+        return AndroidFolderAccess.child(parent,name).apply{if(!mkdir())throw IOException("无法创建文件夹，可能同名目录已存在")}
     }
     fun copyOrMove(paths:List<String>,destination:File,move:Boolean,check:()->Unit={},
                    onCreated:(File)->Unit={},progress:(Int)->Unit={}):List<String> {
-        val plan=ArchiveSafety.capture(paths,check);plan.assertOutputOutsideSources(destination)
-        if(!destination.isDirectory)throw IOException("目标目录不可用")
+        val rootDirectory=AndroidFolderAccess.file(destination)
+        val plan=ArchiveSafety.capture(paths,check);plan.assertOutputOutsideSources(rootDirectory)
+        if(!rootDirectory.isDirectory)throw IOException("目标目录不可用")
         if(plan.roots.map{it.name}.distinct().size!=plan.roots.size)throw IOException("选择项存在同名，请分开操作")
-        val targets=plan.roots.associateWith{File(destination,it.name)}
+        val targets=plan.roots.associateWith{AndroidFolderAccess.child(rootDirectory,it.name)}
         if(targets.values.any{it.exists()})throw IOException("目标存在同名项目，未覆盖任何文件")
         for((index,entry) in plan.entries.withIndex()){
             check()
             val root=plan.roots.first{entry.file==it||entry.file.path.startsWith(it.path+File.separator)}
             val targetRoot=targets.getValue(root)
-            val target=if(entry.file==root)targetRoot else File(targetRoot,entry.file.relativeTo(root).path)
+            val target=if(entry.file==root)targetRoot else AndroidFolderAccess.child(targetRoot,entry.file.relativeTo(root).path)
             if(entry.directory){
                 if(!target.mkdir())throw IOException("无法创建目标目录")
                 onCreated(target)
             }
             else {
-                if(!target.createNewFile())throw IOException("目标文件冲突")
-                onCreated(target)
-                entry.file.inputStream().use{input->target.outputStream().use{output->
+                val privileged = AndroidFolderAccess.remote(target)
+                if (!privileged && !target.createNewFile()) throw IOException("目标文件冲突")
+                AndroidFolderAccess.input(entry.file).use{input->AndroidFolderAccess.output(target, exclusive = privileged).use{output->
+                    onCreated(target)
                     val buffer=ByteArray(65536)
                     while(true){check();val n=input.read(buffer);if(n<0)break;output.write(buffer,0,n)}
                 }}
-                if(target.inputStream().use{ArchiveSafety.digest(it,check)}!=entry.hash)throw IOException("复制校验失败，源文件已保留")
+                if(AndroidFolderAccess.input(target).use{ArchiveSafety.digest(it,check)}!=entry.hash)throw IOException("复制校验失败，源文件已保留")
                 target.setLastModified(entry.modified)
             }
             progress((index+1)*100/plan.entries.size)

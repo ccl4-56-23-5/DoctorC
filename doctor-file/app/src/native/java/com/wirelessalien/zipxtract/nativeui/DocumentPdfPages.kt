@@ -57,7 +57,7 @@ internal class DocumentPdfPages(private val file: File) {
     private fun open() {
         var descriptor: ParcelFileDescriptor? = null
         try {
-            descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            descriptor = AndroidFolderAccess.descriptor(file)
             pdf = PdfRenderer(descriptor)
         } catch (_: SecurityException) {
             descriptor?.close()

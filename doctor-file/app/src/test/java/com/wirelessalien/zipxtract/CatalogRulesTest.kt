@@ -44,6 +44,25 @@ class CatalogRulesTest {
             assertEquals(listOf("visible.txt"),all.map{it.name})
         }finally{root.deleteRecursively();elsewhere.deleteRecursively()}
     }
+    @Test fun authorizedDataDiscoveryWorksWhenAndroidOmitsTheDataEntry() = runBlocking {
+        val root = Files.createTempDirectory("catalog-authorized-data-").toFile()
+        try {
+            val android = File(root, "Android")
+            val data = File(android, "data")
+            val packageDirectory = File(data, "org.example.test").apply { mkdirs() }
+            File(packageDirectory, "protected.txt").writeText("fixture")
+            val obb = File(android, "obb").apply { mkdirs() }
+            File(obb, "unchecked.obb").writeText("fixture")
+            val walker = CatalogFileWalker(listOf(root), authorizedTrees = listOf(data)) { folder ->
+                folder.listFiles()?.filterNot { folder == android && it == data }?.toTypedArray()
+            }
+            val files = mutableListOf<String>()
+            walker.forEachFile({}) { files += it.name }
+            assertEquals(listOf("protected.txt"), files)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
     @Test fun cancellationCheckpointStopsWithoutInterruptingThread()=runBlocking {
         val root=Files.createTempDirectory("catalog-cancel-").toFile()
         try{

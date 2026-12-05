@@ -1,6 +1,6 @@
 # FileDoctorC
 
-FileDoctorC是Android文件管理、压缩解压和设备互传工具。当前版本为**1.2.8+42**，支持Android 7.0及以上的ARM64设备。签名APK支持覆盖安装相同应用ID和签名的版本。
+FileDoctorC是Android文件管理、压缩解压和设备互传工具。当前版本为**1.2.9+43**，支持Android 7.0及以上的ARM64设备。签名APK支持覆盖安装相同应用ID和签名的版本。
 
 ## 文件管理
 
@@ -8,7 +8,7 @@ FileDoctorC是Android文件管理、压缩解压和设备互传工具。当前�
 - 长按进入多选，可逐项点击、拖选或全选，再压缩、复制、批量重命名，或执行其他文件操作。搜索中的操作完成后会刷新原结果。
 - 只选一个文件时直接编辑完整文件名。选中多个文件时打开批量重命名规则。批量可添加「扩展名」规则，替换、添加、移除后缀或转换其大小写。
 - 批量重命名可预览目标名称。短按已有规则可直接编辑决定新名称的字段或方式。日期可取文件修改时间、EXIF 拍摄时间，或优先 EXIF 后回退到文件修改时间。「同步照片时间」逐张对齐文件修改时间，保留照片正文和 EXIF。照片缺少时区时使用手机当前时区。
-- Android 11 及以上按需开启「所有文件访问」。Android/media 可直接浏览。Android/data和Android/obb显示系统允许访问的路径。普通目录列表为空或被系统过滤时，仍可显示FileDoctorC自己的可访问应用目录。
+- Android 11 及以上按需开启「所有文件访问」。Android/media 可直接浏览。Android/data使用Shizuku授权，操作入口见下节。Android/obb按设备及系统允许的目录显示。
 
 ## 压缩与解压
 
@@ -40,9 +40,15 @@ FileDoctorC是Android文件管理、压缩解压和设备互传工具。当前�
 
 在 MookDoctorC 的「我的 → 用 FileDoctorC 迁移」选择阅读、播客或音乐模块。MookDoctorC 打包所选模块的文件与记录，FileDoctorC 负责局域网送达。接收端在 FileDoctorC 点开收到的 .bdcm，交给 MookDoctorC 确认恢复。CLM 内容口令在接收手机单独设置。
 
+## Android/data
+
+Android 11及更高版本先安装并启动[Shizuku](https://shizuku.rikka.app/guide/setup/)。未Root设备可用无线调试启动。在FileDoctorC进入「文件 → 我的手机 → Android → data」，点「授权访问Android/data」并在系统弹窗中确认。连接建立后直接在文件列表和目录选择器里浏览、复制、移动、重命名及删除。
+
+设备重启后，使用无线调试启动的Shizuku需要重新启动。目录显示的读写状态以当前设备和Android用户的授权为准。
+
 ## 安装、构建与许可
 
-签名ARM64 APK和SHA-256见[1.2.8+42的GitHub发布页](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/filedoctorc-v1.2.8%2B42)。源码使用Android SDK Platform 37、Build Tools 37.0.0、NDK 28.2.13676358、CMake 3.22.1、JDK 21和Gradle Wrapper。构建、签名与验证入口见维护文档。
+签名ARM64 APK和SHA-256见[1.2.9+43的GitHub发布页](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/filedoctorc-v1.2.9%2B43)。源码使用Android SDK Platform 37、Build Tools 37.0.0、NDK 28.2.13676358、CMake 3.22.1、JDK 21和Gradle Wrapper。构建、签名与验证入口见维护文档。
 
 FileDoctorC 是 ZipXtract 的非官方衍生项目，保留 GPL-3.0-or-later 和第三方声明。感谢 ZipXtract、Liquid-Glass-Android、Haze、7-Zip 及各第三方项目的贡献者。压缩组件的对应源码随仓库提供。
 

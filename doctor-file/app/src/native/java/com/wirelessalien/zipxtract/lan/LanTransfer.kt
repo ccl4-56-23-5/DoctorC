@@ -1,6 +1,7 @@
 package com.wirelessalien.zipxtract.lan
 
 import android.os.SystemClock
+import com.wirelessalien.zipxtract.nativeui.AndroidFolderAccess
 import fi.iki.elonen.NanoHTTPD
 import fi.iki.elonen.NanoHTTPD.Response.Status
 import org.json.JSONException
@@ -204,7 +205,7 @@ internal class LanReceiver(
         val folder = try { session.decision.get(APPROVAL_SECONDS, TimeUnit.SECONDS) }
         catch (_: TimeoutException) { null }
         catch (_: InterruptedException) { null }
-        val writable = folder != null && folder.isDirectory && folder.canWrite() && bytes <= folder.usableSpace
+        val writable = LanDestination.canSave(folder, bytes)
         val accepted = synchronized(lock) {
             if (active !== session) false
             else if (!writable || closed.get()) { active = null; false }
@@ -422,7 +423,7 @@ internal class LanSender(private val endpoint: LanEndpoint, private val fingerpr
                 }
                 return result
             }
-            require(files.size <= LEGACY_MAX_FILES && files.all { it.isFile }) {
+            require(files.size <= LEGACY_MAX_FILES && files.all { AndroidFolderAccess.file(it).isFile }) {
                 "接收设备版本较旧，请更新至 FileDoctorC 后传输文件夹或超过 $LEGACY_MAX_FILES 个文件"
             }
             val manifest = JSONObject()

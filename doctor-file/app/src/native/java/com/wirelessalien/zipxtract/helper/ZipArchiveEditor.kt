@@ -1,6 +1,6 @@
 package com.wirelessalien.zipxtract.helper
 
-import android.system.Os
+import com.wirelessalien.zipxtract.nativeui.AndroidFolderAccess
 import net.lingala.zip4j.ZipFile
 import net.lingala.zip4j.model.FileHeader
 import net.lingala.zip4j.model.ZipParameters
@@ -14,8 +14,10 @@ import java.util.UUID
 internal class ZipArchiveEditor(private val cancelled: () -> Boolean, private val phase: (String) -> Unit) {
     private fun check() = ArchiveSafety.checkCancelled(cancelled)
 
-    fun update(archive: File, password: String?, prefix: String,
+    fun update(source: File, password: String?, prefix: String,
                selected: List<String>, paths: List<String>): List<String> {
+        val archive = AndroidFolderAccess.file(source)
+        val remote = AndroidFolderAccess.remote(archive)
         require(selected.isEmpty() != paths.isEmpty())
         val initial = ArchiveFileState.read(archive)
         val passwordChars = password?.toCharArray()
@@ -27,12 +29,13 @@ internal class ZipArchiveEditor(private val cancelled: () -> Boolean, private va
             val name = ExtractionOutput.normalize(prefix + entry.file.name)
             require(additions.put(name, entry) == null) { "选中的文件中存在同名文件：$name" }
         }
-        val stage = File(archive.parentFile, ".filedoctor-edit-${UUID.randomUUID()}")
-        if (!stage.mkdir()) throw IOException("压缩包所在位置不可写")
+        val stage = if (remote) AndroidFolderAccess.temporaryDirectory()
+            else File(archive.parentFile, ".filedoctor-edit-${UUID.randomUUID()}")
+        if (!stage.isDirectory && !stage.mkdir()) throw IOException("压缩包所在位置不可写")
         val staged = File(stage, archive.name)
         try {
             phase("正在准备压缩包…")
-            archive.inputStream().use { input ->
+            AndroidFolderAccess.input(archive).use { input ->
                 staged.outputStream().use { output ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
@@ -70,14 +73,21 @@ internal class ZipArchiveEditor(private val cancelled: () -> Boolean, private va
                 if (removed.isNotEmpty()) zip.removeFiles(removed.map { before.getValue(it).fileName })
                 for ((name, entry) in additions) {
                     check()
-                    zip.addFile(entry.file, ZipParameters().apply {
+                    val params = ZipParameters().apply {
                         fileNameInZip = name
                         isOverrideExistingFilesInZip = false
                         if (encrypted != null) {
                             isEncryptFiles = true
                             encryptionMethod = EncryptionMethod.AES
                         }
-                    })
+                    }
+                    if (AndroidFolderAccess.remote(entry.file)) {
+                        params.entrySize = entry.size
+                        params.lastModifiedFileTime = entry.modified
+                        AndroidFolderAccess.input(entry.file).use { zip.addStream(it, params) }
+                    } else {
+                        zip.addFile(entry.file, params)
+                    }
                 }
             }
             phase("正在校验压缩包…")
@@ -102,12 +112,42 @@ internal class ZipArchiveEditor(private val cancelled: () -> Boolean, private va
             java.io.RandomAccessFile(staged, "rw").use { it.fd.sync() }
             check()
             if (ArchiveFileState.read(archive) != initial) throw IOException("压缩包已被修改")
-            Os.rename(staged.path, archive.path)
+            if (remote) {
+                val parent = archive.parentFile ?: throw IOException("无法定位压缩包目录")
+                val target = AndroidFolderAccess.child(parent, ".filedoctor-edit-${UUID.randomUUID()}.zip")
+                var owned: ArchiveFileState? = null
+                try {
+                    AndroidFolderAccess.output(target, exclusive = true).use { output ->
+                        owned = ArchiveFileState.read(target)
+                        staged.inputStream().use { input ->
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) {
+                                check()
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                output.write(buffer, 0, count)
+                            }
+                        }
+                        output.fd.sync()
+                    }
+                    if (AndroidFolderAccess.input(target).use(::digest) != expectedHash ||
+                        ArchiveFileState.read(archive) != initial) throw IOException("压缩包校验失败或源文件已变化")
+                    check()
+                    AndroidFolderAccess.move(target, archive, replace = true)
+                } finally {
+                    runCatching {
+                        val current = ArchiveFileState.read(target)
+                        if (current.device == owned?.device && current.inode == owned?.inode) target.delete()
+                    }
+                }
+            } else {
+                AndroidFolderAccess.move(staged, archive, replace = true)
+            }
             if (plan == null) return emptyList()
 
             phase("正在移除压缩包外的原文件…")
             val published = ArchiveFileState.read(archive)
-            if (archive.inputStream().use { ArchiveSafety.digest(it) {} } != expectedHash)
+            if (AndroidFolderAccess.input(archive).use { ArchiveSafety.digest(it) {} } != expectedHash)
                 throw IOException("原路径上的压缩包校验失败，外部文件已保留")
             return plan.deleteVerifiedSources({
                 check()

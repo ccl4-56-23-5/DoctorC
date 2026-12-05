@@ -1,7 +1,5 @@
 package com.wirelessalien.zipxtract.nativeui
 
-import android.system.ErrnoException
-import android.system.Os
 import android.system.OsConstants
 import java.io.File
 import java.io.IOException
@@ -50,17 +48,17 @@ internal object StationFileMove {
         IOException("恢复受阻，临时内容保留在 ${paths.joinToString("、") { it.path }}", cause)
 
     fun prepare(items: List<TransferStation.Item>, destination: File): Request {
-        val directory = destination.canonicalFile
+        val directory = AndroidFolderAccess.file(destination).canonicalFile
         if (!directory.isDirectory || !directory.canWrite()) throw IOException("目标目录不可写")
         val destinationEntry = entry(directory) ?: throw IOException("目标目录已变化")
         val sources = linkedMapOf<File, MutableList<TransferStation.Item>>()
-        for ((source, item) in items.map { File(it.path).canonicalFile to it }.sortedBy { it.first.path.length }) {
+        for ((source, item) in items.map { AndroidFolderAccess.file(it.path).canonicalFile to it }.sortedBy { it.first.path.length }) {
             val root = sources.keys.firstOrNull { contains(it, source) } ?: source
             sources.getOrPut(root) { mutableListOf() }.add(item)
         }
         val duplicateNames = sources.keys.groupingBy { it.name }.eachCount()
         return Request(sources.map { (source, staged) ->
-            val target = File(directory, source.name)
+            val target = AndroidFolderAccess.child(directory, source.name)
             val existing = entry(target)
             val mode = staged.first().identity.mode
             val blocked = when {
@@ -119,9 +117,9 @@ internal object StationFileMove {
         checkSources(root, sourceState)
         checkTarget(root)
         val workspace = workspace(root.target.parentFile!!)
-        val incoming = File(workspace.file, "incoming")
-        val prepared = File(incoming, root.source.name)
-        val previous = File(workspace.file, "previous")
+        val incoming = AndroidFolderAccess.child(workspace.file, "incoming")
+        val prepared = AndroidFolderAccess.child(incoming, root.source.name)
+        val previous = AndroidFolderAccess.child(workspace.file, "previous")
         var sourceWorkspace: Workspace? = null
         var sourceBackup: File? = null
         var sourceSaved = false
@@ -137,16 +135,16 @@ internal object StationFileMove {
             checkSources(root, sourceState)
             checkTarget(root)
             sourceWorkspace = workspace(root.source.parentFile!!)
-            sourceBackup = File(sourceWorkspace.file, "original")
+            sourceBackup = AndroidFolderAccess.child(sourceWorkspace.file, "original")
             if (root.existing != null) {
-                Os.rename(root.target.path, previous.path)
+                AndroidFolderAccess.move(root.target, previous, replace = true)
                 previousSaved = true
                 if (entry(previous) != root.existing) throw IOException("同名项目已变化，未覆盖")
             }
             installed = publish(prepared, root.target)
             checkSources(root, sourceState)
             checkInstalledTarget(root, installed)
-            Os.rename(root.source.path, sourceBackup.path)
+            AndroidFolderAccess.move(root.source, sourceBackup, replace = true)
             sourceSaved = true
             if (entry(sourceBackup) != sourceState) throw IOException("原件在移动期间已变化")
             checkInstalledTarget(root, installed)
@@ -160,7 +158,7 @@ internal object StationFileMove {
                     val current = entry(root.target)
                     if (current != null) {
                         if (current != output) throw IOException("目标已被其他操作改动")
-                        Os.rename(root.target.path, prepared.path)
+                        AndroidFolderAccess.move(root.target, prepared, replace = true)
                     }
                 }
                 if (previousSaved) publish(previous, root.target)
@@ -212,7 +210,7 @@ internal object StationFileMove {
         val placeholder = entry(target) ?: throw IOException("目标路径已变化")
         try {
             if (entry(target) != placeholder) throw IOException("目标路径已变化")
-            Os.rename(source.path, target.path)
+            AndroidFolderAccess.move(source, target, replace = true)
         } catch (error: Exception) {
             if (entry(target) == placeholder) target.delete()
             throw error
@@ -221,7 +219,7 @@ internal object StationFileMove {
     }
 
     private fun workspace(parent: File): Workspace {
-        val file = File(parent, ".FileDoctorC-move-${UUID.randomUUID()}")
+        val file = AndroidFolderAccess.child(parent, ".FileDoctorC-move-${UUID.randomUUID()}")
         if (!file.mkdir()) throw IOException("无法创建移动临时目录")
         return Workspace(file, entry(file) ?: throw IOException("移动临时目录已变化"))
     }
@@ -249,11 +247,7 @@ internal object StationFileMove {
     private fun contains(parent: File, child: File): Boolean =
         parent == child || child.path.startsWith(parent.path + File.separator)
 
-    private fun entry(file: File): Entry? = try {
-        val stat = Os.lstat(file.path)
-        Entry(stat.st_dev, stat.st_ino, stat.st_mode, stat.st_size, file.lastModified())
-    } catch (error: ErrnoException) {
-        if (error.errno != OsConstants.ENOENT) throw error
-        null
+    private fun entry(file: File): Entry? = AndroidFolderAccess.identity(file)?.let {
+        Entry(it.device, it.inode, it.mode, it.size, it.modified)
     }
 }

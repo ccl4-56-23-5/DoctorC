@@ -26,9 +26,11 @@ class FileHandoff(private val context: Context) {
     private val resolver get() = context.contentResolver
     private val authority get() = "${context.packageName}.provider"
 
-    fun outgoing(file: File, preferMediaStore: Boolean = true): Outgoing {
+    fun outgoing(path: File, preferMediaStore: Boolean = true): Outgoing {
+        val file = AndroidFolderAccess.file(path)
         require(file.isFile) { "分享文件不存在" }
-        val uri = (if (preferMediaStore) existingMediaUri(file) else null)
+        val uri = if (AndroidFolderAccess.remote(file)) requireNotNull(AndroidFolderAccess.uri(context, file))
+        else (if (preferMediaStore) existingMediaUri(file) else null)
             ?: FileProvider.getUriForFile(context, authority, file, file.name)
         val mime = fileMimeType(file)
         return Outgoing(uri, file.name, mime)
@@ -102,7 +104,7 @@ class FileHandoff(private val context: Context) {
     }
 
     fun shareIntent(files: List<File>, preferMediaStore: Boolean = true): Intent? {
-        val items = files.filter { it.isFile }.map { outgoing(it, preferMediaStore) }
+        val items = files.map(AndroidFolderAccess::file).filter { it.isFile }.map { outgoing(it, preferMediaStore) }
         if (items.isEmpty()) return null
         return Intent(if (items.size == 1) Intent.ACTION_SEND else Intent.ACTION_SEND_MULTIPLE).apply {
             type = items.map { it.mimeType }.distinct().singleOrNull() ?: "*/*"

@@ -19,6 +19,7 @@ android {
         main {
             java.setSrcDirs(['src/native/java'])
             kotlin.setSrcDirs(['src/native/java'])
+            aidl.setSrcDirs(['src/native/aidl'])
             res.setSrcDirs(['src/native/res'])
             assets.setSrcDirs(['src/main/assets'])
             manifest.srcFile 'src/native/AndroidManifest.xml'
@@ -49,8 +50,8 @@ android {
         applicationId "local.sevenzip.android"
         minSdk 24
         targetSdk 35
-        versionCode 43
-        versionName "1.2.8+42"
+        versionCode 44
+        versionName "1.2.9+43"
         resourceConfigurations += ['en', 'zh-rCN']
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
@@ -78,6 +79,7 @@ android {
         targetCompatibility JavaVersion.VERSION_21
     }
     buildFeatures {
+        aidl true
         viewBinding true
         buildConfig true
     }
@@ -104,6 +106,9 @@ android {
 }
 
 dependencies {
+    implementation 'dev.rikka.shizuku:api:13.1.5'
+    implementation 'dev.rikka.shizuku:provider:13.1.5'
+
     implementation 'androidx.window:window:1.5.1'
     implementation 'org.nanohttpd:nanohttpd:2.3.1'
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
