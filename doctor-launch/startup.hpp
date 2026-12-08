@@ -1,0 +1,85 @@
+#pragma once
+
+#define NOMINMAX
+#include <windows.h>
+#include <string>
+#include <vector>
+
+namespace relay {
+
+inline constexpr wchar_t title[] = L"LaunchDoctorC";
+#ifdef STARTRELAY_TEST
+inline constexpr wchar_t settingsKey[] = L"Software\\StartupRelayFixture";
+#else
+inline constexpr wchar_t settingsKey[] = L"Software\\StartupRelay";
+#endif
+
+enum class Source : DWORD { UserRun, UserFolder, MachineRun, MachineRun32, CommonFolder };
+
+struct Entry {
+    Source source{};
+    std::wstring name;
+    std::wstring command;
+    DWORD type{};
+    bool enabled{true};
+    bool eligible{true};
+    bool targetMissing{};
+};
+
+struct Managed {
+    Entry entry;
+    DWORD id{};
+    DWORD rank{};
+    bool blocked{};
+};
+
+struct Preferences {
+    DWORD delay{30};
+    DWORD gap{3};
+    bool automatic{false};
+};
+
+class Lock {
+public:
+    Lock();
+    ~Lock();
+    explicit operator bool() const { return acquired; }
+    Lock(const Lock&) = delete;
+    Lock& operator=(const Lock&) = delete;
+private:
+    HANDLE handle{};
+    bool acquired{};
+};
+
+std::wstring userSid();
+std::wstring executablePath();
+std::wstring sourceName(Source source);
+std::wstring readSummary();
+bool writeSummary(const std::wstring& summary);
+Preferences preferences();
+bool savePreferences(const Preferences& value);
+std::vector<Entry> discover();
+std::vector<Managed> managedEntries();
+std::vector<Managed> queue();
+std::vector<Managed> scan(bool deferNew, std::vector<DWORD>* skip, unsigned* failures);
+bool sameEntry(const Entry& first, const Entry& second);
+bool takeOver(const Entry& item);
+bool blockStartup(const Entry& item);
+bool setBlocked(const Managed& item, bool blocked);
+bool canBlockStartup(const Entry& item);
+bool canSetWindowsStartup(const Entry& item, bool enabled);
+bool setWindowsStartup(const Entry& item, const Managed* saved, bool enabled);
+bool removeInvalidStartup(const Entry& item);
+bool restore(const Managed& item, bool rememberExclusion);
+bool move(const Managed& item, int direction);
+bool launch(const Managed& item);
+std::wstring savedShortcutPath(DWORD id);
+HICON loadEntryIcon(const Entry& entry, const Managed* managed);
+bool removeLocalState();
+bool ensureTask(DWORD delay);
+bool hasIndependentStartup(const Entry& entry);
+bool removeTask();
+int runQueue();
+int openSettings(HINSTANCE instance, int show, bool test = false);
+
+}
