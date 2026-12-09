@@ -742,14 +742,10 @@ abstract class FileActionActivity : Activity() {
             listing = scope.launch {
                 val (entries, canWrite, message) = withContext(Dispatchers.IO) {
                     val selectedFolder = AndroidFolderAccess.file(folder)
-                    val direct = runCatching {
+                    val listResult = runCatching {
                         AndroidFolderAccess.listForDisplay(selectedFolder) ?: throw java.io.IOException("目录不可读取")
                     }
-                    val remoteListing = direct.isSuccess && AndroidFolderAccess.remote(selectedFolder)
-                    val listResult = direct.recoverCatching { failure ->
-                        if (AndroidFolderAccess.isProtected(folder)) File(folder.path).listFiles() ?: throw failure
-                        else throw failure
-                    }
+                    val remoteListing = listResult.isSuccess && AndroidFolderAccess.remote(selectedFolder)
                     val rows = listResult.getOrNull().orEmpty().mapNotNull { file ->
                         runCatching {
                             val directory = file.isDirectory
@@ -764,7 +760,8 @@ abstract class FileActionActivity : Activity() {
                         }
                     }
                     val ordered = rows.sortedWith(compareBy<PickerEntry> { !it.directory }.thenBy { it.file.name.lowercase(Locale.ROOT) })
-                    val canWrite = runCatching { selectedFolder.isDirectory && selectedFolder.canWrite() }.getOrDefault(false)
+                    val canWrite = listResult.isSuccess &&
+                        runCatching { selectedFolder.isDirectory && selectedFolder.canWrite() }.getOrDefault(false)
                     Triple(ordered, canWrite, listResult.exceptionOrNull()?.message)
                 }
                 if (folder != current || !dialog.dialog.isShowing) return@launch

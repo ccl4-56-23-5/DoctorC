@@ -676,9 +676,7 @@ class SearchActivity : FileActionActivity() {
         }
         val local = directory
         if (selectedSource == null && local != null) {
-            val files = (if (AndroidFolderAccess.isProtected(local)) {
-                runCatching { AndroidFolderAccess.listForDisplay(local) }.getOrNull() ?: local.listFiles()
-            } else local.listFiles()) ?: throw java.io.IOException("目录不可读取")
+            val files = AndroidFolderAccess.listForDisplay(local) ?: throw java.io.IOException("目录不可读取")
             for (file in files) {
                 task.ensureActive()
                 if (includeHidden || !file.name.startsWith('.')) add(file, file.isDirectory)

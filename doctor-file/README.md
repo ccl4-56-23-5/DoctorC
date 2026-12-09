@@ -1,6 +1,6 @@
 # FileDoctorC
 
-FileDoctorC是Android文件管理、压缩解压和设备互传工具。当前版本为**1.2.9+43**，支持Android 7.0及以上的ARM64设备。签名APK支持覆盖安装相同应用ID和签名的版本。
+FileDoctorC是Android文件管理、压缩解压和设备互传工具。当前版本为**1.2.10+45**，支持Android 7.0及以上的ARM64设备。签名APK支持覆盖安装相同应用ID和签名的版本。
 
 ## 文件管理
 
@@ -42,13 +42,13 @@ FileDoctorC是Android文件管理、压缩解压和设备互传工具。当前�
 
 ## Android/data
 
-Android 11及更高版本先安装并启动[Shizuku](https://shizuku.rikka.app/guide/setup/)。未Root设备可用无线调试启动。在FileDoctorC进入「文件 → 我的手机 → Android → data」，点「授权访问Android/data」并在系统弹窗中确认。连接建立后直接在文件列表和目录选择器里浏览、复制、移动、重命名及删除。
+Android 11及更高版本先安装并启动[Shizuku](https://shizuku.rikka.app/guide/setup/)。未Root设备可用无线调试启动。在FileDoctorC进入「文件 → 我的手机 → Android → data」，点「授权访问Android/data」并在Shizuku弹窗中确认。FileDoctorC检测到已有授权时会直接连接。连接建立后可在文件列表和目录选择器中浏览、打开、复制、移动、重命名及删除。
 
 设备重启后，使用无线调试启动的Shizuku需要重新启动。目录显示的读写状态以当前设备和Android用户的授权为准。
 
 ## 安装、构建与许可
 
-签名ARM64 APK和SHA-256见[1.2.9+43的GitHub发布页](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/filedoctorc-v1.2.9%2B43)。源码使用Android SDK Platform 37、Build Tools 37.0.0、NDK 28.2.13676358、CMake 3.22.1、JDK 21和Gradle Wrapper。构建、签名与验证入口见维护文档。
+签名ARM64 APK和SHA-256见[1.2.10+45的GitHub发布页](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/filedoctorc-v1.2.10%2B45)。源码使用Android SDK Platform 37、Build Tools 37.0.0、NDK 28.2.13676358、CMake 3.22.1、JDK 21和Gradle Wrapper。构建、签名与验证入口见维护文档。
 
 FileDoctorC 是 ZipXtract 的非官方衍生项目，保留 GPL-3.0-or-later 和第三方声明。感谢 ZipXtract、Liquid-Glass-Android、Haze、7-Zip 及各第三方项目的贡献者。压缩组件的对应源码随仓库提供。
 

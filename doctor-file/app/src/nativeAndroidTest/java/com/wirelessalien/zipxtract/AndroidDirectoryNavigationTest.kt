@@ -241,6 +241,8 @@ class AndroidDirectoryNavigationTest {
             requestPermission || (AndroidDataAccess.isAvailable() && files.testPackage in rows)
         }
         if (requestPermission) {
+            assertFalse("The Shizuku service must require permission", AndroidDataAccess.isAvailable())
+            assertFalse("Other apps' folders must remain hidden before permission", files.testPackage in visibleRows(scenario))
             tapRow(scenario, authorizationLabel)
             approveShizuku()
         }

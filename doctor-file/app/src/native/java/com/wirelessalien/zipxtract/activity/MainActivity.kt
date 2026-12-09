@@ -839,12 +839,15 @@ class MainActivity:FileActionActivity(){
 
         val protectedData = AndroidFolderAccess.isProtected(folder)
         val authorized = protectedData && AndroidFolderAccess.isAvailable()
-        if (authorized) runCatching {
-            val authorizedFolder = AndroidFolderAccess.file(folder)
-            val listing = AndroidFolderAccess.listForDisplay(authorizedFolder)
-            if (listing != null) {
+        if (authorized) {
+            return runCatching {
+                val authorizedFolder = AndroidFolderAccess.file(folder)
+                val listing = AndroidFolderAccess.listForDisplay(authorizedFolder)
+                    ?: throw java.io.IOException("目录不可读取")
                 val rows = sortFiles(listing.filter(::included)).map { fileItem(it) }
-                return rows.ifEmpty { listOf(Item("这里没有文件", kind = "empty")) } to authorizedFolder.canWrite()
+                rows.ifEmpty { listOf(Item("这里没有文件", kind = "empty")) } to authorizedFolder.canWrite()
+            }.getOrElse {
+                listOf(androidDataAccessRow(AndroidFolderAccess.isAvailable())) to false
             }
         }
 
