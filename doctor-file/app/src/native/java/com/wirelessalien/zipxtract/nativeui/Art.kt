@@ -19,6 +19,7 @@ object Art {
         "music" to R.drawable.art_music,
         "apk" to R.drawable.art_apk,
         "extract" to R.drawable.art_extract,
+        "extractAction" to R.drawable.ic_extract_action,
         "back" to R.drawable.art_back,
         "close" to R.drawable.art_close,
         "search" to R.drawable.art_search,
@@ -42,7 +43,7 @@ object Art {
         "circle" to R.drawable.art_circle,
         "notification" to R.drawable.art_notification
     )
-    private val neutral=setOf("back","close","search","more","sort","newfolder","all","chevron","copy","move","transfer","delete","eye","phone","download","favorite","recent","browse","compress","circle")
+    private val neutral=setOf("back","close","search","more","sort","newfolder","all","chevron","copy","move","transfer","delete","eye","phone","download","favorite","recent","browse","compress","extractAction","circle")
     val keys:Set<String> get()=resources.keys+"rename"
     fun drawable(context:Context,name:String):Drawable {
         val key=when(name){"file"->"document";"zip"->"archive";"folderSolid"->"folder";"tasks"->"recent";else->name}

@@ -50,8 +50,8 @@ android {
         applicationId "local.sevenzip.android"
         minSdk 24
         targetSdk 35
-        versionCode 46
-        versionName "1.2.10+45"
+        versionCode 47
+        versionName "1.2.11+46"
         resourceConfigurations += ['en', 'zh-rCN']
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"

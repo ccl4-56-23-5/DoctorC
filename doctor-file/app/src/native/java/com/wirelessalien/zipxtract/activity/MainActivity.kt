@@ -701,18 +701,18 @@ class MainActivity:FileActionActivity(){
         dockMode=mode;renameIconView=null;dockContent.removeAllViews()
         if(selectionCount()>0){
             if(page==Page.ARCHIVE){
-                addDock("extract","解压所选"){archive?.let { startExtraction(it, archivePassword, selectedEntries.toList()) }}
+                addDock("extractAction","解压所选"){archive?.let { startExtraction(it, archivePassword, selectedEntries.toList()) }}
             }
             else {
                 addDock("archive","压缩"){showCreate(selected.toList())}
                 addDock("copy","复制"){fileOperation("copy")}
-                if (selectedArchives()) addDock("extract", "解压") { showBatchExtraction(selected.toList()) { selected.clear(); refreshSelectionChrome() } }
+                if (selectedArchives()) addDock("extractAction", "解压") { showBatchExtraction(selected.toList()) { selected.clear(); refreshSelectionChrome() } }
                 addDock("rename","重命名"){renameSelection()}
                 addDock("transfer","传输"){showLanSend(selectedFiles())}
                 addDock("more","更多"){selectionMenu()}
             }
         }else if(page==Page.ARCHIVE){
-            addDock("extract","全部解压"){archive?.let { showArchiveActions(it, preview = false) }}
+            addDock("extractAction","全部解压"){archive?.let { showArchiveActions(it, preview = false) }}
             if (archiveEditable) addDock("newfolder", "添加文件") { addArchiveFiles() }
         }
         else {
@@ -736,10 +736,7 @@ class MainActivity:FileActionActivity(){
             ClockRenameIconView(this).apply{setHostResumed(hostResumed)}.also{renameIconView=it}
         }else ImageView(this).apply{
             scaleType=ImageView.ScaleType.FIT_CENTER
-            if (icon == "extract") {
-                setImageResource(R.drawable.ic_extract_action)
-                setColorFilter(colors.text)
-            } else setImageDrawable(Art.drawable(context,when(icon){"archive"->"compress";"folder"->"browse";else->icon}))
+            setImageDrawable(Art.drawable(context,when(icon){"archive"->"compress";"folder"->"browse";else->icon}))
         }
         item.addView(graphic,LinearLayout.LayoutParams(dp(26),dp(26)))
         item.addView(label(text,13f,colors.text,false).apply{gravity=Gravity.CENTER},LinearLayout.LayoutParams(-1,dp(22)))

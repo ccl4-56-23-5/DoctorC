@@ -400,7 +400,7 @@ class SearchActivity : FileActionActivity() {
         addView(actionButtons, FrameLayout.LayoutParams(-1, -1))
         addAction("compress", "压缩") { createArchive(selected.toList()) }
         addAction("copy", "复制") { transfer("copy") }
-        extractAction = addAction("extract", "解压") { showBatchExtraction(selected.toList(), ::clearSelection) }
+        extractAction = addAction("extractAction", "解压") { showBatchExtraction(selected.toList(), ::clearSelection) }
         renameAction = addAction("rename", "重命名") { renameFiles(selectedFiles(), it) }
         addAction("transfer", "传输") { showLanSend(selectedFiles()) }
         addAction("more", "更多") { showSelectionMenu() }
@@ -420,10 +420,7 @@ class SearchActivity : FileActionActivity() {
         }
         val graphic: View = if (icon == "rename") ClockRenameIconView(this).also { renameIcon = it }
             else ImageView(this).apply {
-                if (icon == "extract") {
-                    setImageResource(R.drawable.ic_extract_action)
-                    setColorFilter(colors.text)
-                } else setImageDrawable(Art.drawable(context, icon))
+                setImageDrawable(Art.drawable(context, icon))
             }
         graphic.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         button.addView(graphic, LinearLayout.LayoutParams(dp(24), dp(24)))
