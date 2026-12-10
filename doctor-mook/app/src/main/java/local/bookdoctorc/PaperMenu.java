@@ -57,17 +57,19 @@ final class PaperMenu {
             }
         } : ui.column();
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(ui.dp(18), ui.dp(14), ui.dp(18), ui.dp(16));
+        panel.setPadding(ui.dp(20), ui.dp(16), ui.dp(20), ui.dp(18));
         GradientDrawable paper = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                ui.dark ? new int[]{0xff3d3028, 0xff2d241f} : new int[]{0xfffff8ed, 0xfff6e7d3});
-        paper.setCornerRadius(ui.dp(24));
-        paper.setStroke(ui.dp(1), ui.dark ? 0xff655043 : 0xffe7cfb1);
+                ui.dark ? new int[]{0xff202f42, 0xff162130} : new int[]{0xffffffff, 0xfff4f8fc});
+        paper.setCornerRadius(ui.dp(26));
+        paper.setStroke(ui.dp(1), ui.dark ? 0xff32465e : 0xffd7e2ee);
         panel.setBackground(paper);
+        panel.setElevation(ui.dp(10));
         panel.setFocusableInTouchMode(true);
 
-        View close = glyph(ui, Icon.CLOSE, ui.accent, 17);
+        View close = glyph(ui, Icon.CLOSE, ui.ink, 16);
         close.setContentDescription("关闭菜单");
-        close.setBackground(press(ui, ui.dark ? 0xff4b3c31 : 0xfff2e4d1, 16));
+        close.setBackground(press(ui, ui.dark ? 0xff293b52 : 0xffeef3f9, 14));
+        Transitions.attachPress(close, 0.92f);
         close.setOnClickListener(v -> {
             if (closeMorph != null) closeMorph.accept(null);
             else dialog.dismiss();
@@ -239,20 +241,22 @@ final class PaperMenu {
     private static View row(ShelfUi ui, Icon icon, String label, String detail, boolean primary,
                             boolean danger, boolean checked, Runnable action) {
         LinearLayout line = ui.row();
-        line.setMinimumHeight(ui.dp(detail.isEmpty() ? 48 : 58));
-        line.setPadding(ui.dp(10), ui.dp(7), ui.dp(11), ui.dp(7));
-        int color = danger ? (ui.dark ? 0xffffb6a0 : 0xff983e2d) : ui.accent;
-        int fill = primary ? (ui.dark ? 0xff554332 : 0xfff0ddc0) : Color.TRANSPARENT;
-        line.setBackground(press(ui, fill, 12));
+        line.setMinimumHeight(ui.dp(detail.isEmpty() ? 50 : 60));
+        line.setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8));
+        int color = danger ? (ui.dark ? 0xffff8f8f : 0xffc63d3d) : ui.accent;
+        int fill = primary ? (ui.dark ? 0xff263a52 : 0xffe8f1fb) : Color.TRANSPARENT;
+        line.setBackground(press(ui, fill, 14));
+        Transitions.attachPress(line, 0.975f);
         if (icon != null) {
-            View tile = glyph(ui, icon, color, 19);
-            tile.setBackground(ui.rounded(ui.dark ? 0xff49392f : 0xfff3e6d2, 10));
-            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(ui.dp(34), ui.dp(34));
-            size.rightMargin = ui.dp(10);
+            View tile = glyph(ui, icon, color, 18);
+            int tileBg = danger ? (ui.dark ? 0x33ff6b6b : 0x18c63d3d) : (ui.dark ? 0xff283b52 : 0xffeef4fb);
+            tile.setBackground(ui.rounded(tileBg, 11));
+            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(ui.dp(36), ui.dp(36));
+            size.rightMargin = ui.dp(12);
             line.addView(tile, size);
         }
         LinearLayout words = ui.column();
-        TextView name = ui.text(label, 16, danger ? color : ui.ink, true);
+        TextView name = ui.text(label, 15, danger ? color : ui.ink, true);
         words.addView(name);
         if (!detail.isEmpty()) words.addView(ui.text(detail, 12, ui.secondary, false));
         line.addView(words, new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
@@ -270,7 +274,7 @@ final class PaperMenu {
     }
 
     static RippleDrawable press(ShelfUi ui, int color, int radius) {
-        return new RippleDrawable(ColorStateList.valueOf(ui.dark ? 0x40dbba84 : 0x28805137),
+        return new RippleDrawable(ColorStateList.valueOf(ui.dark ? 0x3393c5fd : 0x1e2a537d),
                 ui.rounded(color, radius), ui.rounded(Color.WHITE, radius));
     }
 

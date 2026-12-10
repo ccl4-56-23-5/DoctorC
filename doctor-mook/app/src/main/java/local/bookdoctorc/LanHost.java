@@ -48,7 +48,9 @@ final class LanHost implements AutoCloseable {
         while (!listener.isClosed()) {
             try {
                 SSLSocket socket = (SSLSocket) listener.accept();
-                if (!LanDiscovery.isDirect(app, socket.getInetAddress())) {
+                if (!LanDiscovery.isDirect(app, socket.getInetAddress(), socket.getLocalAddress())) {
+                    android.util.Log.w("MookLan", "Rejected non-direct peer " + socket.getInetAddress()
+                            + " on local " + socket.getLocalAddress());
                     closeSocket(socket);
                     continue;
                 }
@@ -89,16 +91,15 @@ final class LanHost implements AutoCloseable {
                 }
                 out.flush();
             } catch (IOException | GeneralSecurityException | RuntimeException failure) {
+                android.util.Log.w("MookLan", "LAN request failed", failure);
                 if (!reply.started) {
                     int status = failure instanceof LanWire.RemoteError error ? error.status : LanWire.FAILED;
                     out.writeByte(status);
                     out.flush();
                 }
-                if (failure instanceof RuntimeException)
-                    android.util.Log.w("MookLan", "Cannot read shared source", failure);
             }
         } catch (IOException unavailable) {
-            android.util.Log.d("MookLan", "Peer disconnected");
+            android.util.Log.w("MookLan", "LAN peer connection/handshake failed", unavailable);
         } finally {
             sockets.remove(socket);
         }
@@ -112,7 +113,10 @@ final class LanHost implements AutoCloseable {
         String name = LanShare.cleanName(LanWire.text(in, 256));
         byte[] key = LanWire.readBytes(in, 512);
         byte[] signature = LanWire.readBytes(in, 160);
-        if (!LanIdentity.verify(id, token, key, signature)) throw new LanWire.RemoteError(LanWire.AUTH);
+        if (!LanIdentity.verify(id, token, key, signature)) {
+            out.writeByte(LanWire.AUTH);
+            return;
+        }
         try {
             sharing.accept(code, new LanShare.Peer(id, name, token));
         } catch (IOException failure) {

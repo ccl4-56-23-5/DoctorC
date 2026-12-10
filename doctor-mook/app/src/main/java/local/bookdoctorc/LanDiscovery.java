@@ -11,21 +11,31 @@ import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
+
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.InterfaceAddress;
+import java.net.NetworkInterface;
+import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 final class LanDiscovery implements AutoCloseable {
+    private static final String TAG = "MookLan";
     private static final String TYPE = "_mookdoctor._tcp.";
     private final Context app;
     private final LanShare share;
     private final NsdManager nsd;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ArrayDeque<NsdServiceInfo> waiting = new ArrayDeque<>();
-    private final List<String> announced = new ArrayList<>();
+    private final Map<String, Object> callbacks = new HashMap<>();
     private WifiManager.MulticastLock multicast;
     private boolean closed, registered, advertising, scanning, resolving;
 
@@ -55,6 +65,7 @@ final class LanDiscovery implements AutoCloseable {
             nsd.discoverServices(TYPE, NsdManager.PROTOCOL_DNS_SD, discovery);
             scanning = true;
         } catch (RuntimeException failure) {
+            Log.w(TAG, "Unable to start NSD", failure);
             share.discoveryWarning("无法启用局域网发现，请检查 Wi-Fi 或系统权限");
         }
     }
@@ -90,22 +101,70 @@ final class LanDiscovery implements AutoCloseable {
         @Override public void onStopDiscoveryFailed(String type, int code) { }
         @Override public void onServiceFound(NsdServiceInfo service) {
             main.post(() -> {
+                if (closed) return;
                 String name = service.getServiceName();
-                if (closed || announced.contains(name)) return;
-                announced.add(name);
-                waiting.addLast(service);
-                resolveNext();
+                if (name == null || name.isBlank()) return;
+                if (Build.VERSION.SDK_INT >= 34) {
+                    trackServiceApi34(name, service);
+                } else {
+                    waiting.removeIf(existing -> name.equals(existing.getServiceName()));
+                    waiting.addLast(service);
+                    resolveNext();
+                }
             });
         }
         @Override public void onServiceLost(NsdServiceInfo service) {
             main.post(() -> {
                 String name = service.getServiceName();
-                announced.remove(name);
-                waiting.removeIf(info -> info.getServiceName().equals(name));
+                if (name == null) return;
+                if (Build.VERSION.SDK_INT >= 34) {
+                    untrackServiceApi34(name);
+                }
+                waiting.removeIf(info -> name.equals(info.getServiceName()));
                 if (!closed) share.lost(name);
             });
         }
     };
+
+    private void trackServiceApi34(String name, NsdServiceInfo service) {
+        if (Build.VERSION.SDK_INT < 34) return;
+        if (callbacks.containsKey(name)) return;
+        NsdManager.ServiceInfoCallback callback = new NsdManager.ServiceInfoCallback() {
+            @Override public void onServiceInfoCallbackRegistrationFailed(int errorCode) {
+                main.post(() -> callbacks.remove(name, this));
+            }
+            @Override public void onServiceUpdated(NsdServiceInfo info) {
+                main.post(() -> {
+                    if (!closed && callbacks.get(name) == this) deliver(info);
+                });
+            }
+            @Override public void onServiceLost() {
+                main.post(() -> {
+                    if (callbacks.get(name) == this) {
+                        untrackServiceApi34(name);
+                        if (!closed) share.lost(name);
+                    }
+                });
+            }
+            @Override public void onServiceInfoCallbackUnregistered() { }
+        };
+        callbacks.put(name, callback);
+        try {
+            nsd.registerServiceInfoCallback(service, main::post, callback);
+        } catch (RuntimeException failure) {
+            callbacks.remove(name, callback);
+            Log.w(TAG, "registerServiceInfoCallback failed for " + name, failure);
+        }
+    }
+
+    private void untrackServiceApi34(String name) {
+        if (Build.VERSION.SDK_INT < 34) return;
+        Object raw = callbacks.remove(name);
+        if (raw instanceof NsdManager.ServiceInfoCallback callback) {
+            try { nsd.unregisterServiceInfoCallback(callback); }
+            catch (IllegalArgumentException ignored) { }
+        }
+    }
 
     @SuppressWarnings("deprecation")
     private void resolveNext() {
@@ -117,21 +176,19 @@ final class LanDiscovery implements AutoCloseable {
                 @Override public void onResolveFailed(NsdServiceInfo service, int code) {
                     main.post(() -> {
                         resolving = false;
-                        announced.remove(advertised.getServiceName());
                         resolveNext();
                     });
                 }
                 @Override public void onServiceResolved(NsdServiceInfo service) {
                     main.post(() -> {
                         resolving = false;
-                        if (!closed && announced.contains(advertised.getServiceName())) deliver(service);
+                        if (!closed) deliver(service);
                         resolveNext();
                     });
                 }
             });
         } catch (RuntimeException unavailable) {
             resolving = false;
-            announced.remove(advertised.getServiceName());
             main.post(this::resolveNext);
         }
     }
@@ -145,29 +202,61 @@ final class LanDiscovery implements AutoCloseable {
         byte[] rawName = service.getAttributes().get("name");
         String name = rawName == null ? "" : new String(rawName, StandardCharsets.UTF_8);
         List<InetAddress> addresses = Build.VERSION.SDK_INT >= 34 ? service.getHostAddresses()
-                : java.util.Collections.singletonList(service.getHost());
+                : Collections.singletonList(service.getHost());
         List<InetSocketAddress> routes = new ArrayList<>();
-        for (InetAddress address : addresses) {
-            if (address != null && isDirect(app, address)) routes.add(new InetSocketAddress(address, service.getPort()));
+        for (InetAddress address : LanSubnet.prioritize(addresses)) {
+            if (isDirect(app, address, null)) routes.add(new InetSocketAddress(address, service.getPort()));
         }
-        if (!routes.isEmpty()) share.found(new LanShare.Endpoint(service.getServiceName(), id,
-                LanShare.cleanName(name), List.copyOf(routes)));
+        if (!routes.isEmpty()) {
+            share.found(new LanShare.Endpoint(service.getServiceName(), id,
+                    LanShare.cleanName(name), List.copyOf(routes)));
+        }
     }
 
     /** Prevent connecting to routed internet hosts or accepting an incoming connection from one. */
     static boolean isDirect(Context context, InetAddress peer) {
-        if (peer.isLoopbackAddress() || peer.isAnyLocalAddress() || peer.isMulticastAddress()) return false;
+        return isDirect(context, peer, null);
+    }
+
+    static boolean isDirect(Context context, InetAddress peer, InetAddress localBind) {
+        if (!LanSubnet.isEligiblePeer(peer)) return false;
         ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
-        if (cm == null) return false;
-        for (Network network : cm.getAllNetworks()) {
-            NetworkCapabilities caps = cm.getNetworkCapabilities(network);
-            if (caps == null || !(caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-                    || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) continue;
-            LinkProperties link = cm.getLinkProperties(network);
-            if (link == null) continue;
-            if (link.getLinkAddresses().stream().anyMatch(address ->
-                    LanSubnet.contains(address.getAddress(), address.getPrefixLength(), peer)))
-                return true;
+        if (cm != null) {
+            for (Network network : cm.getAllNetworks()) {
+                NetworkCapabilities caps = cm.getNetworkCapabilities(network);
+                if (caps == null || !(caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                        || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) continue;
+                LinkProperties link = cm.getLinkProperties(network);
+                if (link == null) continue;
+                if (link.getLinkAddresses().stream().anyMatch(address ->
+                        (localBind == null || localBind.equals(address.getAddress()))
+                                && LanSubnet.contains(address.getAddress(), address.getPrefixLength(), peer))) {
+                    return true;
+                }
+            }
+        }
+        // Fallback for local hotspot / AP / tethering interfaces not exposed in ConnectivityManager.getAllNetworks().
+        return matchesLocalLanInterface(peer, localBind);
+    }
+
+    static boolean matchesLocalLanInterface(InetAddress peer, InetAddress localBind) {
+        try {
+            Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
+            if (interfaces == null) return false;
+            while (interfaces.hasMoreElements()) {
+                NetworkInterface iface = interfaces.nextElement();
+                if (!iface.isUp() || iface.isLoopback() || iface.isPointToPoint() || iface.isVirtual()) continue;
+                if (!LanSubnet.isAllowedInterfaceName(iface.getName())) continue;
+                for (InterfaceAddress addr : iface.getInterfaceAddresses()) {
+                    InetAddress local = addr.getAddress();
+                    short prefix = addr.getNetworkPrefixLength();
+                    if (local == null || prefix <= 0) continue;
+                    if (localBind != null && !localBind.equals(local)) continue;
+                    if (LanSubnet.contains(local, prefix, peer)) return true;
+                }
+            }
+        } catch (SocketException ignored) {
+            return false;
         }
         return false;
     }
@@ -188,10 +277,18 @@ final class LanDiscovery implements AutoCloseable {
 
     @Override public void close() {
         closed = true;
+        if (Build.VERSION.SDK_INT >= 34) {
+            for (Object raw : new ArrayList<>(callbacks.values())) {
+                if (raw instanceof NsdManager.ServiceInfoCallback callback) {
+                    try { nsd.unregisterServiceInfoCallback(callback); }
+                    catch (IllegalArgumentException ignored) { }
+                }
+            }
+            callbacks.clear();
+        }
         stopAdvertising();
         stopScanning();
         waiting.clear();
-        announced.clear();
         if (multicast != null && multicast.isHeld()) multicast.release();
     }
 }

@@ -48,9 +48,9 @@ final class BookShelfHome {
         DesignHome.header(activity, ui, colors, root, "我的书架", true, "搜索图书", activity::searchHomeBooks);
 
         boolean wide = TabletLayout.wide(ui);
-        FrameLayout hero = DesignHome.hero(ui, R.drawable.mook_books_hero, wide ? 160 : 195, .66f, 0xe017263c, 14);
-        LinearLayout copy = DesignHome.heroText(ui, hero, wide ? 34 : 17);
-        copy.addView(ui.text("书架 · 共 " + library.bookCount() + " 本书", 12, 0xffe0eaf6, false));
+        FrameLayout hero = DesignHome.hero(ui, R.drawable.mook_books_hero, wide ? 166 : 200, .66f, 0xe4132033, 20);
+        LinearLayout copy = DesignHome.heroText(ui, hero, wide ? 34 : 20);
+        copy.addView(ui.text("书架 · 共 " + library.bookCount() + " 本书", 12, 0xffd7e5f5, true));
         LocalDate today = LocalDate.now();
         long minutes = library.dailyTotals(today.toString(), today.plusDays(1).toString(), false)
                 .getOrDefault(today.toString(), 0L) / 60_000;
@@ -63,7 +63,7 @@ final class BookShelfHome {
         title.setText(decorated);
         copy.addView(title);
         ui.spacer(copy, 9);
-        TextView recent = DesignHome.action(ui, "最近阅读  ›", 0xff354b66, 0xfff6f1ea, 8, this::showRecent);
+        TextView recent = DesignHome.action(ui, "最近阅读  ›", 0xff1e3550, 0xfff8fbff, 20, this::showRecent);
         copy.addView(recent, new LinearLayout.LayoutParams(ShelfUi.WRAP, ShelfUi.WRAP));
         root.addView(hero);
 
@@ -147,16 +147,13 @@ final class BookShelfHome {
         for (Library.Box box : boxes) {
             boolean current = box.id() == selected.id();
             TextView chip = DesignHome.action(ui, box.name(), current ? colors.accent() : colors.ink(),
-                    current ? colors.selected() : colors.paper(), 16, v -> {
+                    current ? colors.selected() : colors.paper(), 20, v -> {
                         if (selected.id() == box.id()) return;
                         selected = box;
                         limit = PAGE_SIZE;
                         activity.settings().edit().putLong("home_category", box.id()).apply();
-                        contents.animate().cancel();
                         draw();
-                        contents.setAlpha(.55f);
-                        contents.animate().alpha(1).setDuration(Transitions.atRate(180))
-                                .setInterpolator(Transitions.EASE);
+                        Transitions.settle(contents, ui.dp(8));
                     });
             chip.setSelected(current);
             chip.setOnLongClickListener(view -> { activity.homeCategoryMenu(box, view); return true; });
@@ -236,6 +233,11 @@ final class BookShelfHome {
         words.addView(meta);
         card.setOnClickListener(v -> activity.readHomeBook(book, cover));
         card.setOnLongClickListener(v -> { activity.homeBookMenu(book, cover); return true; });
+        if (row) {
+            card.setPadding(ui.dp(10), ui.dp(8), ui.dp(10), ui.dp(8));
+            card.setBackground(DesignHome.surface(ui, colors.paper(), colors.rule(), 14));
+            Transitions.attachPress(card, 0.98f);
+        }
         return card;
     }
 

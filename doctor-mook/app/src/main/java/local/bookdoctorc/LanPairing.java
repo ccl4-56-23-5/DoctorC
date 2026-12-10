@@ -31,28 +31,35 @@ final class LanPairing {
         JPAKEParticipant agreement = new JPAKEParticipant(local, code.toCharArray(), JPAKEPrimeOrderGroups.NIST_3072);
         try {
             JPAKERound1Payload one = agreement.createRound1PayloadToSend();
+            out.writeByte(LanWire.OK);
             number(out, one.getGx1());
             number(out, one.getGx2());
             proof(out, one.getKnowledgeProofForX1());
             proof(out, one.getKnowledgeProofForX2());
             out.flush();
+            LanWire.requireOk(in);
             agreement.validateRound1PayloadReceived(new JPAKERound1Payload(peer, number(in), number(in),
                     proof(in), proof(in)));
 
             JPAKERound2Payload two = agreement.createRound2PayloadToSend();
+            out.writeByte(LanWire.OK);
             number(out, two.getA());
             proof(out, two.getKnowledgeProofForX2s());
             out.flush();
+            LanWire.requireOk(in);
             agreement.validateRound2PayloadReceived(new JPAKERound2Payload(peer, number(in), proof(in)));
 
             BigInteger material = agreement.calculateKeyingMaterial();
-            number(out, agreement.createRound3PayloadToSend(material).getMacTag());
+            BigInteger mac = agreement.createRound3PayloadToSend(material).getMacTag();
+            out.writeByte(LanWire.OK);
+            number(out, mac);
             out.flush();
+            LanWire.requireOk(in);
             agreement.validateRound3PayloadReceived(new JPAKERound3Payload(peer, number(in)), material);
 
             // A distinct application key stays on the two paired devices.
             byte[] secret = material.toByteArray();
-            byte[] context = ("Mook LAN v1 " + (host ? local + peer : peer + local)).getBytes(StandardCharsets.UTF_8);
+            byte[] context = ("Mook LAN v2 " + (host ? local + peer : peer + local)).getBytes(StandardCharsets.UTF_8);
             byte[] input = Arrays.copyOf(secret, secret.length + context.length);
             System.arraycopy(context, 0, input, secret.length, context.length);
             byte[] token = LanWire.sha256(input);

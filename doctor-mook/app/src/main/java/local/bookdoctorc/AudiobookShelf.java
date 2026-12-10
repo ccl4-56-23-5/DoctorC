@@ -52,8 +52,8 @@ final class AudiobookShelf {
         boolean wide = TabletLayout.wide(ui);
         DesignHome.header(activity, ui, colors, root, "播客", false, "搜索播客", this::search);
 
-        FrameLayout spotlight = DesignHome.hero(ui, R.drawable.mook_podcast_hero, wide ? 218 : 238, .65f, 0xee2d1c2a, 15);
-        LinearLayout copy = DesignHome.heroText(ui, spotlight, wide ? 38 : 16);
+        FrameLayout spotlight = DesignHome.hero(ui, R.drawable.mook_podcast_hero, wide ? 220 : 238, .65f, 0xee271726, 20);
+        LinearLayout copy = DesignHome.heroText(ui, spotlight, wide ? 38 : 20);
         title = ui.text("暂无播放记录", wide ? 41 : 28, 0xfffff1e9, true);
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
@@ -182,8 +182,10 @@ final class AudiobookShelf {
             Series group = series.get(index);
             boolean active = group == selected;
             LinearLayout station = ui.row();
-            station.setPadding(ui.dp(5), ui.dp(5), ui.dp(6), ui.dp(5));
-            station.setBackground(DesignHome.surface(ui, active ? colors.selected() : 0, 0, 9));
+            station.setPadding(ui.dp(7), ui.dp(7), ui.dp(8), ui.dp(7));
+            station.setBackground(DesignHome.surface(ui, active ? colors.selected() : colors.paper(),
+                    active ? colors.accent() : colors.rule(), 14));
+            Transitions.attachPress(station, 0.96f);
             ImageView photo = new ImageView(activity);
             photo.setImageResource(STATIONS[index % STATIONS.length]);
             photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -205,8 +207,7 @@ final class AudiobookShelf {
                 visibleEpisodes = PAGE_SIZE;
                 activity.settings().edit().putString("home_podcast_series", group.id()).apply();
                 drawLists();
-                episodes.setAlpha(.55f);
-                episodes.animate().alpha(1).setDuration(Transitions.atRate(180)).setInterpolator(Transitions.EASE);
+                Transitions.settle(episodes, ui.dp(8));
                 if (!wide) stations.getChildAt(series.indexOf(group)).requestFocus();
             });
             LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(wide ? ShelfUi.MATCH : ui.dp(112), ShelfUi.WRAP);
@@ -241,9 +242,10 @@ final class AudiobookShelf {
 
     private void addEpisode(LinearLayout parent, LibraryItem item, boolean observe) {
         LinearLayout row = ui.row();
-        row.setPadding(ui.dp(6), ui.dp(6), ui.dp(4), ui.dp(6));
-        row.setMinimumHeight(ui.dp(52));
-        row.setBackground(DesignHome.surface(ui, 0, 0, 5));
+        row.setPadding(ui.dp(8), ui.dp(8), ui.dp(6), ui.dp(8));
+        row.setMinimumHeight(ui.dp(56));
+        row.setBackground(DesignHome.surface(ui, 0, 0, 12));
+        Transitions.attachPress(row, 0.98f);
         TextView play = ui.text("▶", 10, colors.accent(), true);
         play.setBackground(ui.rounded(colors.selected(), 20));
         play.setGravity(Gravity.CENTER);

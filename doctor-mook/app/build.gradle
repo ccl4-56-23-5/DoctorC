@@ -13,8 +13,8 @@ android {
         applicationId 'local.bookdoctorc'
         minSdk 26
         targetSdk 37
-        versionCode 35
-        versionName '1.0.26+35'
+        versionCode 36
+        versionName '1.0.27+36'
     }
     compileOptions {
         coreLibraryDesugaringEnabled true

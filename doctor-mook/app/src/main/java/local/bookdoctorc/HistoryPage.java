@@ -22,8 +22,8 @@ import java.util.Objects;
 import java.util.function.BiConsumer;
 
 final class HistoryPage {
-    private static final int[] DAY_COLORS = {0xfff0e4d6, 0xffeed0b1, 0xffd8a278, 0xffb6754e, 0xff77462f};
-    private static final int[] NIGHT_COLORS = {0xff45372e, 0xff5f4335, 0xff86553c, 0xffb97952, 0xffe1aa7d};
+    private static final int[] DAY_COLORS = {0xffe9f0f7, 0xffcfe0f2, 0xff9ec0e4, 0xff6295ca, 0xff2a537d};
+    private static final int[] NIGHT_COLORS = {0xff223144, 0xff2c4460, 0xff3b5f86, 0xff5a89bd, 0xff93c5fd};
     private static final int[] LISTEN_DAY = {0xffe8edfb, 0xffcdd6f7, 0xffa4b2e6, 0xff7284cb, 0xff47599e};
     private static final int[] LISTEN_NIGHT = {0xff303952, 0xff3f4d77, 0xff5365a0, 0xff7c90d2, 0xffb6c4f9};
     private static final int[] MUSIC_DAY = {0xffedf1f5, 0xffd9e3ed, 0xffaec3d8, 0xff7699b9, 0xff37618a};
@@ -79,13 +79,20 @@ final class HistoryPage {
         musicFace = new Face(ModuleTabs.MUSIC);
         LinearLayout header = ui.row();
         header.setGravity(Gravity.CENTER_VERTICAL);
-        pageTitle = heading("", 24, ui.ink);
-        header.addView(pageTitle, new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
+        LinearLayout titleCol = ui.column();
+        TextView brand = ui.text("STATS", 11, ui.accent, true);
+        brand.setLetterSpacing(.18f);
+        titleCol.addView(brand);
+        pageTitle = heading("", TabletLayout.wide(ui) ? 32 : 28, ui.ink);
+        titleCol.addView(pageTitle);
+        header.addView(titleCol, new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
         change = MusicPage.iconButton(ui, ui.ink);
         change.setImageResource(R.drawable.history_switch);
+        change.setBackground(DesignHome.surface(ui, ui.paper, ui.rule, 14));
+        Transitions.attachPress(change, 0.93f);
         change.setVisibility(tabs.modules().length > 1 ? View.VISIBLE : View.GONE);
         change.setOnClickListener(view -> cycle());
-        header.addView(change, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
+        header.addView(change, new LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)));
         root.addView(header);
         ui.spacer(root, 13);
         area = new FrameLayout(ui.context);
@@ -206,7 +213,8 @@ final class HistoryPage {
 
     private LinearLayout card() {
         LinearLayout card = ui.column();
-        card.setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(12));
+        card.setPadding(ui.dp(15), ui.dp(14), ui.dp(15), ui.dp(15));
+        card.setElevation(ui.dark ? 0 : ui.dp(2));
         return card;
     }
 
@@ -269,8 +277,8 @@ final class HistoryPage {
         }
 
         private void face(LinearLayout card) {
-            var paper = ui.rounded(listening || isMusic ? palette().card() : ui.dark ? 0xff382c25 : 0xfffff6ea, 16);
-            paper.setStroke(ui.dp(1), listening || isMusic ? palette().border() : ui.dark ? 0xff504034 : 0xffead9c6);
+            var paper = ui.rounded(listening || isMusic ? palette().card() : ui.paper, 20);
+            paper.setStroke(ui.dp(1), listening || isMusic ? palette().border() : ui.rule);
             card.setBackground(paper);
         }
 

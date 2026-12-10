@@ -58,13 +58,47 @@ final class ShelfUi {
     }
 
     TextView action(String value, Runnable onClick) {
-        TextView label = text(value, 15, accent, true);
+        TextView label = text(value, 14, accent, true);
         label.setGravity(Gravity.CENTER);
-        label.setMinHeight(dp(48));
+        label.setMinHeight(dp(44));
         label.setMinWidth(dp(44));
-        label.setPadding(dp(10), 0, dp(10), 0);
+        label.setPadding(dp(12), 0, dp(12), 0);
+        label.setBackground(PaperMenu.press(this, Color.TRANSPARENT, 12));
+        Transitions.attachPress(label, 0.95f);
         label.setOnClickListener(v -> onClick.run());
         return label;
+    }
+
+    GradientDrawable cardSurface(int radius) {
+        GradientDrawable shape = rounded(paper, radius);
+        shape.setStroke(dp(1), rule);
+        return shape;
+    }
+
+    GradientDrawable pillSurface(int fill, int stroke, int radius) {
+        GradientDrawable shape = rounded(fill, radius);
+        if (stroke != 0) shape.setStroke(dp(1), stroke);
+        return shape;
+    }
+
+    TextView pillButton(String value, boolean primary, Runnable onClick) {
+        int bg = primary ? accent : (dark ? 0xff23344a : 0xffe8f0f9);
+        int fg = primary ? (dark ? 0xff0d1724 : Color.WHITE) : accent;
+        TextView button = text(value, 14, fg, true);
+        button.setGravity(Gravity.CENTER);
+        button.setMinHeight(dp(44));
+        button.setPadding(dp(18), dp(8), dp(18), dp(8));
+        button.setBackground(DesignHome.surface(this, bg, primary ? 0 : rule, 14));
+        Transitions.attachPress(button, 0.95f);
+        button.setOnClickListener(v -> onClick.run());
+        return button;
+    }
+
+    View statusDot(int color, int sizeDp) {
+        View dot = new View(context);
+        dot.setBackground(rounded(color, sizeDp));
+        dot.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
+        return dot;
     }
 
     TextView back(Runnable onClick) {
@@ -233,6 +267,7 @@ final class ShelfUi {
 
     View bookCover(Library.Book book, File cover, java.util.function.Consumer<View> onClick, java.util.function.Consumer<View> onLongClick) {
         FrameLayout board = (FrameLayout) coverPreview(book, cover);
+        Transitions.attachPress(board, 0.96f);
         board.setOnClickListener(onClick::accept);
         board.setOnLongClickListener(v -> { onLongClick.accept(v); return true; });
         return board;
@@ -293,10 +328,10 @@ final class ShelfUi {
     TextView sharedBadge(FrameLayout parent) {
         TextView badge = text("共享", 9, Color.WHITE, true);
         badge.setSingleLine(true);
-        badge.setPadding(dp(3), dp(1), dp(3), dp(1));
-        badge.setBackground(rounded(0xf22f506a, 4));
+        badge.setPadding(dp(5), dp(2), dp(5), dp(2));
+        badge.setBackground(pillSurface(0xd819314a, 0x44ffffff, 6));
         FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP | Gravity.LEFT);
-        position.setMargins(dp(2), dp(2), 0, 0);
+        position.setMargins(dp(4), dp(4), 0, 0);
         parent.addView(badge, position);
         return badge;
     }

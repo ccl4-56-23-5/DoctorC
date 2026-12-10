@@ -10,7 +10,7 @@ import java.security.NoSuchAlgorithmException;
 /** Framing shared by both ends of the local TLS connection. */
 final class LanWire {
     static final int MAGIC = 0x4d4f4f4b;
-    static final int VERSION = 1;
+    static final int VERSION = 2;
     static final int PAIR = 1, CATALOG = 2, AUDIO = 3, BOOK_INDEX = 4, BOOK_PAGE = 5, BOOK_ASSET = 6, FORGET = 7;
     static final int OK = 0, AUTH = 1, MISSING = 2, FAILED = 3, BAD_RANGE = 4;
     static final int TEXT_LIMIT = 64 * 1024;
@@ -95,7 +95,7 @@ final class LanWire {
 
         RemoteError(int status) {
             super(switch (status) {
-                case AUTH -> "配对码已失效、输入错误，或对方已解除绑定";
+                case AUTH -> "配对码已过期、输入错误，或对方已解除绑定";
                 case MISSING -> "对方已停止分享，或资源已移除";
                 case BAD_RANGE -> "已超出音频可播放范围";
                 default -> "设备无法读取这项资源";

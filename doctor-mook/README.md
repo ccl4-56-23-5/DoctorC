@@ -1,12 +1,12 @@
 # MookDoctorC
 
-MookDoctorC是Android TXT／EPUB阅读器、CLM 2播客和音乐播放器，支持同一局域网内的资源共享。包名为`local.bookdoctorc`，当前版本为1.0.26+35，版本码为35，支持Android 8.0（API 26）及以上。
+MookDoctorC是Android TXT／EPUB阅读器、CLM 2播客和音乐播放器，支持同一局域网内的资源共享。包名为`local.bookdoctorc`，当前版本为1.0.27+36，版本码为36，支持Android 8.0（API 26）及以上。
 
 [维护文档](维护文档.md) · [设定记录](设定记录.md) · [FileDoctorC 迁移接口](FileDoctorC迁移接口.md)
 
 ## 安装与升级
 
-Android使用`MookDoctorC-1.0.26+35.apk`安装。Windows的CLM Studio 0.2.1+5可从上一正式发行获取。从旧版MookDoctorC或兼容的BookDoctorC升级时，直接打开APK并确认覆盖安装。新版沿用原包名和签名，保留应用数据。若文件授权失效，从「我的」重新授权原目录。换机请使用模块迁移。
+Android使用`MookDoctorC-1.0.27+36.apk`安装。Windows的CLM Studio 0.2.1+5可从上一正式发行获取。从旧版MookDoctorC或兼容的BookDoctorC升级时，直接打开APK并确认覆盖安装。新版沿用原包名和签名，保留应用数据。若文件授权失效，从「我的」重新授权原目录。换机请使用模块迁移。
 
 新版书架和播客按 HTML 原型落地，启动图标换为 Q 版立体书本。底栏把图标与文字作为一组居中，选中框随切页滑动，两者同时变色。
 

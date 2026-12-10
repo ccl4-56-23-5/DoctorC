@@ -192,6 +192,11 @@ final class LanShare {
         return code == null || code.expires() <= SystemClock.elapsedRealtime() ? null : code;
     }
 
+    synchronized long codeRemainingMs() {
+        Code current = currentCode();
+        return current == null ? 0L : Math.max(0L, current.expires() - SystemClock.elapsedRealtime());
+    }
+
     void newCode() {
         if (!running) return;
         synchronized (this) {
@@ -289,6 +294,8 @@ final class LanShare {
                     if (!running) throw new IOException("局域网共享已关闭");
                     save(new Peer(endpoint.id(), cleanName(confirmedName), token));
                 }
+            } catch (java.io.EOFException interrupted) {
+                problem = new IOException("配对未完成，连接已中断或配对码已失效", interrupted);
             } catch (IOException | GeneralSecurityException failure) {
                 problem = failure;
             }

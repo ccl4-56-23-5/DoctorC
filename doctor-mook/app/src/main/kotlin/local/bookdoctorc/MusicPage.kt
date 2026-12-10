@@ -57,12 +57,17 @@ internal class MusicPage(
         val header = ui.row()
         header.gravity = Gravity.CENTER_VERTICAL
         val heading = ui.column()
-        heading.addView(ui.text("曲库", 12, colors.muted(), false))
-        heading.addView(ui.text("音乐", 30, colors.ink(), true))
+        val brand = ui.text("MUSIC", 11, colors.accent(), true)
+        brand.letterSpacing = .18f
+        heading.addView(brand)
+        heading.addView(ui.text("音乐", if (TabletLayout.wide(ui)) 34 else 31, colors.ink(), true))
         header.addView(heading, LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1f))
-        header.addView(PaperMenu.searchButton(ui, "搜索曲目") { search(it) }, LinearLayout.LayoutParams(ui.px(48), ui.px(48)))
+        val searchBtn = PaperMenu.searchButton(ui, "搜索曲目") { search(it) }
+        searchBtn.background = DesignHome.surface(ui, colors.card(), colors.border(), 14)
+        Transitions.attachPress(searchBtn, 0.93f)
+        header.addView(searchBtn, LinearLayout.LayoutParams(ui.px(42), ui.px(42)))
         content.addView(header)
-        ui.spacer(content, 12)
+        ui.spacer(content, 14)
         val wide = TabletLayout.wide(ui)
         val library = if (wide) ui.column() else content
         val tracks = if (wide) ui.column() else content
@@ -114,12 +119,13 @@ internal class MusicPage(
             for (playlist in music.playlists) {
                 val tile = ui.column()
                 val first = playlist.songs.first()
-                val cover = image(ui, 9)
+                val cover = image(ui, 13)
                 tile.addView(ui.sharedArtwork(cover, LanShare.remote(first.uri)), LinearLayout.LayoutParams(width, (width * .8f).roundToInt()))
                 val title = label(ui, playlist.title, 13, colors.ink(), true)
-                title.setPadding(0, ui.px(4), 0, 0)
+                title.setPadding(0, ui.px(6), 0, 0)
                 tile.addView(title)
                 tile.addView(ui.text(playlist.songs.size.toString() + " 首", 11, colors.muted(), false))
+                Transitions.attachPress(tile, 0.96f)
                 tile.setOnClickListener { openPlaylist(playlist.id, it) }
                 playlists.addView(tile, LinearLayout.LayoutParams(width, ShelfUi.WRAP).apply { marginEnd = ui.px(9) })
                 playlistArt += ArtBinding(first, cover)
@@ -881,6 +887,7 @@ internal class MusicPage(
             scaleType = ImageView.ScaleType.CENTER
             imageTintList = ColorStateList.valueOf(ink)
             background = PaperMenu.press(ui, Color.TRANSPARENT, 18)
+            Transitions.attachPress(this, 0.92f)
             isFocusable = true
         }
 

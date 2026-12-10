@@ -1,8 +1,13 @@
 package local.bookdoctorc;
 
 import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.InputFilter;
 import android.text.InputType;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -14,113 +19,306 @@ final class LanSettings {
     private final MainActivity activity;
     private final ShelfUi ui;
     private final LanShare share;
+    private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable observer = this::render;
-    private final LinearLayout devices;
-    private final TextView status, code, generate;
+    private final Runnable ticker = this::tickCountdown;
+    private final LinearLayout devices, warningBox, codeCard;
+    private final TextView statusTitle, statusSub, warningText, codeValue, codeTimer, generate;
+    private final View statusDot;
     private final Switch enabled;
-    private boolean updating, joining;
+    private boolean updating, joining, closed;
+    private String lastCodeValue;
 
     LanSettings(MainActivity activity, ShelfUi ui, LanShare share) {
         this.activity = activity;
         this.ui = ui;
         this.share = share;
         view = ui.column();
-        enabled = toggle("启用局域网共享", share.enabled(), active -> {
+
+        // 1. Hero status & master switch card
+        LinearLayout masterCard = sectionCard(view, "");
+        LinearLayout topRow = ui.row();
+        statusDot = ui.statusDot(ui.secondary, 9);
+        LinearLayout.LayoutParams dotParams = new LinearLayout.LayoutParams(ui.dp(9), ui.dp(9));
+        dotParams.rightMargin = ui.dp(10);
+        topRow.addView(statusDot, dotParams);
+
+        LinearLayout titleCol = ui.column();
+        statusTitle = ui.text("局域网共享", 16, ui.ink, true);
+        statusSub = ui.text("", 12, ui.secondary, false);
+        statusSub.setPadding(0, ui.dp(2), 0, 0);
+        titleCol.addView(statusTitle);
+        titleCol.addView(statusSub);
+        topRow.addView(titleCol, new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
+
+        enabled = compactSwitch(share.enabled(), active -> {
             if (active) activity.enableLan();
             else share.enable(false);
         });
-        view.addView(enabled);
-        status = ui.text("", 13, ui.secondary, false);
-        view.addView(status);
+        topRow.addView(enabled);
+        masterCard.addView(topRow);
+
+        warningBox = ui.row();
+        warningBox.setPadding(ui.dp(12), ui.dp(10), ui.dp(12), ui.dp(10));
+        warningBox.setBackground(ui.pillSurface(
+                ui.dark ? 0x2cff6b6b : 0x16c63d3d,
+                ui.dark ? 0x55ff8f8f : 0x33c63d3d, 13));
+        warningText = ui.text("", 12, ui.dark ? 0xffffa6a6 : 0xffb42323, false);
+        warningBox.addView(warningText, new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
+        LinearLayout.LayoutParams warnParams = new LinearLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP);
+        warnParams.topMargin = ui.dp(10);
+        masterCard.addView(warningBox, warnParams);
+
         ui.spacer(view, 12);
-        view.addView(toggle("显示共享资源", share.visible(), share::setVisible));
-        view.addView(ui.text("控制书架、音乐和搜索中是否显示其他设备的资源。", 13, ui.secondary, false));
+
+        // 2. Display & export permissions card
+        LinearLayout permCard = sectionCard(view, "共享与显示");
+        permCard.addView(switchRow("显示共享资源", "在书架、音乐库与搜索中展示已绑定设备资源",
+                share.visible(), share::setVisible));
+        addRowDivider(permCard);
+        permCard.addView(switchRow("共享本机小说", "允许已绑定设备在线阅读本机已导入图书",
+                share.shareBooks(), value -> share.setExport(false, value)));
+        addRowDivider(permCard);
+        permCard.addView(switchRow("共享本机音乐", "允许已绑定设备串流播放本机音乐曲目",
+                share.shareMusic(), value -> share.setExport(true, value)));
+
         ui.spacer(view, 12);
-        view.addView(toggle("共享本机小说", share.shareBooks(), value -> share.setExport(false, value)));
-        view.addView(toggle("共享本机音乐", share.shareMusic(), value -> share.setExport(true, value)));
-        view.addView(ui.text("启用后，已绑定设备可以访问本机已导入的对应资源。", 13, ui.secondary, false));
+
+        // 3. Pairing code card
+        LinearLayout pairCard = sectionCard(view, "设备配对");
+        TextView pairHint = ui.text("生成六位配对码后，在另一台设备的「附近设备」中输入即可建立加密绑定。", 12, ui.secondary, false);
+        pairHint.setPadding(ui.dp(2), 0, ui.dp(2), ui.dp(10));
+        pairCard.addView(pairHint);
+
+        generate = ui.pillButton("生成六位配对码", true, share::newCode);
+        pairCard.addView(generate, new LinearLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP));
+
+        codeCard = ui.column();
+        codeCard.setGravity(Gravity.CENTER_HORIZONTAL);
+        codeCard.setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14));
+        codeCard.setBackground(ui.pillSurface(
+                ui.dark ? 0xff22364d : 0xffeaf2fb,
+                ui.dark ? 0xff365476 : 0xffc8dbf0, 16));
+        codeValue = ui.text("", 30, ui.accent, true);
+        codeValue.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        codeValue.setLetterSpacing(.18f);
+        codeValue.setTextIsSelectable(true);
+        codeCard.addView(codeValue);
+        codeTimer = ui.text("", 12, ui.secondary, false);
+        codeTimer.setPadding(0, ui.dp(4), 0, 0);
+        codeCard.addView(codeTimer);
+        LinearLayout.LayoutParams codeParams = new LinearLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP);
+        codeParams.topMargin = ui.dp(12);
+        pairCard.addView(codeCard, codeParams);
+
         ui.spacer(view, 12);
-        generate = ui.action("生成六位配对码", share::newCode);
-        view.addView(generate);
-        code = ui.text("", 24, ui.ink, true);
-        view.addView(code);
+
+        // 4. Paired & nearby devices container
         devices = ui.column();
         view.addView(devices);
+
         share.addObserver(observer);
         render();
+        Transitions.staggerIn(view, ui.dp(10), 6);
     }
 
-    private Switch toggle(String caption, boolean checked, java.util.function.Consumer<Boolean> action) {
+    private LinearLayout sectionCard(LinearLayout parent, String title) {
+        LinearLayout card = ui.column();
+        card.setPadding(ui.dp(15), ui.dp(13), ui.dp(15), ui.dp(13));
+        card.setBackground(ui.cardSurface(20));
+        card.setElevation(ui.dark ? 0 : ui.dp(2));
+        if (!title.isEmpty()) {
+            TextView heading = ui.text(title, 12, ui.accent, true);
+            heading.setLetterSpacing(.08f);
+            heading.setPadding(ui.dp(2), 0, 0, ui.dp(8));
+            card.addView(heading);
+        }
+        parent.addView(card, new LinearLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP));
+        return card;
+    }
+
+    private void addRowDivider(LinearLayout parent) {
+        View line = new View(activity);
+        line.setBackgroundColor(ui.dark ? 0x26ffffff : 0x100a1830);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ShelfUi.MATCH, Math.max(1, ui.dp(.8f)));
+        params.topMargin = ui.dp(4);
+        params.bottomMargin = ui.dp(4);
+        parent.addView(line, params);
+    }
+
+    private Switch compactSwitch(boolean checked, java.util.function.Consumer<Boolean> action) {
         Switch item = new Switch(activity);
-        item.setText(caption);
-        item.setTextColor(ui.ink);
-        item.setTextSize(16);
-        item.setMinHeight(ui.dp(48));
         item.setShowText(false);
         item.setChecked(checked);
         item.setThumbTintList(ColorStateList.valueOf(ui.accent));
-        item.setOnCheckedChangeListener((view, value) -> { if (!updating) action.accept(value); });
+        item.setTrackTintList(ColorStateList.valueOf(ui.dark ? 0x5593c5fd : 0x442a537d));
+        item.setOnCheckedChangeListener((v, value) -> { if (!updating) action.accept(value); });
         return item;
     }
 
+    private LinearLayout switchRow(String title, String subtitle, boolean checked, java.util.function.Consumer<Boolean> action) {
+        LinearLayout row = ui.row();
+        row.setMinimumHeight(ui.dp(52));
+        row.setPadding(ui.dp(2), ui.dp(4), ui.dp(2), ui.dp(4));
+        LinearLayout words = ui.column();
+        words.addView(ui.text(title, 15, ui.ink, true));
+        TextView detail = ui.text(subtitle, 12, ui.secondary, false);
+        detail.setPadding(0, ui.dp(2), 0, 0);
+        words.addView(detail);
+        LinearLayout.LayoutParams textParams = new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1);
+        textParams.rightMargin = ui.dp(12);
+        row.addView(words, textParams);
+        row.addView(compactSwitch(checked, action));
+        return row;
+    }
+
     private void render() {
+        if (closed) return;
         updating = true;
         boolean permitted = LanShare.permitted(activity);
         enabled.setChecked(share.enabled() && permitted);
         updating = false;
-        status.setText(share.warning() != null ? share.warning()
-                : share.running() ? "本机 · " + share.ownName()
-                : share.enabled() && permitted ? "正在启动局域网共享…" : "开启后可发现同一局域网内的设备。");
-        generate.setEnabled(share.running());
+
+        boolean running = share.running();
+        String warn = share.warning();
+        int dotColor = warn != null ? 0xffef4444
+                : running ? 0xff22c55e
+                : (share.enabled() && permitted ? 0xfff59e0b : ui.secondary);
+        statusDot.setBackground(ui.rounded(dotColor, 9));
+        statusTitle.setText(running ? "本机 · " + share.ownName() : "启用局域网共享");
+        statusSub.setText(running ? "正在同一局域网内广播并等待连接"
+                : share.enabled() && permitted ? "正在启动安全通道与局域网发现…"
+                : "开启后可在同一 Wi-Fi 或热点下互访小说与音乐");
+
+        warningBox.setVisibility(warn == null ? View.GONE : View.VISIBLE);
+        if (warn != null) warningText.setText(warn);
+
+        generate.setEnabled(running);
+        generate.setAlpha(running ? 1f : .45f);
+
         LanShare.Code invitation = share.currentCode();
-        code.setVisibility(invitation == null ? View.GONE : View.VISIBLE);
-        if (invitation != null) {
-            code.setText(invitation.value() + "  ·  2分钟内有效");
-            code.setTextIsSelectable(true);
+        if (invitation == null) {
+            lastCodeValue = null;
+            codeCard.setVisibility(View.GONE);
+            main.removeCallbacks(ticker);
+        } else {
+            codeCard.setVisibility(View.VISIBLE);
+            String formatted = invitation.value().length() == 6
+                    ? invitation.value().substring(0, 3) + " " + invitation.value().substring(3)
+                    : invitation.value();
+            codeValue.setText(formatted);
+            if (!invitation.value().equals(lastCodeValue)) {
+                lastCodeValue = invitation.value();
+                Transitions.pulseReveal(codeCard);
+            }
+            tickCountdown();
         }
 
         devices.removeAllViews();
         var paired = share.paired();
         if (!paired.isEmpty()) {
-            ui.spacer(devices, 11);
-            devices.addView(ui.text("已绑定设备", 15, ui.ink, true));
-            for (LanShare.Peer peer : paired) {
+            LinearLayout pairedCard = sectionCard(devices, "已绑定设备 (" + paired.size() + ")");
+            for (int i = 0; i < paired.size(); i++) {
+                if (i > 0) addRowDivider(pairedCard);
+                LanShare.Peer peer = paired.get(i);
+                boolean online = share.online(peer.id());
                 LinearLayout row = ui.row();
-                String state = share.online(peer.id()) ? "在线" : "离线";
-                TextView name = ui.text(peer.name() + " · " + state, 14, ui.ink, false);
-                row.addView(name, new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
-                row.addView(ui.action("解除绑定", () -> activity.dialog().setTitle("解除绑定")
-                        .setMessage("此设备将无法再访问本机共享资源。")
-                        .setNegativeButton("取消", null).setPositiveButton("解除", (dialog, which) ->
-                                share.forget(peer.id(), failure -> activity.toast(failure == null ? "已解除绑定" : failure.getMessage())))
-                        .show()));
-                devices.addView(row);
+                row.setMinimumHeight(ui.dp(50));
+                row.setPadding(ui.dp(2), ui.dp(6), ui.dp(2), ui.dp(6));
+
+                View dot = ui.statusDot(online ? 0xff22c55e : ui.secondary, 8);
+                LinearLayout.LayoutParams dp = new LinearLayout.LayoutParams(ui.dp(8), ui.dp(8));
+                dp.rightMargin = ui.dp(10);
+                row.addView(dot, dp);
+
+                LinearLayout info = ui.column();
+                info.addView(ui.text(peer.name(), 15, ui.ink, true));
+                TextView badge = ui.text(online ? "在线 · 可访问资源" : "离线", 12,
+                        online ? (ui.dark ? 0xff86efac : 0xff15803d) : ui.secondary, false);
+                badge.setPadding(0, ui.dp(2), 0, 0);
+                info.addView(badge);
+                row.addView(info, new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
+
+                TextView remove = DesignHome.action(ui, "解绑",
+                        ui.dark ? 0xffffa6a6 : 0xffb42323,
+                        ui.dark ? 0x26ff6b6b : 0x14c63d3d, 12, v -> activity.dialog()
+                                .setTitle("解除绑定")
+                                .setMessage("解除后，" + peer.name() + " 将无法再访问本机共享资源。")
+                                .setNegativeButton("取消", null)
+                                .setPositiveButton("解除", (dialog, which) -> share.forget(peer.id(),
+                                        failure -> activity.toast(failure == null ? "已解除绑定" : failure.getMessage())))
+                                .show());
+                row.addView(remove);
+                pairedCard.addView(row);
             }
+            if (running) {
+                ui.spacer(pairedCard, 10);
+                TextView refresh = ui.pillButton("刷新共享资源", false, share::refresh);
+                pairedCard.addView(refresh, new LinearLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP));
+            }
+            ui.spacer(devices, 12);
         }
-        if (!share.running()) return;
-        ui.spacer(devices, 11);
-        devices.addView(ui.text("附近设备", 15, ui.ink, true));
+
+        if (!running) return;
+        LinearLayout nearbyCard = sectionCard(devices, "附近设备");
         var invitations = share.invitations();
         if (invitations.isEmpty()) {
-            devices.addView(ui.text("请在另一台设备上开启局域网共享。", 13, ui.secondary, false));
+            TextView empty = ui.text("正在搜索同一局域网内的 Mook 设备…\n请在另一台设备上开启局域网共享。", 13, ui.secondary, false);
+            empty.setPadding(ui.dp(2), ui.dp(4), ui.dp(2), ui.dp(4));
+            nearbyCard.addView(empty);
         } else {
-            for (LanShare.Endpoint endpoint : invitations) {
-                TextView item = ui.action(endpoint.name() + " · " + endpoint.id().substring(0, 6), () -> pair(endpoint));
-                item.setEnabled(!joining);
-                devices.addView(item);
+            for (int i = 0; i < invitations.size(); i++) {
+                if (i > 0) addRowDivider(nearbyCard);
+                LanShare.Endpoint endpoint = invitations.get(i);
+                LinearLayout row = ui.row();
+                row.setMinimumHeight(ui.dp(54));
+                row.setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8));
+                row.setBackground(PaperMenu.press(ui, Color.TRANSPARENT, 14));
+                Transitions.attachPress(row, 0.975f);
+                row.setEnabled(!joining);
+                row.setAlpha(joining ? .5f : 1f);
+
+                LinearLayout info = ui.column();
+                info.addView(ui.text(endpoint.name(), 15, ui.ink, true));
+                TextView idTag = ui.text("指纹 " + endpoint.id().substring(0, 6).toUpperCase(java.util.Locale.ROOT),
+                        12, ui.secondary, false);
+                idTag.setPadding(0, ui.dp(2), 0, 0);
+                info.addView(idTag);
+                row.addView(info, new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
+
+                TextView actionPill = ui.text(joining ? "配对中…" : "配对  ›", 13, ui.accent, true);
+                actionPill.setPadding(ui.dp(12), ui.dp(6), ui.dp(12), ui.dp(6));
+                actionPill.setBackground(ui.pillSurface(ui.dark ? 0xff24374e : 0xffeaf2fb, 0, 12));
+                row.addView(actionPill);
+
+                row.setOnClickListener(v -> pair(endpoint));
+                nearbyCard.addView(row);
             }
         }
-        if (!paired.isEmpty()) devices.addView(ui.action("刷新共享资源", share::refresh));
+    }
+
+    private void tickCountdown() {
+        main.removeCallbacks(ticker);
+        if (closed) return;
+        LanShare.Code invitation = share.currentCode();
+        if (invitation == null) {
+            codeCard.setVisibility(View.GONE);
+            return;
+        }
+        long remainingMs = share.codeRemainingMs();
+        long seconds = (remainingMs + 999L) / 1000L;
+        codeTimer.setText(seconds > 0 ? "剩余 " + seconds + " 秒有效 · 可同时供多台设备加入" : "配对码已过期");
+        if (remainingMs > 0) main.postDelayed(ticker, 1_000L);
     }
 
     private void pair(LanShare.Endpoint endpoint) {
-        EditText pin = activity.input("六位配对码", "");
+        EditText pin = activity.input("输入对方屏幕上的六位数字", "");
         pin.setInputType(InputType.TYPE_CLASS_NUMBER);
         pin.setFilters(new InputFilter[]{new InputFilter.LengthFilter(6)});
         pin.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         pin.setSaveEnabled(false);
-        var dialog = activity.dialog().setTitle("绑定 " + endpoint.name()).setView(pin)
-                .setNegativeButton("取消", null).setPositiveButton("绑定", null).create();
+        var dialog = activity.dialog().setTitle("绑定 " + endpoint.name()).setView(activity.padded(pin))
+                .setNegativeButton("取消", null).setPositiveButton("开始配对", null).create();
         dialog.setOnShowListener(ignored -> dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
                 .setOnClickListener(button -> {
                     String value = pin.getText().toString();
@@ -143,5 +341,9 @@ final class LanSettings {
         dialog.show();
     }
 
-    void close() { share.removeObserver(observer); }
+    void close() {
+        closed = true;
+        main.removeCallbacks(ticker);
+        share.removeObserver(observer);
+    }
 }

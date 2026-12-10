@@ -17,10 +17,15 @@ final class LibraryPages {
     }
 
     void settings(LinearLayout page){
-        page.addView(ui.text("我的",25,ui.ink,true));
-        ui.spacer(page,5);
-        page.addView(ui.text("个人设置",13,ui.secondary,false));
-        ui.spacer(page,17);
+        TextView brand = ui.text("MOOK", 11, ui.accent, true);
+        brand.setLetterSpacing(.18f);
+        page.addView(brand);
+        TextView heading = ui.text("我的", TabletLayout.wide(ui) ? 34 : 31, ui.ink, true);
+        if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
+        page.addView(heading);
+        ui.spacer(page, 4);
+        page.addView(ui.text("资料库、局域网共享与个人偏好", 13, ui.secondary, false));
+        ui.spacer(page, 18);
         LinearLayout sourceColumn = page, readingColumn = page;
         if (TabletLayout.wide(ui)) {
             LinearLayout columns = ui.row();
@@ -62,43 +67,57 @@ final class LibraryPages {
 
     private LinearLayout card(LinearLayout parent,String label){
         LinearLayout box=ui.column();
-        box.setPadding(ui.dp(13),ui.dp(10),ui.dp(13),ui.dp(7));
-        box.setBackground(ui.rounded(ui.dark?0xff3e3026:0xfff9ebd7,17));
-        if(!label.isEmpty()) box.addView(ui.text(label,12,ui.secondary,true));
+        box.setPadding(ui.dp(14),ui.dp(12),ui.dp(14),ui.dp(8));
+        box.setBackground(ui.cardSurface(20));
+        box.setElevation(ui.dark ? 0 : ui.dp(2));
+        if(!label.isEmpty()) {
+            TextView title = ui.text(label,12,ui.accent,true);
+            title.setLetterSpacing(.08f);
+            title.setPadding(ui.dp(4), 0, 0, ui.dp(4));
+            box.addView(title);
+        }
         parent.addView(box,new LinearLayout.LayoutParams(ShelfUi.MATCH,ShelfUi.WRAP));
         return box;
     }
 
     private void settingsRow(LinearLayout group, int asset,
                              String title, String subtitle, java.util.function.Consumer<View> open) {
+        if (group.getChildCount() > 1) {
+            View sep = new View(activity);
+            sep.setBackgroundColor(ui.dark ? 0x33ffffff : 0x120a1830);
+            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(ShelfUi.MATCH, Math.max(1, ui.dp(.8f)));
+            sp.setMarginStart(ui.dp(52));
+            group.addView(sep, sp);
+        }
         LinearLayout item = ui.row();
-        item.setMinimumHeight(ui.dp(63));
-        item.setPaddingRelative(ui.dp(4), ui.dp(6), ui.dp(4), ui.dp(6));
-        item.setBackground(PaperMenu.press(ui, Color.TRANSPARENT, 12));
+        item.setMinimumHeight(ui.dp(62));
+        item.setPaddingRelative(ui.dp(6), ui.dp(8), ui.dp(6), ui.dp(8));
+        item.setBackground(PaperMenu.press(ui, Color.TRANSPARENT, 14));
+        Transitions.attachPress(item, 0.975f);
         ImageView icon = new ImageView(activity);
         icon.setImageResource(asset);
-        icon.setBackground(ui.rounded(ui.dark ? 0xff614a39 : 0xffefe0c9, 11));
-        int inset = ui.dp(3);
+        icon.setBackground(ui.pillSurface(ui.dark ? 0xff24364c : 0xffeef4fb, ui.dark ? 0xff324863 : 0xffdce7f4, 12));
+        int inset = ui.dp(4);
         icon.setPadding(inset, inset, inset, inset);
         icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
         icon.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        item.addView(icon, new LinearLayout.LayoutParams(ui.dp(36), ui.dp(36)));
+        item.addView(icon, new LinearLayout.LayoutParams(ui.dp(38), ui.dp(38)));
 
         LinearLayout words = ui.column();
-        words.addView(ui.text(title, 16, ui.ink, true));
+        words.addView(ui.text(title, 15, ui.ink, true));
         TextView detail = ui.text(subtitle, 12, ui.secondary, false);
         detail.setPadding(0, ui.dp(2), 0, 0);
         words.addView(detail);
         LinearLayout.LayoutParams text = new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1);
-        text.setMarginStart(ui.dp(12));
+        text.setMarginStart(ui.dp(13));
         text.setMarginEnd(ui.dp(8));
         item.addView(words, text);
         ImageView next = new ImageView(activity);
         next.setImageResource(R.drawable.setting_next);
-        next.setImageTintList(ColorStateList.valueOf(ui.accent));
+        next.setImageTintList(ColorStateList.valueOf(ui.secondary));
         next.setScaleType(ImageView.ScaleType.FIT_CENTER);
         next.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        item.addView(next, new LinearLayout.LayoutParams(ui.dp(12), ui.dp(16)));
+        item.addView(next, new LinearLayout.LayoutParams(ui.dp(11), ui.dp(15)));
         if (Build.VERSION.SDK_INT >= 28) item.setScreenReaderFocusable(true);
         item.setOnClickListener(open::accept);
         group.addView(item, new LinearLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP));

@@ -26,47 +26,49 @@ final class DesignHome {
 
     static Palette books(boolean night) {
         return night
-                ? new Palette(0xff121d2b, 0xff1a2839, 0xff233142, 0xfff1f3f8, 0xffb4c1d2, 0xff36485d, 0xff2e4560, 0xffc9deef)
-                : new Palette(0xffedf2f7, 0xfff8fafc, 0xfffdfbf7, 0xff212f41, 0xff5a6b81, 0xffd6e0ec, 0xffdce8f4, 0xff334f6a);
+                ? new Palette(0xff0f1722, 0xff162233, 0xff1b293b, 0xfff3f6fb, 0xff9eb0c7, 0xff2b3d54, 0xff253c56, 0xff93c5fd)
+                : new Palette(0xffedf2f8, 0xfff8fbff, 0xffffffff, 0xff162336, 0xff5a6d85, 0xffdce5f0, 0xffe0ecf9, 0xff2a537d);
     }
 
     static Palette podcast(boolean night) {
         return night
-                ? new Palette(0xff211a22, 0xff2b202a, 0xff30232f, 0xfffbefea, 0xffcdb5c1, 0xff4e3948, 0xff4b2e41, 0xffffc5cc)
-                : new Palette(0xfff4ebe7, 0xfffcf7f4, 0xfffffaf7, 0xff342730, 0xff735b67, 0xffe7d4ce, 0xfff0dcd7, 0xff783f52);
+                ? new Palette(0xff1b151e, 0xff261c28, 0xff2c202e, 0xfffcf2f0, 0xffc7aebd, 0xff473347, 0xff462b40, 0xffffc0cb)
+                : new Palette(0xfff5edea, 0xfffdf9f7, 0xffffffff, 0xff2d2029, 0xff745c69, 0xffe8d7d1, 0xfff3e0db, 0xff7c3d52);
     }
 
     static void header(MainActivity activity, ShelfUi ui, Palette colors, LinearLayout root,
                        String title, boolean serif, String search, View.OnClickListener action) {
         LinearLayout row = ui.row();
         LinearLayout names = ui.column();
-        TextView brand = ui.text("MookDoctorC", 12, colors.muted(), true);
-        brand.setTypeface(Typeface.create("serif", Typeface.BOLD));
+        TextView brand = ui.text("MOOK", 11, colors.accent(), true);
+        brand.setLetterSpacing(.18f);
         names.addView(brand);
-        TextView heading = ui.text(title, TabletLayout.wide(ui) ? 35 : 33, colors.ink(), true);
+        TextView heading = ui.text(title, TabletLayout.wide(ui) ? 34 : 31, colors.ink(), true);
         if (serif) heading.setTypeface(Typeface.create("serif", Typeface.BOLD));
         androidx.core.view.ViewCompat.setAccessibilityHeading(heading, true);
         names.addView(heading);
         row.addView(names, new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
         ImageView searchButton = iconAction(activity, ui, colors, R.drawable.mook_search, search, action);
-        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(ui.dp(43), ui.dp(43));
-        size.rightMargin = ui.dp(8);
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(ui.dp(42), ui.dp(42));
+        size.rightMargin = ui.dp(9);
         row.addView(searchButton, size);
         ImageView theme = iconAction(activity, ui, colors, ui.dark ? R.drawable.mook_sun : R.drawable.mook_moon,
                 ui.dark ? "日间模式" : "夜间模式", activity::toggleHomeTheme);
-        row.addView(theme, new LinearLayout.LayoutParams(ui.dp(43), ui.dp(43)));
+        row.addView(theme, new LinearLayout.LayoutParams(ui.dp(42), ui.dp(42)));
         root.addView(row);
-        ui.spacer(root, 12);
+        ui.spacer(root, 14);
     }
 
     private static ImageView iconAction(MainActivity activity, ShelfUi ui, Palette colors, int drawable,
                                         String description, View.OnClickListener action) {
         ImageView button = new ImageView(activity);
         button.setImageResource(drawable);
-        button.setImageTintList(ColorStateList.valueOf(colors.muted()));
+        button.setImageTintList(ColorStateList.valueOf(colors.ink()));
         button.setPadding(ui.dp(10), ui.dp(10), ui.dp(10), ui.dp(10));
         button.setContentDescription(description);
-        button.setBackground(surface(ui, colors.paper(), colors.rule(), 10));
+        button.setBackground(surface(ui, colors.paper(), colors.rule(), 14));
+        button.setElevation(ui.dark ? 0 : ui.dp(1.5f));
+        Transitions.attachPress(button, 0.93f);
         button.setOnClickListener(action);
         return button;
     }
@@ -74,23 +76,26 @@ final class DesignHome {
     static Drawable surface(ShelfUi ui, int fill, int border, int radius) {
         GradientDrawable shape = ui.rounded(fill, radius);
         if (border != 0) shape.setStroke(ui.dp(1), border);
-        return new RippleDrawable(ColorStateList.valueOf(ui.dark ? 0x25ffffff : 0x160a1830), shape, null);
+        return new RippleDrawable(ColorStateList.valueOf(ui.dark ? 0x28ffffff : 0x160a1830), shape, null);
     }
 
     static TextView action(ShelfUi ui, String text, int foreground, int background, int radius, View.OnClickListener listener) {
         TextView button = ui.text(text, 13, foreground, true);
         button.setGravity(Gravity.CENTER);
         button.setMinimumHeight(ui.dp(38));
-        button.setPadding(ui.dp(13), ui.dp(4), ui.dp(13), ui.dp(4));
-        button.setBackground(surface(ui, background, 0, radius));
+        button.setPadding(ui.dp(15), ui.dp(5), ui.dp(15), ui.dp(5));
+        button.setBackground(surface(ui, background, background == 0 ? 0 : (ui.dark ? 0x26ffffff : 0x140a1830), radius));
+        Transitions.attachPress(button, 0.95f);
         button.setOnClickListener(listener);
         return button;
     }
 
     static FrameLayout hero(ShelfUi ui, int art, int height, float align, int shade, int radius) {
+        int corner = Math.max(radius, 20);
         FrameLayout image = new FrameLayout(ui.context);
-        image.setBackground(ui.rounded(shade, radius));
+        image.setBackground(ui.rounded(shade, corner));
         image.setClipToOutline(true);
+        image.setElevation(ui.dp(ui.dark ? 4 : 6));
         // Keep the photograph's original proportions and let the card crop from a consistent focal point.
         ImageView photo = new ImageView(ui.context) {
             @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
@@ -111,8 +116,13 @@ final class DesignHome {
         image.addView(photo, new FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH));
         View overlay = new View(ui.context);
         overlay.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                new int[]{shade, (shade & 0xffffff) | 0x99000000, shade & 0xffffff}));
+                new int[]{shade, (shade & 0xffffff) | 0xb4000000, (shade & 0xffffff) | 0x38000000, shade & 0xffffff}));
         image.addView(overlay, new FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH));
+        View rim = new View(ui.context);
+        GradientDrawable rimStroke = ui.rounded(0, corner);
+        rimStroke.setStroke(ui.dp(1), ui.dark ? 0x2cffffff : 0x38ffffff);
+        rim.setBackground(rimStroke);
+        image.addView(rim, new FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH));
         image.setLayoutParams(new LinearLayout.LayoutParams(ShelfUi.MATCH, ui.dp(height)));
         return image;
     }
@@ -133,7 +143,7 @@ final class DesignHome {
     static void divider(ShelfUi ui, Palette colors, ViewGroup parent) {
         View line = new View(ui.context);
         line.setBackgroundColor(colors.rule());
-        parent.addView(line, new LinearLayout.LayoutParams(ShelfUi.MATCH, ui.dp(1)));
+        parent.addView(line, new LinearLayout.LayoutParams(ShelfUi.MATCH, Math.max(1, ui.dp(.8f))));
     }
 
     static LinearLayout percentage(ShelfUi ui, Palette colors, Integer value, String prefix) {
@@ -146,9 +156,10 @@ final class DesignHome {
             private final RectF bounds = new RectF();
 
             @Override protected void onDraw(Canvas canvas) {
-                float stroke = ui.dp(1.5f);
+                float stroke = ui.dp(1.6f);
                 bounds.set(stroke / 2, stroke / 2, getWidth() - stroke / 2, getHeight() - stroke / 2);
                 paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeCap(Paint.Cap.ROUND);
                 paint.setStrokeWidth(stroke);
                 paint.setColor(colors.rule());
                 canvas.drawOval(bounds, paint);
