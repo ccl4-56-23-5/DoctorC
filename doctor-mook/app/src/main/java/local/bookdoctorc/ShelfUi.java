@@ -232,7 +232,7 @@ final class ShelfUi {
     }
 
     View bookCover(Library.Book book, File cover, java.util.function.Consumer<View> onClick, java.util.function.Consumer<View> onLongClick) {
-        FrameLayout board = coverBoard(book.title(), book.author(), art(book), cover);
+        FrameLayout board = (FrameLayout) coverPreview(book, cover);
         board.setOnClickListener(onClick::accept);
         board.setOnLongClickListener(v -> { onLongClick.accept(v); return true; });
         return board;
@@ -282,7 +282,31 @@ final class ShelfUi {
     }
 
     View coverPreview(Library.Book book, File cover) {
-        return coverBoard(book.title(), book.author(), art(book), cover);
+        FrameLayout board = coverBoard(book.title(), book.author(), art(book), cover);
+        if (LanShare.remote(book.uri())) {
+            sharedBadge(board);
+            board.setContentDescription(book.title() + "，共享资源");
+        }
+        return board;
+    }
+
+    TextView sharedBadge(FrameLayout parent) {
+        TextView badge = text("共享", 9, Color.WHITE, true);
+        badge.setSingleLine(true);
+        badge.setPadding(dp(3), dp(1), dp(3), dp(1));
+        badge.setBackground(rounded(0xf22f506a, 4));
+        FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP | Gravity.LEFT);
+        position.setMargins(dp(2), dp(2), 0, 0);
+        parent.addView(badge, position);
+        return badge;
+    }
+
+    View sharedArtwork(View cover, boolean remote) {
+        if (!remote) return cover;
+        FrameLayout frame = new FrameLayout(context);
+        frame.addView(cover, new FrameLayout.LayoutParams(MATCH, MATCH));
+        sharedBadge(frame);
+        return frame;
     }
 
     private View coverContent(int art, File cover){

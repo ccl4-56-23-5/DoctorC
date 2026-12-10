@@ -6,11 +6,13 @@ import android.net.Uri
 import android.os.CancellationSignal
 import android.system.Os
 import android.system.OsConstants
-import local.bookdoctorc.ClmPassphrase
+import local.bookdoctorc.ClmPlaybackKey
+import local.bookdoctorc.LegacyClmPassphrase
 import org.json.JSONObject
 import java.io.Closeable
 import java.io.IOException
 import java.util.Base64
+import javax.crypto.AEADBadTagException
 
 internal data class ClmTrack(val name: String, val entry: ClmEntry)
 internal class ClmArchive(val id: String, val title: String, val cover: ByteArray, val tracks: List<ClmTrack>, val container: ClmContainer) : Closeable {
@@ -33,10 +35,29 @@ private class DocumentSource(private val afd: AssetFileDescriptor) : ClmSource {
 internal object ClmArchiveReader {
     private fun openContainer(context: Context, uri: Uri, cancellation: CancellationSignal): ClmContainer {
         cancellation.throwIfCanceled()
-        val password = ClmPassphrase.read(context)
-            ?: throw IOException("请先在「我的 → CLM 内容口令」中输入封装时使用的口令")
-        val afd = context.contentResolver.openAssetFileDescriptor(uri, "r", cancellation) ?: error("无法读取 CLM")
-        return ClmContainer(DocumentSource(afd), password)
+        var authFailure: IOException? = null
+        val playbackKey = ClmPlaybackKey.read(context)
+        if (playbackKey != null) {
+            try {
+                return openWithKey(context, uri, cancellation, playbackKey)
+            } catch (failure: IOException) {
+                if (failure.cause !is AEADBadTagException) throw failure
+                authFailure = failure
+            }
+        }
+        val legacy = LegacyClmPassphrase.read(context)?.toCharArray()
+            ?: throw (authFailure ?: IOException("当前构建缺少CLM读取材料，请使用发布版"))
+        return openWithKey(context, uri, cancellation, legacy)
+    }
+
+    private fun openWithKey(context: Context, uri: Uri, cancellation: CancellationSignal, key: CharArray): ClmContainer {
+        try {
+            val afd = context.contentResolver.openAssetFileDescriptor(uri, "r", cancellation)
+                ?: throw IOException("无法读取CLM")
+            return ClmContainer(DocumentSource(afd), key)
+        } finally {
+            key.fill('\u0000')
+        }
     }
 
     private fun manifest(container: ClmContainer, cancellation: CancellationSignal): JSONObject {

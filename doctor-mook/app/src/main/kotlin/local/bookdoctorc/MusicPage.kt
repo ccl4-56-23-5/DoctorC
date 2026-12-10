@@ -57,7 +57,7 @@ internal class MusicPage(
         val header = ui.row()
         header.gravity = Gravity.CENTER_VERTICAL
         val heading = ui.column()
-        heading.addView(ui.text("本地音乐", 12, colors.muted(), false))
+        heading.addView(ui.text("曲库", 12, colors.muted(), false))
         heading.addView(ui.text("音乐", 30, colors.ink(), true))
         header.addView(heading, LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1f))
         header.addView(PaperMenu.searchButton(ui, "搜索曲目") { search(it) }, LinearLayout.LayoutParams(ui.px(48), ui.px(48)))
@@ -115,7 +115,7 @@ internal class MusicPage(
                 val tile = ui.column()
                 val first = playlist.songs.first()
                 val cover = image(ui, 9)
-                tile.addView(cover, LinearLayout.LayoutParams(width, (width * .8f).roundToInt()))
+                tile.addView(ui.sharedArtwork(cover, LanShare.remote(first.uri)), LinearLayout.LayoutParams(width, (width * .8f).roundToInt()))
                 val title = label(ui, playlist.title, 13, colors.ink(), true)
                 title.setPadding(0, ui.px(4), 0, 0)
                 tile.addView(title)
@@ -196,6 +196,7 @@ internal class MusicPage(
         featured.addView(ui.text("→", 23, Color.WHITE, true).apply {
             gravity = Gravity.CENTER
         }, FrameLayout.LayoutParams(ui.px(48), ui.px(47), Gravity.BOTTOM or Gravity.END))
+        if (LanShare.remote(playlist.songs.first().uri)) ui.sharedBadge(featured)
         featured.setContentDescription("打开歌单 " + playlist.title)
         featured.setOnClickListener { openPlaylist(playlist.id, it) }
         feature = Feature(playlist.id, ArtBinding(playlist.songs.first(), art, large = true), category, title, count)
@@ -265,7 +266,7 @@ internal class MusicPage(
         val body = ui.column()
         val cover = image(ui, 13)
         val art = ArtBinding(list.songs.first(), cover, large = true)
-        body.addView(cover, LinearLayout.LayoutParams(ShelfUi.MATCH, ui.px(177)))
+        body.addView(ui.sharedArtwork(cover, LanShare.remote(list.songs.first().uri)), LinearLayout.LayoutParams(ShelfUi.MATCH, ui.px(177)))
         val controls = ui.row()
         controls.gravity = Gravity.CENTER_VERTICAL
         controls.addView(ui.text("${list.songs.size} 首", 12, ui.secondary, false),
@@ -336,6 +337,13 @@ internal class MusicPage(
             override fun afterTextChanged(s: android.text.Editable?) {}
         })
         matches("")
+        var shownRevision = music.revision
+        observe(page, music, Runnable {
+            if (shownRevision != music.revision) {
+                shownRevision = music.revision
+                matches(field.text.toString())
+            }
+        })
         activity.musicSurface("搜索音乐", page, anchor, false, null, Runnable { activity.focusSearch(field) })
     }
 
@@ -384,7 +392,7 @@ internal class MusicPage(
             view.gravity = Gravity.CENTER_VERTICAL
             view.minimumHeight = ui.px(51)
             view.setPadding(0, ui.px(4), ui.px(1), ui.px(4))
-            view.addView(cover, LinearLayout.LayoutParams(ui.px(37), ui.px(37)))
+            view.addView(ui.sharedArtwork(cover, LanShare.remote(song.uri)), LinearLayout.LayoutParams(ui.px(37), ui.px(37)))
             val words = ui.column()
             words.addView(title)
             words.addView(artist)
@@ -407,6 +415,7 @@ internal class MusicPage(
                private val podcast: ClmPlayback) {
         val view = ui.row()
         val artworkView = image(ui, 8)
+        private val shared: TextView
         private val title = label(ui, "", 14, 0xfffcf4eb.toInt(), true)
         private val source = label(ui, "", 11, 0xffcfdae7.toInt(), false)
         private val play = ui.action("▶", null)
@@ -419,7 +428,10 @@ internal class MusicPage(
             view.elevation = ui.px(6).toFloat()
             val target = ui.row()
             target.gravity = Gravity.CENTER_VERTICAL
-            target.addView(artworkView, LinearLayout.LayoutParams(ui.px(41), ui.px(41)))
+            val artworkSlot = FrameLayout(activity)
+            artworkSlot.addView(artworkView, FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH))
+            shared = ui.sharedBadge(artworkSlot).apply { visibility = View.GONE }
+            target.addView(artworkSlot, LinearLayout.LayoutParams(ui.px(41), ui.px(41)))
             val text = ui.column()
             text.addView(title)
             text.addView(source)
@@ -440,6 +452,7 @@ internal class MusicPage(
             val visible = isMusic || item != null || podcast.openingTitle != null
             view.visibility = if (visible) View.VISIBLE else View.GONE
             if (!visible) return
+            shared.visibility = if (isMusic && LanShare.remote(music.current?.uri)) View.VISIBLE else View.GONE
             val picture = if (isMusic) music.cover else podcast.cover
             val key = if (isMusic) music.current?.takeIf { music.cachedPreview(it) != null }?.folderId
                 else item?.folderId ?: "podcast"
@@ -474,6 +487,8 @@ internal class MusicPage(
         private val action = iconButton(ui, if (ui.dark) 0xff302117.toInt() else Color.WHITE)
         private val mode = iconButton(ui, colors.ink())
         private val artStage = FrameLayout(activity)
+        private val coverFace = FrameLayout(activity)
+        private val shared: TextView
         private val lyrics = LyricViewport(ui, ::tapLyric) { down ->
             touching = down
             if (!down) manualUntil = SystemClock.uptimeMillis() + 3200
@@ -515,8 +530,10 @@ internal class MusicPage(
             val side = ui.px(if (wide) minOf(414, (config.screenWidthDp - 148) / 2,
                 (config.screenHeightDp * .65f).roundToInt()) else
                 minOf(346, config.screenWidthDp - 64, (config.screenHeightDp * .45f).roundToInt()).coerceAtLeast(132))
-            artStage.addView(cover, FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH))
-            cover.elevation = ui.px(3).toFloat()
+            coverFace.addView(cover, FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH))
+            shared = ui.sharedBadge(coverFace).apply { visibility = View.GONE }
+            artStage.addView(coverFace, FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH))
+            coverFace.elevation = ui.px(3).toFloat()
             cover.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
             cover.contentDescription = "显示歌词"
             cover.setOnClickListener { toggleLyrics() }
@@ -624,11 +641,11 @@ internal class MusicPage(
         }
 
         private fun lyricFrame(fraction: Float) {
-            cover.scaleX = 1f - .06f * fraction
-            cover.scaleY = cover.scaleX
-            cover.alpha = 1f - fraction
-            cover.elevation = ui.px(3) * (1f - fraction)
-            cover.visibility = if (fraction < 1f) View.VISIBLE else View.INVISIBLE
+            coverFace.scaleX = 1f - .06f * fraction
+            coverFace.scaleY = coverFace.scaleX
+            coverFace.alpha = 1f - fraction
+            coverFace.elevation = ui.px(3) * (1f - fraction)
+            coverFace.visibility = if (fraction < 1f) View.VISIBLE else View.INVISIBLE
             lyrics.alpha = fraction
             lyrics.translationY = ui.px(10) * (1f - fraction)
             lyrics.visibility = if (fraction > 0f) View.VISIBLE else View.INVISIBLE
@@ -773,6 +790,7 @@ internal class MusicPage(
 
         private fun sync() {
             val selected = music.current
+            shared.visibility = if (LanShare.remote(selected?.uri)) View.VISIBLE else View.GONE
             val bitmap = music.cover
             val key = selected?.takeIf { music.cachedPreview(it) != null }?.folderId
             if (key != pictureKey || picture !== bitmap) {

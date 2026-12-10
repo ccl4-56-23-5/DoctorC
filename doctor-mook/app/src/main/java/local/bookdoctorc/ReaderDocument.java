@@ -30,6 +30,7 @@ abstract class ReaderDocument implements Closeable {
     final List<Chapter> chapters = new ArrayList<>();
 
     static ReaderDocument open(Context context, SourceFiles files, Library.Book book) throws IOException {
+        if (LanShare.remote(book.uri())) return new LanBookDocument(LanShare.get(context), book.uri());
         if (book.epub()) return new Epub(files.descriptor(book.uri()), book.name());
         try (InputStream in = files.read(book.uri())) {
             return new Plain(TextSource.decode(SourceFiles.bytes(in, SourceFiles.TXT_LIMIT), false), TxtContents.mask(context));
@@ -45,9 +46,25 @@ abstract class ReaderDocument implements Closeable {
         return result;
     }
 
-    int offset(int chapter, double fraction) { return -1; }
+    boolean plainText() { return false; }
+    boolean readsOverNetwork() { return false; }
+
+    int offset(int chapter, double fraction) {
+        if (!plainText()) return -1;
+        Chapter section = chapters.get(chapter);
+        return section.start + (int) Math.round(fraction * (section.end - section.start - 1));
+    }
+
     Position position(int chapter, double fraction, int offset) {
-        return new Position(Math.max(0, Math.min(chapter, chapters.size() - 1)), fraction);
+        if (!plainText() || offset < 0)
+            return new Position(Math.max(0, Math.min(chapter, chapters.size() - 1)), fraction);
+        int first = 0, last = chapters.size() - 1;
+        while (first < last) {
+            int mid = (first + last) / 2;
+            if (offset >= chapters.get(mid).end) first = mid + 1; else last = mid;
+        }
+        Chapter found = chapters.get(first);
+        return new Position(first, Math.max(0,Math.min(1,(offset-found.start)/(double)Math.max(1,found.end-found.start-1))));
     }
 
 
@@ -102,21 +119,7 @@ abstract class ReaderDocument implements Closeable {
             }
         }
 
-        @Override int offset(int chapter, double fraction) {
-            Chapter section = chapters.get(chapter);
-            return section.start + (int) Math.round(fraction * (section.end - section.start - 1));
-        }
-
-        @Override Position position(int chapter, double fraction, int offset) {
-            if (offset < 0) return super.position(chapter, fraction, offset);
-            int first = 0, last = chapters.size() - 1;
-            while (first < last) {
-                int mid = (first + last) / 2;
-                if (offset >= chapters.get(mid).end) first = mid + 1; else last = mid;
-            }
-            Chapter found = chapters.get(first);
-            return new Position(first, Math.max(0,Math.min(1,(offset-found.start)/(double)Math.max(1,found.end-found.start-1))));
-        }
+        @Override boolean plainText() { return true; }
 
 
         @Override Page page(int index, String appearance) {

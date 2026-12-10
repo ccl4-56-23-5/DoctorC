@@ -24,7 +24,7 @@ final class ReaderLayout {
                            ReaderSearch.Hit hit) throws IOException {
         ReaderDocument.Page main=reader.page(current,"");
         Document primary=prepare(main);
-        boolean plainText = reader instanceof ReaderDocument.Plain;
+        boolean plainText = reader.plainText();
         String bg=dark?"#28221e":"#f8efdf", ink=dark?"#f0e5d3":"#332c24";
         int margin = type.margin();
         String styles="html{background:"+bg+";color:"+ink+";-webkit-text-size-adjust:none} "
@@ -42,17 +42,18 @@ final class ReaderLayout {
         if (mode==Mode.VERTICAL) {
             int budget=950000-main.html().length();
             if (current>0 && budget>0) {
-                ReaderDocument.Page previous=reader.page(current-1,"");
-                if (previous.html().length()<=budget) {
+                ReaderDocument.Page previous=adjacent(reader,current-1);
+                if (previous!=null && previous.html().length()<=budget) {
                     Document parsed=prepare(previous);
                     mergeStyles(primary,parsed);
                     primary.body().prependChild(chapter(parsed.body(),current-1,type,plainText));
                     budget-=previous.html().length();
                 }
             }
-            for(int i=current+1;i<reader.chapters.size() && i<=current+16 && budget>0;i++) {
-                ReaderDocument.Page next=reader.page(i,"");
-                if(next.html().length()>budget) break;
+            int window=reader.readsOverNetwork()?2:16;
+            for(int i=current+1;i<reader.chapters.size() && i<=current+window && budget>0;i++) {
+                ReaderDocument.Page next=adjacent(reader,i);
+                if(next==null || next.html().length()>budget) break;
                 Document parsed=prepare(next);
                 mergeStyles(primary,parsed);
                 primary.body().appendChild(chapter(parsed.body(),i,type,plainText));
@@ -64,6 +65,14 @@ final class ReaderLayout {
         primary.selectFirst("html").attr("data-bookdoctor-run",Integer.toString(serial));
         primary.outputSettings().prettyPrint(false);
         return new Rendered(url(main.path()),primary.outerHtml());
+    }
+
+    private static ReaderDocument.Page adjacent(ReaderDocument reader, int index) throws IOException {
+        try { return reader.page(index, ""); }
+        catch (IOException failure) {
+            if (!reader.readsOverNetwork()) throw failure;
+            return null;
+        }
     }
 
     private static void mergeStyles(Document primary,Document other) {

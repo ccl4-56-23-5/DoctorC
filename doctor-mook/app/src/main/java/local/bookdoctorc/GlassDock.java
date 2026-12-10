@@ -21,7 +21,7 @@ final class GlassDock extends LinearLayout {
     private final LinearGradient nightSelection = new LinearGradient(0f, 0f, 0f, 1f,
             0x48ebad85, 0x35bb7857, Shader.TileMode.CLAMP);
     private final RectF tray = new RectF(), indicator = new RectF(), extent = new RectF();
-    private final LiquidGlass glass, lens;
+    private final HazeDock glass, lens;
     private final MotionProgress pressMotion;
     private float pressed;
     private ShelfUi ui;
@@ -52,8 +52,8 @@ final class GlassDock extends LinearLayout {
                 outline.setAlpha(.22f);
             }
         });
-        glass = new LiquidGlass(this, LiquidGlass.Profile.ACTION_GROUP);
-        lens = new LiquidGlass(this, LiquidGlass.Profile.THUMB);
+        glass = new HazeDock(this);
+        lens = new HazeDock(this);
         pressMotion = new MotionProgress(220, fraction -> {
             pressed = fraction;
             invalidate();
@@ -250,7 +250,7 @@ final class GlassDock extends LinearLayout {
         if (getWidth() <= 0 || getHeight() <= 0) return;
         float outerX = ui.dp(SIDE_OVERSCAN), outerY = ui.dp(VERTICAL_OVERSCAN);
         tray.set(outerX, outerY, getWidth() - outerX, getHeight() - outerY);
-        // The Coolapk home tray grows by four times its 4 dp content padding.
+        // The existing press animation continues to expand the tray and selection together.
         float expansion = ui.dp(8) * pressed;
         float vertical = expansion * tray.height() / tray.width();
         tray.inset(-expansion, -vertical);
@@ -294,10 +294,10 @@ final class GlassDock extends LinearLayout {
         dirty = false;
     }
 
-    private void drawGlass(Canvas canvas, LiquidGlass material, RectF bounds, boolean refresh, float corner) {
+    private void drawGlass(Canvas canvas, HazeDock material, RectF bounds, boolean refresh, float corner) {
         int x = Math.round(bounds.left), y = Math.round(bounds.top);
         material.draw(canvas, this, content, x, y, Math.round(bounds.right) - x,
-                Math.round(bounds.bottom) - y, ui.dark, refresh, corner);
+                Math.round(bounds.bottom) - y, ui, refresh, corner);
     }
 
     @Override protected void onDetachedFromWindow() {

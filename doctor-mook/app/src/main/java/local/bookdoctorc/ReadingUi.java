@@ -235,6 +235,8 @@ final class ReadingUi {
     private void show(int chapter,double offset,String fragment,ReaderSearch.Hit hit) {
         if(chapter<0 || chapter>=document.chapters.size()) return;
         if(slide!=null) slide.cancel();
+        int previousIndex=index;
+        double previousPosition=position();
         requested=index=chapter;
         requestedFragment=fragment;
         desiredPosition=Math.max(0,Math.min(1,offset));
@@ -247,6 +249,14 @@ final class ReadingUi {
         activity.io(()->ReaderLayout.render(source,chapter,layout,style,ui.dark,generation,hit), page->{
             if(!active || source!=document || generation!=serial) return;
             load(page, style);
+        }, error -> {
+            if(!active || source!=document || generation!=serial) return;
+            requested=index=previousIndex;
+            desiredPosition=previousPosition;
+            requestedFragment=null;
+            loading=false;
+            refreshControls();
+            activity.alertError(error);
         });
     }
 
@@ -468,7 +478,7 @@ final class ReadingUi {
         show(index,current,null);
     }
     void setMode(ReaderLayout.Mode value){double current=position();mode=value;show(index,current,null);}
-    void startClock(){if(active)clock.start();}
+    void startClock(){if(active && !LanShare.remote(book.uri()))clock.start();}
     void stopClock(){clock.stop();}
 
     void search(String query, java.util.function.BooleanSupplier cancelled, java.util.function.Consumer<ReaderSearch.Result> done) {
@@ -519,7 +529,9 @@ final class ReadingUi {
 
     void persist(boolean opened){
         double progress=position();
-        library.saveProgress(book,index,progress,document.offset(index,progress),opened);
+        int offset=document.offset(index,progress);
+        if(LanShare.remote(book.uri())) LanShare.get(activity).saveProgress(book,index,progress,offset,opened);
+        else library.saveProgress(book,index,progress,offset,opened);
     }
 
     void dispose() {

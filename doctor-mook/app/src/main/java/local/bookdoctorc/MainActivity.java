@@ -28,6 +28,7 @@ public final class MainActivity extends Activity {
     private static final int FLAGS = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
     private final ExecutorService work = Executors.newSingleThreadExecutor();
     private Library library;
+    private LanShare lan;
     private ClmPlayback playback;
     private ModuleTabs moduleTabs;
     private MusicPlayback music;
@@ -92,6 +93,7 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         if (Build.VERSION.SDK_INT >= 29) bookNavigationContrast = getWindow().isNavigationBarContrastEnforced();
         library = Library.get(this);
+        lan = LanShare.get(this);
         playback = ClmPlayback.get(this);
         boolean fromMedia = state == null && AudioMediaService.OPEN_PLAYER.equals(getIntent().getAction());
         files = new SourceFiles(this);
@@ -150,8 +152,8 @@ public final class MainActivity extends Activity {
         if (state != null) {
             long box = state.getLong("box"), book = state.getLong("book");
             if (box > 0 && book <= 0 && pageIndex == ModuleTabs.BOOKS) root.post(() -> redraw(box));
-            if (book > 0) root.post(() -> {
-                Library.Book saved = library.book(book);
+            if (book != 0) root.post(() -> {
+                Library.Book saved = book < 0 ? lan.book(book) : library.book(book);
                 if (saved != null) openReader(saved);
                 else restoreBookInfo();
             });
@@ -416,7 +418,27 @@ public final class MainActivity extends Activity {
     }
 
     void searchHomeBooks(View anchor) {
-        searchBooks("搜索图书", library.allBooks(), anchor);
+        searchBooks("搜索图书", library.allBooks(), anchor, true);
+    }
+
+    void lanSettings(View anchor) {
+        LanSettings panel = new LanSettings(this, ui, lan);
+        present("局域网共享", panel.view, anchor, true, panel::close);
+    }
+
+    void enableLan() {
+        if (LanShare.permitted(this)) lan.enable(true);
+        else requestPermissions(new String[]{LanShare.PERMISSION}, 546);
+    }
+
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request != 546) return;
+        if (LanShare.permitted(this)) lan.enable(true);
+        else {
+            lan.enable(false);
+            toast("需要局域网权限才能发现和连接设备");
+        }
     }
 
     void readHomeBook(Library.Book book, View anchor) {
@@ -609,6 +631,10 @@ public final class MainActivity extends Activity {
     }
 
     private void searchBooks(String title, List<Library.Book> books, View anchor) {
+        searchBooks(title, books, anchor, false);
+    }
+
+    private void searchBooks(String title, List<Library.Book> books, View anchor, boolean includeShared) {
         LinearLayout page = ui.column();
         EditText field = paperInput("输入书名或作者", "");
         page.addView(field);
@@ -618,7 +644,12 @@ public final class MainActivity extends Activity {
             results.removeAllViews();
             String needle = query.trim().toLowerCase(Locale.ROOT);
             if (needle.isEmpty()) return;
-            for (Library.Book book : books) {
+            List<Library.Book> candidates = books;
+            if (includeShared) {
+                candidates = new ArrayList<>(books);
+                candidates.addAll(lan.books());
+            }
+            for (Library.Book book : candidates) {
                 if (!book.title().toLowerCase(Locale.ROOT).contains(needle)
                         && !book.author().toLowerCase(Locale.ROOT).contains(needle)) continue;
                 View result = PaperMenu.option(ui, Icon.READ, book.title(), () -> {});
@@ -626,7 +657,12 @@ public final class MainActivity extends Activity {
                     hideKeyboard();
                     openReader(book, face);
                 });
-                results.addView(result);
+                if (LanShare.remote(book.uri())) {
+                    FrameLayout tagged = new FrameLayout(this);
+                    tagged.addView(result, new FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP));
+                    ui.sharedBadge(tagged);
+                    results.addView(tagged);
+                } else results.addView(result);
             }
             if (results.getChildCount() == 0) {
                 ui.spacer(results, 14);
@@ -640,7 +676,9 @@ public final class MainActivity extends Activity {
             }
             @Override public void afterTextChanged(android.text.Editable text) {}
         });
-        present(title, page, anchor, true, () -> {});
+        Runnable update = () -> filter.accept(field.getText().toString());
+        if (includeShared) lan.addObserver(update);
+        present(title, page, anchor, true, () -> { if (includeShared) lan.removeObserver(update); });
         focusSearch(field);
     }
 
@@ -776,11 +814,6 @@ public final class MainActivity extends Activity {
         Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
         intent.addFlags(FLAGS|Intent.FLAG_GRANT_PREFIX_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         startActivityForResult(intent,PICK_FOLDER);
-    }
-
-    void clmPassphraseChanged(String message) {
-        playback.getCatalog().retryPreviews();
-        toast(message);
     }
 
     void pickAudioFolder() {
@@ -1353,6 +1386,13 @@ public final class MainActivity extends Activity {
     }
 
     private void bookMenu(Library.Book selected, View anchor) {
+        if (LanShare.remote(selected.uri())) {
+            PaperMenu menu = new PaperMenu(ui, "共享图书", selected.title(), lan.name(selected.uri()),
+                    ui.coverPreview(selected, null));
+            menu.item(Icon.READ, "阅读", "从共享设备读取章节", true, () -> openReader(selected, anchor));
+            menu.show(anchor);
+            return;
+        }
         Library.Book book = library.book(selected.id());
         if (book == null) return;
         PaperMenu menu = new PaperMenu(ui, book.epub() ? "书籍 · EPUB" : "书籍 · TXT", book.title(),
@@ -1387,8 +1427,9 @@ public final class MainActivity extends Activity {
             if (readerFlight == flight && !readerClosing && !readerGesture) flight.move(1, this::mountReader);
         });
         submit(() -> {
-            Library.Book book = library.book(selected.id());
-            if (book == null) throw new FileNotFoundException("书籍已从书架移除");
+            boolean remote = LanShare.remote(selected.uri());
+            Library.Book book = remote ? lan.book(selected.id()) : library.book(selected.id());
+            if (book == null) throw new FileNotFoundException(remote ? "共享设备已离线或书籍已移除" : "书籍已从书架移除");
             ReaderDocument doc = ReaderDocument.open(this, files, book);
             try {
                 ReaderTypography typography = ReaderTypography.read(preferences);
@@ -1480,9 +1521,9 @@ public final class MainActivity extends Activity {
         options.typography();
         options.group("阅读与书签", rows -> {
             options.paging(rows);
-            options.action(rows, "添加书签", () -> addBookmark(reading));
+            if (!LanShare.remote(reading.book.uri())) options.action(rows, "添加书签", () -> addBookmark(reading));
         });
-        options.group("书籍与文件", rows -> {
+        if (!LanShare.remote(reading.book.uri())) options.group("书籍与文件", rows -> {
             options.action(rows, "编辑内容", () -> prepareEditor(reading));
             options.actionFrom(rows, "替换净化规则", view -> new LibraryPages(this, ui, library).readerRules(reading, view));
             options.actionFrom(rows, "导出书籍", view -> exportMenu(reading.book, view));
@@ -2027,6 +2068,8 @@ public final class MainActivity extends Activity {
 
     <T> void io(Callable<T> task, Consumer<T> complete) { submit(task, complete, this::alertError); }
 
+    <T> void io(Callable<T> task, Consumer<T> complete, Consumer<Exception> fail) { submit(task, complete, fail); }
+
     <T> void job(String label, Callable<T> task, Consumer<T> complete) {
         ProgressBar progress = new ProgressBar(this);
         LinearLayout row = ui.row();
@@ -2078,7 +2121,7 @@ public final class MainActivity extends Activity {
         return text == null || text.isBlank() ? "无法完成，请检查源文件和访问权限" : text;
     }
 
-    private void alertError(Exception error) {
+    void alertError(Exception error) {
         dialog().setTitle("操作未完成").setMessage(message(error)).setPositiveButton("确定", null).show();
     }
 
@@ -2202,6 +2245,8 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        lan.ensureService();
+        lan.refresh();
         playback.setForeground(true);
         music.refresh(false);
         updateClock();

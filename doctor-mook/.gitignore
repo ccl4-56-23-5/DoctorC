@@ -9,3 +9,4 @@ bin/
 obj/
 artifacts/
 .env
+mook_clm_playback.bin

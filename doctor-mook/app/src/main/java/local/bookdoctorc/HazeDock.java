@@ -1,0 +1,188 @@
+package local.bookdoctorc;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.graphics.RenderEffect;
+import android.graphics.RenderNode;
+import android.graphics.RuntimeShader;
+import android.graphics.Shader;
+import android.os.Build;
+import android.view.View;
+import androidx.annotation.RequiresApi;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+
+/** Haze 2.1.0 Regular optics, using Mook's independent View background and geometry. */
+final class HazeDock {
+    private static final float DEPTH = 0f, BLUR_DP = 16f, REFRACTION_DP = 48f, TINT = .20f;
+    private static final float REFRACTION = .7f;
+    private final Context context;
+    private final float density;
+    private final Paint fallback = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path outline = new Path();
+    private final RectF box = new RectF();
+    private final int[] origin = new int[2], behind = new int[2];
+    private Capture capture;
+
+    HazeDock(View owner) {
+        context = owner.getContext();
+        density = owner.getResources().getDisplayMetrics().density;
+    }
+
+    void draw(Canvas canvas, View owner, View source, int x, int y, int w, int h,
+              ShelfUi colors, boolean refresh, float corner) {
+        if (w <= 0 || h <= 0) return;
+        float cap = Math.min(w, h) / 2f;
+        float radius = corner < 0 ? cap : Math.min(corner, cap);
+        int saved = canvas.save();
+        canvas.translate(x, y);
+        box.set(0, 0, w, h);
+        if (Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated() && source != null && source.getWidth() > 0) {
+            if (capture == null) capture = new Capture(context, density);
+            owner.getLocationInWindow(origin);
+            source.getLocationInWindow(behind);
+            capture.record(source, origin[0] - behind[0] + x, origin[1] - behind[1] + y,
+                    w, h, radius, colors, refresh);
+            if (capture.optical != null) {
+                capture.draw(canvas);
+            } else {
+                outline.rewind();
+                outline.addRoundRect(box, radius, radius, Path.Direction.CW);
+                canvas.clipPath(outline);
+                capture.draw(canvas);
+                canvas.drawColor(withAlpha(colors.paper, TINT));
+            }
+        } else {
+            fallback.setColor(withAlpha(colors.paper, .96f));
+            canvas.drawRoundRect(box, radius, radius, fallback);
+        }
+        canvas.restoreToCount(saved);
+    }
+
+    void release() {
+        if (Build.VERSION.SDK_INT >= 31 && capture != null) capture.node.discardDisplayList();
+    }
+
+    private static int withAlpha(int color, float opacity) {
+        return (color & 0x00ffffff) | (Math.round(255f * opacity) << 24);
+    }
+
+    @RequiresApi(31)
+    private static final class Capture {
+        final RenderNode node = new RenderNode("Mook Haze dock");
+        final Optics optical;
+        final int pad;
+        private final RenderEffect blur;
+        private int width, height, x, y, surface;
+        private float radius;
+        private boolean dark;
+        private final float density;
+
+        Capture(Context context, float density) {
+            this.density = density;
+            Optics candidate = null;
+            if (Build.VERSION.SDK_INT >= 33) {
+                try { candidate = new Optics(context); }
+                catch (IllegalArgumentException | IOException failure) {
+                    android.util.Log.w("MookHaze", "Haze shader unavailable", failure);
+                }
+            }
+            optical = candidate;
+            pad = (int) Math.ceil(density * (optical == null ? BLUR_DP * 2 : REFRACTION_DP * REFRACTION + BLUR_DP));
+            float blurRadius = BLUR_DP * density;
+            // Haze retains a sharp source at zero depth on the full optical path.
+            blur = DEPTH > 0 || optical == null
+                    ? RenderEffect.createBlurEffect(blurRadius, blurRadius, Shader.TileMode.CLAMP) : null;
+        }
+
+        void record(View source, int dx, int dy, int w, int h, float corner, ShelfUi colors, boolean dirty) {
+            boolean sizeChanged = width != w || height != h;
+            boolean themeChanged = dark != colors.dark || surface != colors.paper;
+            if (sizeChanged || themeChanged || radius != corner || !node.hasDisplayList()) {
+                width = w;
+                height = h;
+                radius = corner;
+                dark = colors.dark;
+                surface = colors.paper;
+                node.setPosition(-pad, -pad, w + pad, h + pad);
+                if (Build.VERSION.SDK_INT >= 33 && optical != null) {
+                    RenderEffect effect = optical.configure(w, h, pad, corner, density, dark, surface);
+                    node.setRenderEffect(blur == null ? effect : RenderEffect.createChainEffect(effect, blur));
+                } else node.setRenderEffect(blur);
+            }
+            if (!dirty && !sizeChanged && !themeChanged && dx == x && dy == y && node.hasDisplayList()) return;
+            x = dx;
+            y = dy;
+            Canvas record = node.beginRecording(w + 2 * pad, h + 2 * pad);
+            record.drawColor(surface);
+            record.translate(pad - dx, pad - dy);
+            source.draw(record);
+            node.endRecording();
+        }
+
+        void draw(Canvas canvas) {
+            canvas.drawRenderNode(node);
+            if (Build.VERSION.SDK_INT >= 33 && optical != null)
+                canvas.drawRect(0, 0, width, height, optical.rimPaint);
+        }
+    }
+
+    @RequiresApi(33)
+    private static final class Optics {
+        private final RuntimeShader shader, rim;
+        final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        Optics(Context context) throws IOException {
+            shader = new RuntimeShader(read(context, R.raw.haze_glass_optical));
+            rim = new RuntimeShader(read(context, R.raw.haze_glass_rim));
+            rimPaint.setShader(rim);
+        }
+
+        private static String read(Context context, int resource) throws IOException {
+            try (InputStream in = context.getResources().openRawResource(resource)) {
+                return new String(SourceFiles.bytes(in, 128 * 1024), StandardCharsets.UTF_8);
+            }
+        }
+
+        RenderEffect configure(int w, int h, int padding, float radius, float density, boolean dark, int surface) {
+            shader.setFloatUniform("sampleSize", w + 2f * padding, h + 2f * padding);
+            shader.setFloatUniform("materialOrigin", padding, padding);
+            shader.setFloatUniform("materialSize", w, h);
+            shader.setFloatUniform("cornerRadii", radius, radius, radius, radius);
+            shader.setFloatUniform("sampleStep", 2f);
+            shader.setFloatUniform("edgeSoftness", density);
+            shader.setFloatUniform("refractionHeight", Math.min(w, h) * .15f);
+            shader.setFloatUniform("refractionStrength", REFRACTION);
+            shader.setFloatUniform("refractionFoldStrength", 0f);
+            shader.setFloatUniform("refractionScale", REFRACTION_DP * density);
+            shader.setFloatUniform("edgeRefractionWidth", 20f * density);
+            shader.setFloatUniform("chromaticAberrationStrength", 0f);
+            shader.setFloatUniform("chromaticAberrationMode", 0f);
+            shader.setFloatUniform("surfaceProfile", 0f);
+            shader.setFloatUniform("contentNormalBlend", .15f);
+            shader.setFloatUniform("fresnelExponent", 3f);
+            shader.setFloatUniform("ambientResponse", dark ? .08f : .15f);
+            shader.setFloatUniform("contrast", dark ? .08f : 0f);
+            shader.setFloatUniform("whitePoint", dark ? -.22f : .55f);
+            shader.setFloatUniform("chromaMultiplier", dark ? 1.1f : 1.5f);
+            shader.setColorUniform("tintColor", withAlpha(surface, TINT));
+
+            rim.setFloatUniform("materialOrigin", 0f, 0f);
+            rim.setFloatUniform("materialSize", w, h);
+            rim.setFloatUniform("cornerRadii", radius, radius, radius, radius);
+            rim.setFloatUniform("sampleStep", 2f);
+            rim.setFloatUniform("edgeSoftness", density);
+            rim.setFloatUniform("specularIntensity", dark ? .38f : .48f);
+            rim.setFloatUniform("specularExponent", 24f);
+            rim.setColorUniform("edgeShadow", dark ? 0x52000000 : 0x24000000);
+            rim.setFloatUniform("lightPosition", -h, -h);
+            // The retained Android rim shader is drawn directly and does not sample an input.
+            return RenderEffect.createRuntimeShaderEffect(shader, "content");
+        }
+    }
+}

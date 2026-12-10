@@ -11,6 +11,10 @@
 | [ICU · Unicode, Inc. 与 IBM 等贡献者](https://github.com/unicode-org/icu) | Legado 集成的 [字符集识别源码](app/src/main/java/local/bookdoctorc/reader/charset/)，用于识别本地文本编码。 | [Unicode 许可](https://www.unicode.org/license.txt)及源码版权头 |
 | [W3C XHTML](https://www.w3.org/TR/xhtml11/)、[DAISY NCX](https://www.daisy.org/z3986/2005/Z3986-2005.html) 与 Open eBook | EPUB 本地解析使用的 [DTD 与实体定义](app/src/main/resources/dtd/)。 | 各文件内的版权与使用条款 |
 
+## 局域网共享与导航底栏
+
+- [Bouncy Castle](https://www.bouncycastle.org/) 1.81提供J-PAKE实现，采用[Bouncy Castle许可](app/src/main/assets/Bouncy-Castle-LICENSE.txt)。
+- [Haze](https://github.com/chrisbanes/haze) 2.1.0的AGSL着色器由FileDoctorC的原生View移植沿用至导航底栏。适用[Apache-2.0](app/src/main/assets/Haze-2.1.0-LICENSE.txt)。
 ## Android 构建依赖
 
 直接依赖及解析版本见 [app/build.gradle](app/build.gradle)。

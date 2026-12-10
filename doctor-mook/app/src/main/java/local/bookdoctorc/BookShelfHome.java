@@ -11,6 +11,8 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 final class BookShelfHome {
@@ -26,11 +28,17 @@ final class BookShelfHome {
     private Library.Box selected;
     private boolean list;
     private int limit = PAGE_SIZE;
+    private int sharedLimit = PAGE_SIZE;
+    private final LanShare lan;
+    private final LinearLayout sharedSection;
+    private List<Library.Book> lastShared = List.of();
 
     BookShelfHome(MainActivity activity, ShelfUi ui, Library library, LinearLayout root) {
         this.activity = activity;
         this.ui = ui;
         this.library = library;
+        lan = LanShare.get(activity);
+        sharedSection = ui.column();
         colors = DesignHome.books(ui.dark);
         boxes = library.boxes();
         long category = activity.settings().getLong("home_category", 0L);
@@ -73,6 +81,7 @@ final class BookShelfHome {
             TextView empty = ui.text("在「我的」导入 TXT 或 EPUB", 14, colors.muted(), false);
             empty.setPadding(0, ui.dp(16), 0, ui.dp(12));
             contents.addView(empty);
+            bindShared(root);
             return;
         }
 
@@ -95,7 +104,42 @@ final class BookShelfHome {
         ui.spacer(root, 9);
         contents = ui.column();
         root.addView(contents);
+        bindShared(root);
         draw();
+    }
+
+    private void bindShared(LinearLayout root) {
+        root.addView(sharedSection);
+        Runnable listener = () -> drawShared(false);
+        sharedSection.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View v) {
+                lan.addObserver(listener);
+                listener.run();
+            }
+            @Override public void onViewDetachedFromWindow(View v) { lan.removeObserver(listener); }
+        });
+        if (sharedSection.isAttachedToWindow()) lan.addObserver(listener);
+        drawShared(true);
+    }
+
+    private void drawShared(boolean force) {
+        List<Library.Book> books = lan.books();
+        if (!force && lastShared.equals(books)) return;
+        lastShared = books;
+        sharedSection.removeAllViews();
+        sharedSection.setVisibility(books.isEmpty() ? View.GONE : View.VISIBLE);
+        if (books.isEmpty()) return;
+        ui.spacer(sharedSection, 11);
+        sharedSection.addView(ui.text("共享书架", 21, colors.ink(), true));
+        ui.spacer(sharedSection, 8);
+        int count = Math.min(books.size(), sharedLimit);
+        addBooks(sharedSection, books.subList(0, count), list ? 1 : TabletLayout.wide(ui) ? 6 : 2, list);
+        if (count < books.size()) {
+            sharedSection.addView(DesignHome.action(ui, "加载更多", colors.accent(), colors.paper(), 8, v -> {
+                sharedLimit += PAGE_SIZE;
+                drawShared(true);
+            }));
+        }
     }
 
     private void draw() {
@@ -196,7 +240,10 @@ final class BookShelfHome {
     }
 
     private void showRecent(View anchor) {
-        List<Library.Book> recent = library.recent();
+        List<Library.Book> recent = new ArrayList<>(library.recent());
+        for (Library.Book book : lan.books()) if (book.readAt() > 0) recent.add(book);
+        recent.sort(Comparator.comparingLong(Library.Book::readAt).reversed());
+        if (recent.size() > 6) recent.subList(6, recent.size()).clear();
         LinearLayout body = ui.column();
         if (recent.isEmpty()) {
             body.addView(ui.text("开始阅读后，最近读过的书会出现在这里。", 14, colors.muted(), false));
@@ -220,6 +267,7 @@ final class BookShelfHome {
             button.setText(list ? "▤" : "⊞");
             button.setContentDescription(list ? "切换封面网格" : "切换列表");
             draw();
+            drawShared(true);
         });
 
         ImageToggle() {

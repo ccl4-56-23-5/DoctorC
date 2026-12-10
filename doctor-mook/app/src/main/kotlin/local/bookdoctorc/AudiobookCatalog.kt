@@ -53,11 +53,6 @@ class AudiobookCatalog(context: Context) {
         return Preview(title, cover)
     }
 
-    fun retryPreviews() {
-        failed.evictAll()
-        notifySoon()
-    }
-
     fun requestPreview(item: LibraryItem) = request(item, displaySide)
     fun requestSmallPreview(item: LibraryItem) = request(item, SUMMARY_SIDE)
 

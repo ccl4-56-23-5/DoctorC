@@ -39,9 +39,11 @@ final class LibraryPages {
         LinearLayout sources = card(sourceColumn, "文件");
         settingsRow(sources, R.drawable.setting_import, "导入图书", "TXT、EPUB", activity::pickBooksFromSettings);
         settingsRow(sources, R.drawable.setting_podcast_folder, "播客文件夹", activity.selectedDirectory(false), v -> activity.pickAudioFolder());
-        settingsRow(sources, R.drawable.setting_podcast_folder, "CLM 内容口令", "用于播放 CLM 2", this::clmPassphrase);
         settingsRow(sources, R.drawable.setting_music_folder, "音乐文件夹", activity.selectedDirectory(true), v -> activity.pickMusicFolder());
         settingsRow(sources, R.drawable.setting_transfer, "用 FileDoctorC 迁移", "选择要迁移的模块及其源文件和记录", activity::migrationSettings);
+        ui.spacer(sourceColumn, 12);
+        LinearLayout sharing = card(sourceColumn, "设备");
+        settingsRow(sharing, R.drawable.setting_transfer, "局域网共享", "绑定设备与显示共享资源", activity::lanSettings);
         if (sourceColumn == readingColumn) ui.spacer(readingColumn, 12);
         LinearLayout reading=card(readingColumn,"阅读");
         settingsRow(reading, R.drawable.setting_theme,
@@ -100,47 +102,6 @@ final class LibraryPages {
         if (Build.VERSION.SDK_INT >= 28) item.setScreenReaderFocusable(true);
         item.setOnClickListener(open::accept);
         group.addView(item, new LinearLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP));
-    }
-
-    private void clmPassphrase(View anchor) {
-        PaperMenu menu = new PaperMenu(ui, "", "CLM 内容口令", "");
-        menu.body.addView(ui.text("输入制作这批 CLM 时使用的口令。口令仅保存在此设备。", 14, ui.secondary, false));
-        EditText input = new EditText(activity);
-        input.setSingleLine();
-        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
-                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-        input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        input.setSaveEnabled(false);
-        input.setHint("输入内容口令");
-        input.setTextColor(ui.ink);
-        input.setHintTextColor(ui.secondary);
-        menu.body.addView(input, new LinearLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP));
-        View save = ui.text("保存口令", 16, ui.accent, true);
-        save.setMinimumHeight(ui.dp(48));
-        menu.body.addView(save, new LinearLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP));
-        save.setOnClickListener(v -> {
-            if (input.length() == 0) {
-                input.setError("请输入口令");
-                return;
-            }
-            try {
-                ClmPassphrase.save(activity, input.getText().toString());
-                input.setText("");
-                menu.select(() -> activity.clmPassphraseChanged("CLM 内容口令已保存"));
-            } catch (Exception failure) {
-                activity.toast("无法保存到此设备，请重试");
-            }
-        });
-        menu.danger("清除本机口令", "下次打开 CLM 时需要重新设置", () -> {
-            try {
-                ClmPassphrase.clear(activity);
-                activity.clmPassphraseChanged("已清除 CLM 内容口令");
-            } catch (Exception failure) {
-                activity.toast("无法清除口令，请重试");
-            }
-        });
-        menu.showNear(anchor);
     }
 
     private void tocRules(View anchor){

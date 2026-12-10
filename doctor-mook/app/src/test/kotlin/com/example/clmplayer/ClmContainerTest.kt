@@ -1,8 +1,13 @@
 package com.example.clmplayer
+import local.bookdoctorc.ClmPlaybackKey
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.IOException
 import java.util.Base64
+import javax.crypto.AEADBadTagException
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 class ClmContainerTest {
     private val fixturePassphrase = "clm-cross-runtime-test-only-2026"
@@ -31,6 +36,28 @@ class ClmContainerTest {
             c.validate(entries(c))
             assertTrue(source.consumed < 4096)
         }
+    }
+    @Test fun bundledPlaybackMaterialOpensAnExistingClmWithoutSavedSettings() {
+        val version = byteArrayOf(1)
+        val key = ByteArray(32) { it.toByte() }
+        val nonce = ByteArray(12) { (it + 32).toByte() }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
+        cipher.updateAAD(version)
+        val encrypted = version + key + nonce + cipher.doFinal(fixturePassphrase.toByteArray(Charsets.UTF_8))
+        val password = ClmPlaybackKey.decrypt(encrypted)
+        ClmContainer(MemorySource(fixture()), password).use { container ->
+            val all = entries(container)
+            container.validate(all)
+            container.reader(all[1]).use { reader ->
+                val chunk = ByteArray(64)
+                assertEquals(chunk.size, reader.readAt(65_520L, chunk, 0, chunk.size))
+                assertArrayEquals(ByteArray(64) { ((65_520 + it) * 31 % 256).toByte() }, chunk)
+            }
+        }
+        assertTrue(password.all { it == '\u0000' })
+        encrypted[encrypted.lastIndex] = (encrypted.last().toInt() xor 1).toByte()
+        assertThrows(AEADBadTagException::class.java) { ClmPlaybackKey.decrypt(encrypted) }
     }
     @Test fun randomReadsAcrossChunksMatchOriginalBytes() {
         ClmContainer(MemorySource(fixture()), fixturePassphrase).use { c ->

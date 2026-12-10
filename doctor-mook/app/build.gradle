@@ -13,8 +13,8 @@ android {
         applicationId 'local.bookdoctorc'
         minSdk 26
         targetSdk 37
-        versionCode 33
-        versionName '1.0.24+33'
+        versionCode 35
+        versionName '1.0.26+35'
     }
     compileOptions {
         coreLibraryDesugaringEnabled true
@@ -28,13 +28,18 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
+    def clmAssetDir = providers.gradleProperty('bookClmAssetDir').orNull
+    if (clmAssetDir != null) {
+        sourceSets.main.assets.srcDir(clmAssetDir)
+    }
 }
 dependencies {
     implementation 'androidx.core:core:1.16.0'
     constraints {
-        implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
+        implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'
     }
     implementation 'androidx.media3:media3-exoplayer:1.9.4'
+    implementation 'org.bouncycastle:bcprov-jdk15to18:1.81'
     testImplementation 'junit:junit:4.13.2'
     compileOnly 'androidx.annotation:annotation:1.9.1'
     implementation 'org.jsoup:jsoup:1.24.1'

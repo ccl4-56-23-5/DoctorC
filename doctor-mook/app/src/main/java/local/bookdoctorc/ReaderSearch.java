@@ -26,7 +26,7 @@ final class ReaderSearch {
         Pattern literal = Pattern.compile(Pattern.quote(query), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
         List<Hit> hits = new ArrayList<>();
         for (int i = 0; i < book.chapters.size() && !cancelled.getAsBoolean(); i++) {
-            Element section = ReaderLayout.searchable(book.page(i, ""), i, style, book instanceof ReaderDocument.Plain);
+            Element section = ReaderLayout.searchable(book.page(i, ""), i, style, book.plainText());
             ReaderSearch chapter = new ReaderSearch(section);
             var matches = literal.matcher(chapter.text);
             while (matches.find()) {

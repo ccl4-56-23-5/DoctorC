@@ -16,7 +16,9 @@ internal interface ClmSource : Closeable {
 }
 internal data class ClmEntry(val offset: Long, val length: Long, val noncePrefix: ByteArray, val ordinal: Int, val mime: String)
 
-internal class ClmContainer(private val source: ClmSource, password: String) : Closeable {
+internal class ClmContainer(private val source: ClmSource, password: CharArray) : Closeable {
+    constructor(source: ClmSource, password: String) : this(source, password.toCharArray())
+
     companion object {
         val MAGIC = byteArrayOf(67, 76, 77, 50, 69, 78, 67, 0)
         const val CHUNK_SIZE = 65536
@@ -41,7 +43,7 @@ internal class ClmContainer(private val source: ClmSource, password: String) : C
             val length = b.getInt(20)
             require(length in 1..4 * 1024 * 1024 && source.size >= 64L + length + 16) { "CLM 目录长度无效" }
             val salt = header.copyOfRange(24, 40)
-            val spec = PBEKeySpec(password.toCharArray(), salt, ITERATIONS, 256)
+            val spec = PBEKeySpec(password, salt, ITERATIONS, 256)
             key = try { SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded } finally { spec.clearPassword() }
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, header.copyOfRange(40, 52)))
@@ -49,7 +51,12 @@ internal class ClmContainer(private val source: ClmSource, password: String) : C
             manifest = cipher.doFinal(readExact(64, length + 16)).toString(Charsets.UTF_8)
             payloadStart = 64L + length + 16
             id = salt.joinToString("") { "%02x".format(it.toInt() and 255) }
-        } catch (e: Exception) { source.close(); throw IOException("CLM 无法打开：格式错误、密钥不匹配或文件损坏", e) }
+        } catch (e: Exception) {
+            try { source.close() } catch (close: IOException) { e.addSuppressed(close) }
+            throw IOException("CLM 无法打开：格式错误、密钥不匹配或文件损坏", e)
+        } finally {
+            password.fill('\u0000')
+        }
     }
     @Synchronized private fun readExact(position: Long, count: Int): ByteArray {
         if (closed) throw IOException("CLM 已关闭")
