@@ -2,7 +2,7 @@ param([string]$FixturePath)
 
 $ErrorActionPreference = 'Stop'
 $workspace = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
-$fixture = if ($FixturePath) { [IO.Path]::GetFullPath($FixturePath) } elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot '.build\LaunchDoctorCFixture.exe')) { Join-Path $PSScriptRoot '.build\LaunchDoctorCFixture.exe' } else { Join-Path $workspace '.cache\LaunchDoctorC\0.1.4beta+5\LaunchDoctorCFixture.exe' }
+$fixture = if ($FixturePath) { [IO.Path]::GetFullPath($FixturePath) } elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot '.build\LaunchDoctorCFixture.exe')) { Join-Path $PSScriptRoot '.build\LaunchDoctorCFixture.exe' } else { Join-Path $workspace '.cache\LaunchDoctorC\0.1.5beta+6\LaunchDoctorCFixture.exe' }
 $fixtureRoot = Join-Path $env:LOCALAPPDATA 'StartupRelayFixture'
 $folder = Join-Path $fixtureRoot Startup
 $run = 'HKCU:\Software\StartupRelayFixtureRun'
@@ -12,6 +12,7 @@ $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $task = "StartupRelayFixture-$sid"
 $external = "StartupRelayFixture-LiteLaunch-$sid"
 $marker = Join-Path $folder 'order.txt'
+$background = $null
 
 function Assert($Condition, [string]$Message) {
     if (!$Condition) { throw $Message }
@@ -144,6 +145,17 @@ try {
     Invoke-Fixture '--test-icon B.lnk'
     Invoke-Fixture '--test-up B.lnk'
     Invoke-Fixture '--test-up B.lnk'
+    $console = "$env:SystemRoot\System32\cmd.exe"
+    $backgroundInfo = [Diagnostics.ProcessStartInfo]::new($console, '/d /c ping -n 95 127.0.0.1 >nul')
+    $backgroundInfo.UseShellExecute = $false
+    $backgroundInfo.CreateNoWindow = $true
+    $background = [Diagnostics.Process]::Start($backgroundInfo)
+    Set-Run AlreadyRunning ('"' + $console + '"')
+    Invoke-Fixture '--test-take AlreadyRunning'
+    Set-Run NativeBlocked ($first -replace 'echo A', 'echo X') ExpandString
+    Invoke-Fixture '--test-take NativeBlocked'
+    New-ItemProperty -LiteralPath $approved -Name NativeBlocked -PropertyType Binary -Value ([byte[]](3,0,0,0,0,0,0,0,0,0,0,0)) | Out-Null
+    Set-Run New ($first -replace 'echo A', 'echo N') ExpandString
 
     $beforeRun = (Get-ScheduledTaskInfo -TaskName $task).LastRunTime
     Start-ScheduledTask -TaskName $task
@@ -166,23 +178,73 @@ try {
                 $lastCount = $lines.Count
             }
         }
-        $finished = !$process -and (Get-ScheduledTaskInfo -TaskName $task).LastRunTime -gt $beforeRun -and
+        $summary = (Get-Item -LiteralPath $settings).GetValue('LastRun', '')
+        $taskInfo = Get-ScheduledTaskInfo -TaskName $task
+        $finished = !$process -and $summary -match '队列结束' -and
+            $taskInfo.LastRunTime -gt $beforeRun -and $taskInfo.LastTaskResult -eq 0 -and
             (Get-ScheduledTask -TaskName $task).State -eq 'Ready'
-        if ($finished -and !$process) { break }
+        if ($finished) { break }
         Start-Sleep -Milliseconds 120
     } while ($timer.Elapsed.TotalSeconds -lt 20)
     $result = (Get-ScheduledTaskInfo -TaskName $task).LastTaskResult
     Assert ($finished -and !$process) "Worker did not exit after the queue. Task code: $result. Markers: $($lines -join ',')"
-    Assert ($result -eq 1) "Expected one failed launch, got task code $result. Summary: $(Get-ItemPropertyValue -LiteralPath $settings -Name LastRun)"
+    Assert ($result -eq 0) "A handled application launch failure should not fail the scheduled action: $result"
     Assert (($lines -join ',') -eq 'B,A') "Unexpected launch order $($lines -join ',')"
     Assert ($arrivals.Count -eq 2 -and ($arrivals[1] - $arrivals[0]) -ge 2) "Unexpected launch timing ($($arrivals -join ', '))"
-    Assert ((Get-ItemPropertyValue -LiteralPath $settings -Name LastRun) -match '已发起 2 项.*略过 1 项.*启动失败 1 项') 'Worker summary is incorrect'
+    Assert ((Get-ItemPropertyValue -LiteralPath $settings -Name LastRun) -match '已发起 2 项.*略过 3 项.*启动失败 1 项.*Win32 2') 'Worker summary is incorrect'
     Assert ($maximumPrivate -gt 0 -and $maximumWorkingSet -gt 0) 'Could not sample worker memory'
 
-    Set-Run New ($first -replace 'echo A', 'echo N') ExpandString
-    Invoke-Fixture '--run' 1
+    Invoke-Fixture '--run'
     Assert-Run New $false
-    Assert ((Get-Content -LiteralPath $marker -Raw) -notmatch '(?m)^N') 'A newly detected login item was re-launched during the same pass'
+    Assert (((Get-Content -LiteralPath $marker) -join ',') -eq 'B,A') 'The same logon ran twice or ran a newly captured entry'
+    Invoke-Fixture '--test-park New'
+    Invoke-Fixture '--test-park AlreadyRunning'
+    Invoke-Fixture '--test-config 30 7 1'
+    Invoke-Fixture '--test-reset-run'
+    Clear-Content -LiteralPath $marker
+    Add-Type -TypeDefinition @'
+using System.Runtime.InteropServices;
+public static class LaunchDoctorCTest {
+    [DllImport("kernel32.dll", SetLastError=true)]
+    public static extern bool TerminateProcess(System.IntPtr process, uint code);
+}
+'@
+    $retryPolicy = (Get-ScheduledTask -TaskName $task).Settings
+    Assert ($retryPolicy.RestartCount -eq 1 -and $retryPolicy.RestartInterval -eq 'PT1M') 'Scheduler recovery settings do not match'
+    Start-ScheduledTask -TaskName $task
+    $interruptionWatch=[Diagnostics.Stopwatch]::StartNew()
+    do {
+        Start-Sleep -Milliseconds 100
+        $interruptionLines=@(Get-Content -LiteralPath $marker)
+    } while (!$interruptionLines.Count -and $interruptionWatch.Elapsed.TotalSeconds -lt 15)
+    Assert (($interruptionLines -join ',') -eq 'B') 'First launch did not reach the recovery fixture'
+    $workerMetadata=Get-CimInstance Win32_Process -Filter "Name='LaunchDoctorCFixture.exe'" |
+        Where-Object { $_.ExecutablePath -eq $fixture -and $_.CommandLine -match ' --worker$' } |
+        Select-Object -First 1
+    Assert $workerMetadata 'Could not identify the isolated worker child'
+    $worker=Get-Process -Id $workerMetadata.ProcessId
+    Assert ($worker -and [LaunchDoctorCTest]::TerminateProcess($worker.Handle,[uint32]3221225786)) 'Could not interrupt the isolated worker'
+    Assert ($worker.WaitForExit(5000)) 'Interrupted process did not exit'
+    $progress=(Get-ItemPropertyValue -LiteralPath $settings -Name RunCheckpoint) -split ([string][char]9)
+    Assert ($progress[3] -eq 'B.lnk') 'The interrupted run did not preserve the last processed item'
+    Invoke-Fixture '--test-observe-run'
+    Assert ((Get-ItemPropertyValue -LiteralPath $settings -Name LastRun) -match '(上次队列未完成|正在执行).*已发起 1 项') 'The current progress cannot be read after interruption'
+    $recoveryClock=[Diagnostics.Stopwatch]::StartNew()
+    do {
+        Start-Sleep -Milliseconds 350
+        $recovered=@(Get-Content -LiteralPath $marker)
+    } while ($recovered.Count -lt 2 -and $recoveryClock.Elapsed.TotalSeconds -lt 20)
+    $autoRecovery=$recovered.Count -eq 2
+    Assert $autoRecovery 'The scheduled supervisor did not resume the interrupted queue'
+    Assert ($recoveryClock.Elapsed.TotalSeconds -ge 5) 'Recovery bypassed the configured launch gap'
+    $recoveryDeadline=[Diagnostics.Stopwatch]::StartNew()
+    do {
+        Start-Sleep -Milliseconds 250
+        $recovered=@(Get-Content -LiteralPath $marker)
+        $finalSummary=Get-ItemPropertyValue -LiteralPath $settings -Name LastRun
+        $finished=$finalSummary -match '队列结束.*已发起 2 项.*续跑 1 次.*0xC000013A'
+    } while (!$finished -and $recoveryDeadline.Elapsed.TotalSeconds -lt 20)
+    Assert ($finished -and ($recovered -join ',') -eq 'B,A') "Recovery did not continue exactly once. Markers: $($recovered -join ','); State: $((Get-ScheduledTask -TaskName $task).State); Code: $((Get-ScheduledTaskInfo -TaskName $task).LastTaskResult)"
     Invoke-Fixture '--test-restore A'
     Invoke-Fixture '--test-scan'
     Assert-Run A $true
@@ -203,8 +265,10 @@ try {
         PrivateMiB = [Math]::Round($maximumPrivate / 1MB, 2)
         WorkingSetMiB = [Math]::Round($maximumWorkingSet / 1MB, 2)
         Trigger = $trigger.Delay
+        AutomaticRecovery = $autoRecovery
     }
 } finally {
+    if ($background -and !$background.HasExited) { $background.Kill() }
     if (Get-ScheduledTask -TaskName $external -ErrorAction SilentlyContinue) {
         Unregister-ScheduledTask -TaskName $external -Confirm:$false
     }

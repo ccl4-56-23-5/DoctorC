@@ -5,7 +5,10 @@
 #include <oleauto.h>
 #include <shellapi.h>
 #include <sddl.h>
+#include <ntsecapi.h>
 #include <algorithm>
+#include <limits>
+#include <string_view>
 
 namespace relay {
 namespace {
@@ -76,15 +79,177 @@ bool matches(IRegisteredTask* task, const std::wstring& path, const std::wstring
     normalized += L"</Delay>";
     return has(L"<LogonTrigger>") && has(L"<UserId>" + sid + L"</UserId>") &&
         has(L"<Command>" + xmlText(path) + L"</Command>") && has(L"<Arguments>--run</Arguments>") &&
+        has(L"<RestartOnFailure>") && has(L"<Interval>PT1M</Interval>") && has(L"<Count>1</Count>") &&
         (has(duration) || has(normalized) || (!delay && !has(L"<Delay>")));
 }
 
-bool alreadyRunning(HANDLE& mutex) {
-    std::wstring name = L"Global\\" + taskName(userSid()) + L"-runner";
-    mutex = CreateMutexW(nullptr, FALSE, name.c_str());
-    if (!mutex) return true;
-    DWORD result = WaitForSingleObject(mutex, 0);
-    return result != WAIT_OBJECT_0 && result != WAIT_ABANDONED;
+std::wstring runnerName() {
+    return L"Global\\" + taskName(userSid()) + L"-runner";
+}
+
+struct Runner {
+    HANDLE handle{CreateMutexW(nullptr,FALSE,runnerName().c_str())};
+    DWORD state{handle ? WaitForSingleObject(handle,0) : WAIT_FAILED};
+    bool owns() const { return state==WAIT_OBJECT_0 || state==WAIT_ABANDONED; }
+    ~Runner() {
+        if (owns()) ReleaseMutex(handle);
+        if (handle) CloseHandle(handle);
+    }
+};
+
+std::wstring logonIdentity() {
+    HANDLE token{};
+    if (!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token)) return {};
+    TOKEN_STATISTICS statistics{};
+    DWORD size{};
+    const bool got=GetTokenInformation(token,TokenStatistics,&statistics,sizeof(statistics),&size);
+    CloseHandle(token);
+    if (!got) return {};
+    PSECURITY_LOGON_SESSION_DATA data{};
+    const auto id=statistics.AuthenticationId;
+    if (LsaGetLogonSessionData(&statistics.AuthenticationId,&data) != 0 || !data) return {};
+    const auto time=data->LogonTime.QuadPart;
+    LsaFreeReturnBuffer(data);
+    if (!time) return {};
+    return std::to_wstring(id.HighPart)+L":"+std::to_wstring(id.LowPart)+L":"+std::to_wstring(time);
+}
+
+struct Progress {
+    std::wstring session;
+    std::wstring timestamp;
+    std::wstring current;
+    std::wstring firstFailure;
+    std::vector<DWORD> plan;
+    size_t next{};
+    DWORD process{};
+    unsigned long long creation{};
+    unsigned long long lastAttempt{};
+    unsigned started{}, skipped{}, failed{}, unknown{}, scanFailed{};
+    unsigned restarts{};
+    DWORD recoveryCode{};
+    bool planned{}, pending{}, complete{};
+};
+
+bool loadProgress(Progress& progress) {
+    const auto data=readCheckpoint();
+    std::wstring_view remaining(data);
+    auto field=[&] {
+        auto end=remaining.find(L'\t');
+        auto value=remaining.substr(0,end);
+        remaining.remove_prefix(end==std::wstring_view::npos ? remaining.size() : end+1);
+        return value;
+    };
+    auto number=[&]<class T>(T& value) {
+        unsigned long long parsed{};
+        auto digits=field();
+        if (digits.empty()) return false;
+        for (wchar_t digit : digits) {
+            if (digit<L'0' || digit>L'9') return false;
+            const auto d=static_cast<unsigned>(digit-L'0');
+            if (parsed>(std::numeric_limits<unsigned long long>::max()-d)/10) return false;
+            parsed=parsed*10+d;
+        }
+        if (parsed>std::numeric_limits<T>::max()) return false;
+        value=static_cast<T>(parsed);
+        return true;
+    };
+    if (field()!=L"1") return false;
+    progress.session=field();
+    progress.timestamp=field();
+    progress.current=field();
+    progress.firstFailure=field();
+    size_t count{};
+    if (progress.session.empty() || progress.timestamp.empty() ||
+        !number(progress.planned) || !number(progress.pending) || !number(progress.complete) ||
+        !number(progress.next) || !number(progress.process) || !number(progress.creation) || !number(progress.lastAttempt) ||
+        !number(progress.started) || !number(progress.skipped) || !number(progress.failed) ||
+        !number(progress.unknown) || !number(progress.scanFailed) || !number(progress.restarts) ||
+        !number(progress.recoveryCode) || !number(count) ||
+        count>2048 || progress.next>count || (progress.pending && progress.next==count)) return false;
+    progress.plan.resize(count);
+    for (auto& id : progress.plan) if (!number(id) || !id) return false;
+    return remaining.empty();
+}
+
+bool saveProgress(const Progress& progress) {
+    if (progress.plan.size()>2048) return false;
+    std::wstring saved=L"1\t"+progress.session+L"\t"+progress.timestamp;
+    auto label=[&](std::wstring value) {
+        for (auto& c : value) if (c<L' ') c=L' ';
+        saved+=L'\t';
+        saved+=value;
+    };
+    auto number=[&](auto value) { saved+=L'\t'; saved+=std::to_wstring(value); };
+    label(progress.current);
+    label(progress.firstFailure);
+    number(progress.planned); number(progress.pending); number(progress.complete);
+    number(progress.next); number(progress.process); number(progress.creation); number(progress.lastAttempt);
+    number(progress.started); number(progress.skipped); number(progress.failed);
+    number(progress.unknown); number(progress.scanFailed); number(progress.restarts);
+    number(progress.recoveryCode); number(progress.plan.size());
+    for (auto id : progress.plan) number(id);
+    return writeCheckpoint(saved);
+}
+
+std::wstring summary(const Progress& progress, const wchar_t* status) {
+    auto result=progress.timestamp+L" · "+status+L" · 已发起 "+std::to_wstring(progress.started)+
+        L" 项 · 略过 "+std::to_wstring(progress.skipped)+L" 项 · 启动失败 "+
+        std::to_wstring(progress.failed)+L" 项 · 接管失败 "+std::to_wstring(progress.scanFailed)+L" 项";
+    if (progress.unknown || progress.pending)
+        result+=L" · 未确认 "+std::to_wstring(progress.unknown+(progress.pending ? 1 : 0))+L" 项";
+    if (progress.restarts) {
+        result+=L" · 续跑 "+std::to_wstring(progress.restarts)+L" 次";
+        if (progress.recoveryCode) {
+            wchar_t code[32]{};
+            swprintf(code,ARRAYSIZE(code),L" (0x%08lX)",static_cast<unsigned long>(progress.recoveryCode));
+            result+=code;
+        }
+    }
+    if (!progress.current.empty()) result+=(progress.pending ? L" · 尝试中 " : L" · 最近处理 ")+progress.current;
+    if (!progress.firstFailure.empty()) result+=L" · 首个启动失败项 "+progress.firstFailure;
+    return result;
+}
+
+std::wstring nowLabel() {
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    wchar_t date[32]{};
+    swprintf(date,ARRAYSIZE(date),L"%04u-%02u-%02u %02u:%02u:%02u",
+        now.wYear,now.wMonth,now.wDay,now.wHour,now.wMinute,now.wSecond);
+    return date;
+}
+
+bool independentlyRegistered(const Entry& entry, const std::vector<Entry>& entries) {
+    return std::any_of(entries.begin(),entries.end(),[&](const Entry& current){return sameEntry(entry,current);});
+}
+
+unsigned long long creationTime(HANDLE process) {
+    FILETIME created{}, exited{}, kernel{}, user{};
+    if (!GetProcessTimes(process,&created,&exited,&kernel,&user)) return 0;
+    return (static_cast<unsigned long long>(created.dwHighDateTime)<<32) | created.dwLowDateTime;
+}
+
+bool processAlive(const Progress& progress) {
+    if (!progress.process || !progress.creation) return false;
+    HANDLE process=OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION,FALSE,progress.process);
+    if (!process) return false;
+    const bool alive=WaitForSingleObject(process,0)==WAIT_TIMEOUT && creationTime(process)==progress.creation;
+    CloseHandle(process);
+    return alive;
+}
+
+std::wstring lastSchedulerFailure() {
+    auto sid=userSid();
+    Com<ITaskFolder> root;
+    if (sid.empty() || !connect(root)) return {};
+    BString name(taskName(sid));
+    Com<IRegisteredTask> task;
+    LONG result{};
+    if (FAILED(root->GetTask(name.value,task.out())) ||
+        FAILED(task->get_LastTaskResult(&result)) || result==0 || result==SCHED_S_TASK_RUNNING) return {};
+    wchar_t code[48]{};
+    swprintf(code,ARRAYSIZE(code),L" · 任务结果 0x%08lX",static_cast<unsigned long>(result));
+    return code;
 }
 
 }
@@ -177,7 +342,8 @@ bool ensureTask(DWORD delay) {
         L"<DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>"
         L"<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>"
         L"<AllowStartOnDemand>true</AllowStartOnDemand><Enabled>true</Enabled>"
-        L"<ExecutionTimeLimit>PT0S</ExecutionTimeLimit></Settings>"
+        L"<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"
+        L"<RestartOnFailure><Interval>PT1M</Interval><Count>1</Count></RestartOnFailure></Settings>"
         L"<Actions Context=\"CurrentUser\"><Exec><Command>" + xmlText(path) + L"</Command>"
         L"<Arguments>--run</Arguments><WorkingDirectory>" + xmlText(working) +
         L"</WorkingDirectory></Exec></Actions></Task>");
@@ -200,65 +366,124 @@ bool removeTask() {
     return SUCCEEDED(status) || status == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
 }
 
-int runQueue() {
-    HANDLE runner{};
-    if (alreadyRunning(runner)) {
-        if (runner) CloseHandle(runner);
-        return 0;
+std::wstring readQueueSummary() {
+    Progress progress;
+    if (!loadProgress(progress)) {
+        auto legacy=readSummary();
+        return legacy.empty() ? legacy : L"旧版完成记录 · "+legacy;
     }
-    unsigned started{}, failed{}, scanFailures{};
+    if (progress.complete) return summary(progress,L"队列结束");
+    if (processAlive(progress)) return summary(progress,L"正在执行");
+    return summary(progress,L"上次队列未完成")+lastSchedulerFailure();
+}
+
+int runScheduledQueue() {
+    const auto path=executablePath();
+    if (path.empty()) return 2;
+    DWORD result{};
+    for (int attempt=0; attempt<2; ++attempt) {
+        std::wstring command=L"\""+path+L"\" --worker";
+        if (attempt) command+=L" "+std::to_wstring(result);
+        STARTUPINFOW startup{sizeof(startup)};
+        startup.dwFlags=STARTF_USESHOWWINDOW;
+        startup.wShowWindow=SW_HIDE;
+        PROCESS_INFORMATION child{};
+        result=2;
+        if (CreateProcessW(path.c_str(),command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,
+            nullptr,nullptr,&startup,&child)) {
+            CloseHandle(child.hThread);
+            if (WaitForSingleObject(child.hProcess,INFINITE)==WAIT_OBJECT_0)
+                GetExitCodeProcess(child.hProcess,&result);
+            CloseHandle(child.hProcess);
+            if (!result) return 0;
+        }
+        if (!attempt) Sleep(3000);
+    }
+    return static_cast<int>(result);
+}
+
+int runQueue(DWORD previousExit) {
+    Runner runner;
+    if (!runner.owns()) return runner.state==WAIT_TIMEOUT ? 0 : 2;
+    const auto session=logonIdentity();
+    if (session.empty()) return 2;
+    Progress progress;
     DWORD gap{};
-    std::vector<Managed> items;
-    std::vector<DWORD> skip;
     {
         Lock lock;
-        if (!lock) {
-            CloseHandle(runner);
-            return 2;
+        if (!lock) return 2;
+        if (!loadProgress(progress) || progress.session!=session) {
+            progress={};
+            progress.session=session;
+            progress.timestamp=nowLabel();
         }
+        if (progress.complete) return 0;
+        if (progress.process || previousExit) ++progress.restarts;
+        if (previousExit) progress.recoveryCode=previousExit;
+        progress.process=GetCurrentProcessId();
+        progress.creation=creationTime(GetCurrentProcess());
+        if (!saveProgress(progress)) return 2;
         gap = preferences().gap;
-        items = scan(true, &skip, &scanFailures);
+        if (progress.pending) {
+            ++progress.unknown;
+            ++progress.next;
+            progress.pending=false;
+            if (!saveProgress(progress)) return 2;
+        }
+        if (!progress.planned) {
+            const auto original=discover();
+            for (const auto& item : queue()) {
+                if (item.entry.targetMissing || !item.entry.enabled || hasIndependentStartup(item.entry) ||
+                    independentlyRegistered(item.entry,original)) ++progress.skipped;
+                else progress.plan.push_back(item.id);
+            }
+            progress.planned=true;
+            if (!saveProgress(progress)) return 2;
+        }
     }
-    std::wstring failedNames;
-    bool attempted = false;
-    for (const auto& item : items) {
-        if (std::find(skip.begin(), skip.end(), item.id) != skip.end()) continue;
-        if (attempted && gap) Sleep(gap * 1000);
+    for (; progress.next<progress.plan.size();) {
+        if (progress.lastAttempt && gap) {
+            const auto nextAllowed=progress.lastAttempt+static_cast<unsigned long long>(gap)*1000;
+            const auto now=GetTickCount64();
+            if (now<nextAllowed && now>=progress.lastAttempt)
+                Sleep(static_cast<DWORD>(nextAllowed-now));
+        }
         Lock lock;
-        if (!lock) {
-            ++failed;
-            if (failedNames.empty()) failedNames = item.entry.name;
-            continue;
-        }
+        if (!lock) return 2;
         const auto current = queue();
-        if (std::none_of(current.begin(), current.end(), [&](const Managed& row) { return row.id == item.id; }))
-            continue;
-        if (launch(item)) ++started;
+        const auto item=std::find_if(current.begin(),current.end(),[&](const Managed& row) {
+            return row.id==progress.plan[progress.next];
+        });
+        if (item==current.end() || item->entry.targetMissing || !item->entry.enabled ||
+            hasIndependentStartup(item->entry) || independentlyRegistered(item->entry,discover()) ||
+            alreadyActive(item->entry)) ++progress.skipped;
         else {
-            ++failed;
-            if (failedNames.empty()) failedNames = item.entry.name;
+            progress.pending=true;
+            progress.current=item->entry.name.substr(0,120);
+            progress.lastAttempt=GetTickCount64();
+            if (!saveProgress(progress)) return 2;
+            if (launch(*item)) ++progress.started;
+            else {
+                const DWORD error=GetLastError();
+                ++progress.failed;
+                if (progress.firstFailure.empty()) progress.firstFailure=progress.current+
+                    L" (Win32 "+std::to_wstring(error)+L")";
+            }
+            progress.lastAttempt=GetTickCount64();
         }
-        attempted = true;
+        ++progress.next;
+        progress.pending=false;
+        if (!saveProgress(progress)) return 2;
     }
     {
         Lock lock;
-        if (lock) {
-            if (started) scan(false, nullptr, &scanFailures);
-            SYSTEMTIME now{};
-            GetLocalTime(&now);
-            wchar_t date[32]{};
-            swprintf(date, ARRAYSIZE(date), L"%04u-%02u-%02u %02u:%02u",
-                now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute);
-            auto summary = std::wstring(date) + L" 已发起 " + std::to_wstring(started) +
-                L" 项 · 略过 " + std::to_wstring(skip.size()) + L" 项 · 启动失败 " + std::to_wstring(failed) +
-                L" 项 · 接管失败 " + std::to_wstring(scanFailures) + L" 项";
-            if (!failedNames.empty()) summary += L" · 首个启动失败项 " + failedNames.substr(0, 120);
-            writeSummary(summary);
-        }
+        if (!lock) return 2;
+        progress.scanFailed=scan();
+        progress.complete=true;
+        if (!saveProgress(progress)) return 2;
+        writeSummary(summary(progress,L"队列结束"));
     }
-    ReleaseMutex(runner);
-    CloseHandle(runner);
-    return failed || scanFailures ? 1 : 0;
+    return 0;
 }
 
 }

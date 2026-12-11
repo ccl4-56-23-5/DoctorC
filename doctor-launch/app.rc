@@ -3,8 +3,8 @@
 1 RT_MANIFEST "app.manifest"
 
 1 VERSIONINFO
-FILEVERSION 0,1,4,5
-PRODUCTVERSION 0,1,4,5
+FILEVERSION 0,1,5,6
+PRODUCTVERSION 0,1,5,6
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0
 FILEOS VOS_NT_WINDOWS32
@@ -15,11 +15,11 @@ BEGIN
     BLOCK "040904B0"
     BEGIN
       VALUE "FileDescription", "LaunchDoctorC"
-      VALUE "FileVersion", "0.1.4beta+5"
+      VALUE "FileVersion", "0.1.5beta+6"
       VALUE "InternalName", "StartupRelay"
       VALUE "OriginalFilename", "LaunchDoctorC.exe"
       VALUE "ProductName", "LaunchDoctorC"
-      VALUE "ProductVersion", "0.1.4beta+5"
+      VALUE "ProductVersion", "0.1.5beta+6"
     END
   END
   BLOCK "VarFileInfo"

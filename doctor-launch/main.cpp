@@ -22,10 +22,10 @@ int testCommand(int count, wchar_t** args) {
         return ensureTask(prefs.delay) && savePreferences(prefs) ? 0 : 11;
     }
     if (command == L"--test-scan") {
-        unsigned failures{};
-        scan(false, nullptr, &failures);
-        return failures ? 12 : 0;
+        return scan() ? 12 : 0;
     }
+    if (command == L"--test-reset-run") return writeCheckpoint(L"") ? 0 : 25;
+    if (command == L"--test-observe-run") return writeSummary(readQueueSummary()) ? 0 : 26;
     if (count != 3) return 13;
     if (command == L"--test-icon") {
         auto check = [](const Entry& entry, const Managed* managed) {
@@ -78,7 +78,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         result = openSettings(instance, show);
     } else if (args && count > 1) {
         std::wstring command = args[1];
-        if (command == L"--run" && count == 2) result = runQueue();
+        if (command == L"--run" && count == 2) result = runScheduledQueue();
+        else if (command == L"--worker" && count == 2) result = runQueue();
+        else if (command == L"--worker" && count == 3) {
+            wchar_t* end{};
+            const auto code=wcstoul(args[2],&end,10);
+            if (*args[2] && !*end) result=runQueue(code);
+        }
         else if (command == L"--register" && count == 2) {
             Lock lock;
             if (lock) {

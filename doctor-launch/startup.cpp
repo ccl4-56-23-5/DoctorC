@@ -3,6 +3,7 @@
 #include <sddl.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <tlhelp32.h>
 #include <algorithm>
 #include <optional>
 
@@ -287,6 +288,8 @@ Records readRecords() {
         if (entry.name.empty() || (entry.source == Source::UserFolder && !safeShortcutName(entry.name))) continue;
         entry.command = stringValue(key.handle, L"Command", &entry.type);
         if (entry.source == Source::UserRun) entry.targetMissing = missingRunTarget(entry);
+        const auto approval=approvalLocation(entry.source);
+        entry.enabled=enabled(approval.hive,approval.category,entry.name);
         if (mode == 2)
             result.exclusions.push_back(std::move(entry));
         else
@@ -400,6 +403,16 @@ bool writeSummary(const std::wstring& summary) {
     return setString(key.handle, L"LastRun", summary);
 }
 
+std::wstring readCheckpoint() {
+    Key key(HKEY_CURRENT_USER, settingsKey, KEY_QUERY_VALUE);
+    return stringValue(key.handle, L"RunCheckpoint");
+}
+
+bool writeCheckpoint(const std::wstring& checkpoint) {
+    Key key(HKEY_CURRENT_USER, settingsKey, KEY_SET_VALUE);
+    return setString(key.handle, L"RunCheckpoint",checkpoint);
+}
+
 Preferences preferences() {
     Key key(HKEY_CURRENT_USER, settingsKey, KEY_QUERY_VALUE);
     DWORD timing = number(key.handle, L"Timing", MAKELONG(30, 3));
@@ -483,7 +496,7 @@ bool takeOver(const Entry& entry) { return saveAndSuppress(entry, false); }
 bool blockStartup(const Entry& entry) { return saveAndSuppress(entry, true); }
 
 bool setBlocked(const Managed& item, bool blocked) {
-    if (hasIndependentStartup(item.entry) || (!blocked && item.entry.targetMissing)) return false;
+    if (hasIndependentStartup(item.entry) || (!blocked && (item.entry.targetMissing || !item.entry.enabled))) return false;
     const auto original = discover();
     const auto current = std::find_if(original.begin(), original.end(), [&](const Entry& entry) {
         return sameEntry(entry, item.entry);
@@ -596,38 +609,25 @@ bool removeInvalidStartup(const Entry& entry) {
     return RegFlushKey(run.handle)==ERROR_SUCCESS;
 }
 
-std::vector<Managed> scan(bool deferNew, std::vector<DWORD>* skip, unsigned* failures) {
+unsigned scan() {
     auto records = readRecords();
     bool automatic = preferences().automatic;
-    if (skip) {
-        for (const auto& item : records.active)
-            if (!item.blocked && (item.entry.targetMissing || hasIndependentStartup(item.entry)))
-                skip->push_back(item.id);
-    }
+    unsigned failures{};
     for (const auto& entry : discover()) {
         if (hasIndependentStartup(entry)) continue;
         auto managed = std::find_if(records.active.begin(), records.active.end(),
             [&](const Managed& item) { return sameEntry(entry, item.entry); });
         if (managed != records.active.end()) {
             if (!managed->blocked && entry.targetMissing) continue;
-            if (skip && !managed->blocked && std::find(skip->begin(), skip->end(), managed->id) == skip->end())
-                skip->push_back(managed->id);
-            if (entry.enabled && !suppress(entry, *managed)) ++*failures;
+            if (entry.enabled && !suppress(entry, *managed)) ++failures;
             continue;
         }
         if (!automatic || !entry.eligible || !entry.enabled) continue;
         auto excludes = [&](const Entry& item) { return sameEntry(entry, item); };
         if (std::any_of(records.exclusions.begin(), records.exclusions.end(), excludes)) continue;
-        if (!takeOver(entry)) {
-            ++*failures;
-            continue;
-        }
-        if (deferNew && skip) {
-            Key root(HKEY_CURRENT_USER, settingsKey, KEY_QUERY_VALUE);
-            skip->push_back(number(root.handle, L"NextId") - 1);
-        }
+        if (!takeOver(entry)) ++failures;
     }
-    return queue();
+    return failures;
 }
 
 bool restore(const Managed& item, bool rememberExclusion) {
@@ -646,7 +646,7 @@ bool move(const Managed& item, int direction) {
     auto items = queue();
     const auto originals = discover();
     std::erase_if(items, [&](const Managed& candidate) {
-        return candidate.entry.targetMissing || hasIndependentStartup(candidate.entry) ||
+        return !candidate.entry.enabled || candidate.entry.targetMissing || hasIndependentStartup(candidate.entry) ||
             std::any_of(originals.begin(), originals.end(), [&](const Entry& entry) {
                 return entry.enabled && sameEntry(entry, candidate.entry);
             });
@@ -672,8 +672,9 @@ static bool startWithoutConsole(std::wstring command, const wchar_t* executable 
         SEM_NOGPFAULTERRORBOX,&previous) != FALSE;
     const bool started=!command.empty() && CreateProcessW(executable,command.data(),nullptr,nullptr,FALSE,
         CREATE_NO_WINDOW,nullptr,directory,&startup,&process);
+    const auto error=command.empty() ? ERROR_INVALID_PARAMETER : GetLastError();
     if (controlled) SetThreadErrorMode(previous,nullptr);
-    if (!started) return false;
+    if (!started) { SetLastError(error); return false; }
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
     return true;
@@ -684,6 +685,7 @@ static std::optional<bool> startConsoleShortcut(const std::wstring& path) {
     if (FAILED(CoCreateInstance(CLSID_ShellLink,nullptr,CLSCTX_INPROC_SERVER,IID_IShellLinkW,
         reinterpret_cast<void**>(&link)))) return {};
     std::optional<bool> result;
+    DWORD error{};
     IPersistFile* file{};
     if (SUCCEEDED(link->QueryInterface(IID_IPersistFile,reinterpret_cast<void**>(&file)))) {
         if (SUCCEEDED(file->Load(path.c_str(),STGM_READ))) {
@@ -716,18 +718,53 @@ static std::optional<bool> startConsoleShortcut(const std::wstring& path) {
                             arguments.c_str()+L"\"",shell.c_str(),directory[0] ? directory : nullptr);
                     }
                 }
+                if (result && !*result) error=GetLastError();
             }
         }
         file->Release();
     }
     link->Release();
+    if (result && !*result) SetLastError(error);
     return result;
+}
+
+bool alreadyActive(const Entry& entry) {
+    // A process path alone is insufficient to distinguish invocations with arguments.
+    if (entry.source!=Source::UserRun || entry.type!=REG_SZ) return false;
+    auto target=entry.command;
+    const auto first=target.find_first_not_of(L" \t");
+    if (first==std::wstring::npos) return false;
+    target=target.substr(first,target.find_last_not_of(L" \t")-first+1);
+    if (target.front()==L'"' && target.back()==L'"' && target.size()>2)
+        target=target.substr(1,target.size()-2);
+    if (target.size()<7 || target[1]!=L':' || target[2]!=L'\\' ||
+        target.find(L'"')!=std::wstring::npos || !sameText(target.substr(target.size()-4),L".exe")) return false;
+    const auto name=target.substr(target.find_last_of(L'\\')+1);
+    DWORD session{};
+    if (!ProcessIdToSessionId(GetCurrentProcessId(),&session)) return false;
+    HANDLE snapshot=CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0);
+    if (snapshot==INVALID_HANDLE_VALUE) return false;
+    PROCESSENTRY32W process{sizeof(process)};
+    bool found=false;
+    if (Process32FirstW(snapshot,&process)) do {
+        DWORD processSession{};
+        if (!sameText(name,process.szExeFile) || !ProcessIdToSessionId(process.th32ProcessID,&processSession) ||
+            processSession!=session) continue;
+        HANDLE handle=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,process.th32ProcessID);
+        if (!handle) continue;
+        wchar_t path[32768]{};
+        DWORD length=ARRAYSIZE(path);
+        found=QueryFullProcessImageNameW(handle,0,path,&length) && sameText(target,path);
+        CloseHandle(handle);
+    } while (!found && Process32NextW(snapshot,&process));
+    CloseHandle(snapshot);
+    return found;
 }
 
 bool launch(const Managed& item) {
     if (item.entry.source == Source::UserFolder) {
         auto file = backupPath(item.id);
-        if (!validShortcut(file)) return false;
+        if (!validShortcut(file)) { SetLastError(ERROR_FILE_NOT_FOUND); return false; }
         if (const auto console = startConsoleShortcut(file); console.has_value()) return *console;
         SHELLEXECUTEINFOW info{sizeof(info)};
         info.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
@@ -738,10 +775,10 @@ bool launch(const Managed& item) {
     auto command = item.entry.command;
     if (item.entry.type == REG_EXPAND_SZ) {
         DWORD size = ExpandEnvironmentStringsW(command.c_str(), nullptr, 0);
-        if (!size || size > 32767) return false;
+        if (!size || size > 32767) { SetLastError(size ? ERROR_FILENAME_EXCED_RANGE : GetLastError()); return false; }
         std::wstring expanded(size, L'\0');
         DWORD written = ExpandEnvironmentStringsW(command.c_str(), expanded.data(), size);
-        if (!written || written > size) return false;
+        if (!written || written > size) { SetLastError(written ? ERROR_INSUFFICIENT_BUFFER : GetLastError()); return false; }
         expanded.resize(written - 1);
         command = std::move(expanded);
     }

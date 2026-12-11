@@ -270,7 +270,7 @@ bool Settings::permits(const Row& row, Mode mode) const {
     if (row.external || row.conflict) return false;
     if (mode == Mode::Original)
         return (row.record || !row.entry.enabled) && canSetWindowsStartup(row.entry,true);
-    if (mode == Mode::Stagger) return row.mode!=mode && taskReady && !row.entry.targetMissing &&
+    if (mode == Mode::Stagger) return row.mode!=mode && taskReady && row.entry.enabled && !row.entry.targetMissing &&
         (row.record || (row.entry.eligible && row.entry.enabled));
     return (row.record || row.entry.enabled) && canSetWindowsStartup(row.entry,false);
 }
@@ -303,7 +303,7 @@ void Settings::showRows(const Entry* preserve) {
     for (size_t i=0;i<rows.size();++i) {
         const auto& row = rows[i];
         const bool disabled = row.mode == Mode::Block;
-        if ((tab==1 && row.mode!=Mode::Stagger) || (tab==2 && row.mode!=Mode::Original) ||
+        if ((tab==1 && !row.ordinal) || (tab==2 && row.mode!=Mode::Original) ||
             (tab==3 && !disabled) || (tab==4 && (!row.record || !row.record->blocked))) continue;
         if (!searchFor.empty() && lower(row.entry.name+L" "+sourceName(row.entry.source)).find(searchFor)==std::wstring::npos)
             continue;
@@ -328,10 +328,9 @@ void Settings::refresh(bool applyScan, const std::wstring& message) {
         SetWindowTextW(summary,L"启动项正在更新，请稍后重试。");
         return;
     }
-    unsigned failures{};
     displayedRules = preferences();
     taskReady = ensureTask(displayedRules.delay);
-    if (applyScan && taskReady) relay::scan(false,nullptr,&failures);
+    const unsigned failures=applyScan && taskReady ? relay::scan() : 0;
     auto records = managedEntries();
     auto discoveries = discover();
     SendMessageW(list,LB_RESETCONTENT,0,0);
@@ -345,10 +344,10 @@ void Settings::refresh(bool applyScan, const std::wstring& message) {
         const bool conflict = std::any_of(discoveries.begin(),discoveries.end(),[&](const Entry& e) {
             return e.enabled && sameEntry(e,item.entry);
         });
-        const bool scheduled = !item.blocked && !external && !item.entry.targetMissing && !conflict;
-        auto mode = external ? Mode::ReadOnly : item.blocked ? Mode::Block : Mode::Stagger;
+        const bool scheduled = !item.blocked && item.entry.enabled && !external && !item.entry.targetMissing && !conflict;
+        const auto mode = external ? Mode::ReadOnly : item.blocked || !item.entry.enabled ? Mode::Block : Mode::Stagger;
         std::wstring state = scheduled ? L"延迟队列" : external ? L"独立计划任务" : conflict ? L"原入口仍启用" :
-            item.entry.targetMissing ? L"程序缺失" : L"旧备份 · 已停用";
+            item.entry.targetMissing ? L"程序缺失" : item.blocked ? L"旧备份 · 已停用" : L"Windows已禁用";
         rows.push_back({item.entry,item,mode,state,scheduled ? ++ordinal : 0,external,conflict});
         if (scheduled) {
             if (item.id == selectedId) queueSelection = static_cast<int>(order.size());
@@ -374,7 +373,7 @@ void Settings::refresh(bool applyScan, const std::wstring& message) {
     SetWindowTextW(counts,totals.c_str());
     lastMessage = !taskReady ? L"延迟队列的登录任务尚未就绪" : failures ? L"扫描完成 · 部分原启动入口仍在使用" :
         !message.empty() ? message : applyScan ? L"扫描完成" : L"启动设置已更新";
-    const auto report = readSummary();
+    const auto report = readQueueSummary();
     if (!report.empty()) lastMessage += L"  /  " + report;
     SetWindowTextW(summary,lastMessage.c_str());
     invalidate();

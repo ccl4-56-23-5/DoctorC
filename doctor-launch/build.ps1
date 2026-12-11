@@ -6,10 +6,10 @@ $localZig = Join-Path $workspace 'tool\Win\zig-x86_64-windows-0.17.1\zig.exe'
 $localInno = Join-Path $workspace 'tool\Win\InnoSetup-6.7.4\ISCC.exe'
 $personalWorkspace = Test-Path -LiteralPath $localZig
 $work = if ($WorkDir) { [IO.Path]::GetFullPath($WorkDir) } elseif ($personalWorkspace) {
-    Join-Path $workspace '.cache\LaunchDoctorC\0.1.4beta+5'
+    Join-Path $workspace '.cache\LaunchDoctorC\0.1.5beta+6'
 } else { Join-Path $PSScriptRoot '.build' }
 $delivery = if ($DeliveryDir) { [IO.Path]::GetFullPath($DeliveryDir) } elseif ($personalWorkspace) {
-    Join-Path $workspace 'output\LaunchDoctorC\0.1.4beta+5'
+    Join-Path $workspace 'output\LaunchDoctorC\0.1.5beta+6'
 } else { Join-Path $PSScriptRoot 'dist' }
 $zig = if ($ZigPath) { [IO.Path]::GetFullPath($ZigPath) } elseif ($personalWorkspace) {
     $localZig
@@ -31,7 +31,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Resource build failed ($LASTEXITCODE)" }
     $sources = @('main.cpp', 'settings.cpp', 'startup.cpp', 'scheduler.cpp', 'entry_icon.cpp', $resource)
     $libraries = @('-lcomctl32', '-luser32', '-lgdi32', '-ladvapi32', '-lshell32', '-lole32',
-        '-loleaut32', '-luuid')
+        '-loleaut32', '-luuid', '-lsecur32')
     & $zig c++ -target x86_64-windows-gnu -std=c++20 -Os -s -municode -mwindows -Wno-unused-command-line-argument -fno-exceptions @definitions -o $binary @sources @libraries
     if ($LASTEXITCODE -ne 0) { throw "Native build failed ($LASTEXITCODE)" }
     if (!$Fixture) {
@@ -39,7 +39,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Installer build failed ($LASTEXITCODE)" }
     }
     Get-Item -LiteralPath $binary
-    if (!$Fixture) { Get-Item -LiteralPath (Join-Path $delivery 'LaunchDoctorC-0.1.4beta+5-x64-setup.exe') }
+    if (!$Fixture) { Get-Item -LiteralPath (Join-Path $delivery 'LaunchDoctorC-0.1.5beta+6-x64-setup.exe') }
 } finally {
     Pop-Location
 }
