@@ -666,6 +666,7 @@ bool move(const Managed& item, int direction) {
 static bool startWithoutConsole(std::wstring command, const wchar_t* executable = nullptr,
                                 const wchar_t* directory = nullptr) {
     STARTUPINFOW startup{sizeof(startup)};
+    startup.dwFlags = STARTF_FORCEOFFFEEDBACK;
     PROCESS_INFORMATION process{};
     DWORD previous{};
     const bool controlled=SetThreadErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX |
@@ -678,6 +679,22 @@ static bool startWithoutConsole(std::wstring command, const wchar_t* executable 
     CloseHandle(process.hThread);
     CloseHandle(process.hProcess);
     return true;
+}
+
+static bool batchScript(const std::wstring& path) {
+    return path.size() > 4 && (sameText(path.substr(path.size()-4),L".cmd") ||
+        sameText(path.substr(path.size()-4),L".bat"));
+}
+
+static bool startBatchScript(const std::wstring& path, const std::wstring& arguments,
+                             const wchar_t* directory = nullptr) {
+    wchar_t system[MAX_PATH]{};
+    const UINT length = GetSystemDirectoryW(system,ARRAYSIZE(system));
+    if (!length) return false;
+    if (length >= ARRAYSIZE(system)) { SetLastError(ERROR_INSUFFICIENT_BUFFER); return false; }
+    const auto shell = std::wstring(system)+L"\\cmd.exe";
+    return startWithoutConsole(L"\""+shell+L"\" /d /s /c \"\""+path+L"\" "+arguments+L"\"",
+        shell.c_str(),directory);
 }
 
 static std::optional<bool> startConsoleShortcut(const std::wstring& path) {
@@ -701,22 +718,16 @@ static std::optional<bool> startConsoleShortcut(const std::wstring& path) {
                 SUCCEEDED(link->GetPath(target,ARRAYSIZE(target),nullptr,0)) && target[0] &&
                 SUCCEEDED(link->GetArguments(arguments.data(),static_cast<int>(arguments.size()))) &&
                 SUCCEEDED(link->GetWorkingDirectory(directory,ARRAYSIZE(directory)))) {
-                SHFILEINFOW info{};
-                const auto image=SHGetFileInfoW(target,0,&info,sizeof(info),SHGFI_EXETYPE);
                 const std::wstring executable(target);
-                const bool script=executable.size()>4 && (sameText(executable.substr(executable.size()-4),L".cmd") ||
-                    sameText(executable.substr(executable.size()-4),L".bat"));
-                if (LOWORD(image)==IMAGE_NT_SIGNATURE && HIWORD(image)==0)
-                    result=startWithoutConsole(L"\""+executable+L"\" "+arguments.c_str(),target,
-                        directory[0] ? directory : nullptr);
-                else if (script) {
-                    wchar_t system[MAX_PATH]{};
-                    const UINT length=GetSystemDirectoryW(system,ARRAYSIZE(system));
-                    if (length && length<ARRAYSIZE(system)) {
-                        auto shell=std::wstring(system)+L"\\cmd.exe";
-                        result=startWithoutConsole(L"\""+shell+L"\" /d /s /c \"\""+executable+L"\" "+
-                            arguments.c_str()+L"\"",shell.c_str(),directory[0] ? directory : nullptr);
-                    }
+                const auto workingDirectory = directory[0] ? directory : nullptr;
+                // SHGFI_EXETYPE can report the batch file's interpreter as a console PE.
+                if (batchScript(executable)) {
+                    result=startBatchScript(executable,arguments.c_str(),workingDirectory);
+                } else {
+                    SHFILEINFOW info{};
+                    const auto image=SHGetFileInfoW(target,0,&info,sizeof(info),SHGFI_EXETYPE);
+                    if (LOWORD(image)==IMAGE_NT_SIGNATURE && HIWORD(image)==0)
+                        result=startWithoutConsole(L"\""+executable+L"\" "+arguments.c_str(),target,workingDirectory);
                 }
                 if (result && !*result) error=GetLastError();
             }
@@ -767,7 +778,7 @@ bool launch(const Managed& item) {
         if (!validShortcut(file)) { SetLastError(ERROR_FILE_NOT_FOUND); return false; }
         if (const auto console = startConsoleShortcut(file); console.has_value()) return *console;
         SHELLEXECUTEINFOW info{sizeof(info)};
-        info.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
+        info.fMask = SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC | SEE_MASK_NO_CONSOLE;
         info.lpFile = file.c_str();
         info.nShow = SW_SHOWDEFAULT;
         return ShellExecuteExW(&info) != FALSE;
@@ -781,6 +792,19 @@ bool launch(const Managed& item) {
         if (!written || written > size) { SetLastError(written ? ERROR_INSUFFICIENT_BUFFER : GetLastError()); return false; }
         expanded.resize(written - 1);
         command = std::move(expanded);
+    }
+    const auto begin = command.find_first_not_of(L" \t");
+    if (begin != std::wstring::npos) {
+        const bool quoted = command[begin] == L'"';
+        const auto start = begin + (quoted ? 1 : 0);
+        const auto end = command.find_first_of(quoted ? L"\"" : L" \t",start);
+        if (!quoted || end != std::wstring::npos) {
+            const auto target = command.substr(start,end-start);
+            if (batchScript(target)) {
+                const auto argumentStart = end == std::wstring::npos ? end : end+(quoted ? 1 : 0);
+                return startBatchScript(target,argumentStart == std::wstring::npos ? L"" : command.substr(argumentStart));
+            }
+        }
     }
     return startWithoutConsole(std::move(command));
 }

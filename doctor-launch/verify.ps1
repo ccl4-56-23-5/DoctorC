@@ -2,7 +2,7 @@ param([string]$FixturePath)
 
 $ErrorActionPreference = 'Stop'
 $workspace = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
-$fixture = if ($FixturePath) { [IO.Path]::GetFullPath($FixturePath) } elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot '.build\LaunchDoctorCFixture.exe')) { Join-Path $PSScriptRoot '.build\LaunchDoctorCFixture.exe' } else { Join-Path $workspace '.cache\LaunchDoctorC\0.1.5beta+6\LaunchDoctorCFixture.exe' }
+$fixture = if ($FixturePath) { [IO.Path]::GetFullPath($FixturePath) } elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot '.build\LaunchDoctorCFixture.exe')) { Join-Path $PSScriptRoot '.build\LaunchDoctorCFixture.exe' } else { Join-Path $workspace '.cache\LaunchDoctorC\0.1.6beta+7\LaunchDoctorCFixture.exe' }
 $fixtureRoot = Join-Path $env:LOCALAPPDATA 'StartupRelayFixture'
 $folder = Join-Path $fixtureRoot Startup
 $run = 'HKCU:\Software\StartupRelayFixtureRun'

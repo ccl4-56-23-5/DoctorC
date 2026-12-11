@@ -6,10 +6,10 @@ $localZig = Join-Path $workspace 'tool\Win\zig-x86_64-windows-0.17.1\zig.exe'
 $localInno = Join-Path $workspace 'tool\Win\InnoSetup-6.7.4\ISCC.exe'
 $personalWorkspace = Test-Path -LiteralPath $localZig
 $work = if ($WorkDir) { [IO.Path]::GetFullPath($WorkDir) } elseif ($personalWorkspace) {
-    Join-Path $workspace '.cache\LaunchDoctorC\0.1.5beta+6'
+    Join-Path $workspace '.cache\LaunchDoctorC\0.1.6beta+7'
 } else { Join-Path $PSScriptRoot '.build' }
 $delivery = if ($DeliveryDir) { [IO.Path]::GetFullPath($DeliveryDir) } elseif ($personalWorkspace) {
-    Join-Path $workspace 'output\LaunchDoctorC\0.1.5beta+6'
+    Join-Path $workspace 'output\LaunchDoctorC\0.1.6beta+7'
 } else { Join-Path $PSScriptRoot 'dist' }
 $zig = if ($ZigPath) { [IO.Path]::GetFullPath($ZigPath) } elseif ($personalWorkspace) {
     $localZig
@@ -39,7 +39,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "Installer build failed ($LASTEXITCODE)" }
     }
     Get-Item -LiteralPath $binary
-    if (!$Fixture) { Get-Item -LiteralPath (Join-Path $delivery 'LaunchDoctorC-0.1.5beta+6-x64-setup.exe') }
+    if (!$Fixture) { Get-Item -LiteralPath (Join-Path $delivery 'LaunchDoctorC-0.1.6beta+7-x64-setup.exe') }
 } finally {
     Pop-Location
 }
