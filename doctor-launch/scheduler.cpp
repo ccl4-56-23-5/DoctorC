@@ -219,10 +219,6 @@ std::wstring nowLabel() {
     return date;
 }
 
-bool independentlyRegistered(const Entry& entry, const std::vector<Entry>& entries) {
-    return std::any_of(entries.begin(),entries.end(),[&](const Entry& current){return sameEntry(entry,current);});
-}
-
 unsigned long long creationTime(HANDLE process) {
     FILETIME created{}, exited{}, kernel{}, user{};
     if (!GetProcessTimes(process,&created,&exited,&kernel,&user)) return 0;
@@ -433,8 +429,7 @@ int runQueue(DWORD previousExit) {
         if (!progress.planned) {
             const auto original=discover();
             for (const auto& item : queue()) {
-                if (item.entry.targetMissing || !item.entry.enabled || hasIndependentStartup(item.entry) ||
-                    independentlyRegistered(item.entry,original)) ++progress.skipped;
+                if (!queueReady(item,original)) ++progress.skipped;
                 else progress.plan.push_back(item.id);
             }
             progress.planned=true;
@@ -454,8 +449,7 @@ int runQueue(DWORD previousExit) {
         const auto item=std::find_if(current.begin(),current.end(),[&](const Managed& row) {
             return row.id==progress.plan[progress.next];
         });
-        if (item==current.end() || item->entry.targetMissing || !item->entry.enabled ||
-            hasIndependentStartup(item->entry) || independentlyRegistered(item->entry,discover()) ||
+        if (item==current.end() || !queueReady(*item,discover()) ||
             alreadyActive(item->entry)) ++progress.skipped;
         else {
             progress.pending=true;

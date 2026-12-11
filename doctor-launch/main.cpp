@@ -4,6 +4,7 @@
 namespace {
 using namespace relay;
 int unregister() {
+    if (!restoreDelayedApprovals()) return 6;
     Lock lock;
     if (!lock) return 2;
     for (const auto& item : managedEntries())
@@ -14,6 +15,15 @@ int unregister() {
 
 #ifdef STARTRELAY_TEST
 int testCommand(int count, wchar_t** args) {
+    if (count == 4 && std::wstring(args[1]) == L"--test-mode") {
+        const std::wstring wanted=args[2];
+        if (wanted!=L"native" && wanted!=L"disabled" && wanted!=L"delay") return 27;
+        for (const auto& item : managedEntries())
+            if (item.entry.name==args[3]) return changeStartupMode(nullptr,item.entry,&item,wanted==L"delay",wanted==L"native") ? 28 : 0;
+        for (const auto& entry : discover())
+            if (entry.name==args[3]) return changeStartupMode(nullptr,entry,nullptr,wanted==L"delay",wanted==L"native") ? 28 : 0;
+        return 27;
+    }
     Lock lock;
     if (!lock) return 10;
     std::wstring command = args[1];

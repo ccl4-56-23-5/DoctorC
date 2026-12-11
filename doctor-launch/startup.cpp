@@ -208,6 +208,10 @@ bool systemStartupSource(Source source) {
     return source == Source::MachineRun || source == Source::MachineRun32 || source == Source::CommonFolder;
 }
 
+bool folderSource(Source source) {
+    return source == Source::UserFolder || source == Source::CommonFolder;
+}
+
 ApprovalLocation approvalLocation(Source source) {
     switch (source) {
     case Source::UserRun: return {HKEY_CURRENT_USER, L"Run"};
@@ -292,17 +296,19 @@ Records readRecords() {
         Key key(HKEY_CURRENT_USER, itemKey(id), KEY_QUERY_VALUE);
         DWORD mode = number(key.handle, L"Mode");
         DWORD source = number(key.handle, L"Source", MAXDWORD);
-        if (mode < 1 || mode > 3 || source > static_cast<DWORD>(Source::UserFolder)) continue;
+        if (mode < 1 || mode > 4 || source > static_cast<DWORD>(Source::CommonFolder) ||
+            (mode != 4 && source > static_cast<DWORD>(Source::UserFolder))) continue;
         Entry entry{static_cast<Source>(source), stringValue(key.handle, L"Name")};
-        if (entry.name.empty() || (entry.source == Source::UserFolder && !safeShortcutName(entry.name))) continue;
+        if (entry.name.empty() || (folderSource(entry.source) && !safeShortcutName(entry.name))) continue;
         entry.command = stringValue(key.handle, L"Command", &entry.type);
-        if (entry.source == Source::UserRun) entry.targetMissing = missingRunTarget(entry);
+        if (!folderSource(entry.source)) entry.targetMissing = missingRunTarget(entry);
         const auto approval=approvalLocation(entry.source);
         entry.enabled=enabled(approval.hive,approval.category,entry.name);
         if (mode == 2)
             result.exclusions.push_back(std::move(entry));
         else
-            result.active.push_back({std::move(entry), id, number(key.handle, L"Rank", id), mode == 3});
+            result.active.push_back({std::move(entry), id, number(key.handle, L"Rank", id), mode == 3,
+                mode == 4, number(key.handle,L"NativeWasEnabled") != 0});
     }
     std::sort(result.active.begin(), result.active.end(), [](const Managed& a, const Managed& b) {
         return a.rank == b.rank ? a.id < b.id : a.rank < b.rank;
@@ -311,7 +317,7 @@ Records readRecords() {
 }
 
 bool sourceMatchesBackup(const Entry& current, const Managed& item) {
-    if (current.source == Source::UserRun)
+    if (!folderSource(current.source))
         return current.type == item.entry.type && current.command == item.entry.command;
     auto original = shortcutBytes(originalPath(current));
     auto backup = shortcutBytes(backupPath(item.id));
@@ -634,6 +640,124 @@ DWORD requestSystemStartupChange(HWND owner, const Entry& entry, bool enable) {
     return result;
 }
 
+bool canDelayStartup(const Entry& entry) {
+    return !entry.command.empty() && !entry.targetMissing &&
+        (!folderSource(entry.source) || (safeShortcutName(entry.name) && validShortcut(entry.command))) &&
+        windowsStartupAccess(entry,false) != StartupAccess::Unavailable;
+}
+
+static const Entry* findOriginal(const std::vector<Entry>& originals, const Entry& entry) {
+    const auto found = std::find_if(originals.begin(),originals.end(),[&](const Entry& candidate) {
+        return sameEntry(entry,candidate);
+    });
+    return found == originals.end() ? nullptr : &*found;
+}
+
+bool originalConflict(const Managed& item, const std::vector<Entry>& originals) {
+    const auto current=findOriginal(originals,item.entry);
+    return item.retainedOriginal ? !current || !sourceMatchesBackup(*current,item) :
+        current && current->enabled;
+}
+
+bool queueReady(const Managed& item, const std::vector<Entry>& originals) {
+    if (item.blocked || item.entry.targetMissing || hasIndependentStartup(item.entry)) return false;
+    const auto current=findOriginal(originals,item.entry);
+    if (!item.retainedOriginal) return item.entry.enabled && !current;
+    return !item.entry.enabled && current && !current->enabled && !current->targetMissing &&
+        sourceMatchesBackup(*current,item) && windowsStartupAccess(*current,false)!=StartupAccess::Unavailable;
+}
+
+static DWORD applyNativeMode(HWND owner, const Entry& entry, bool enable, const Managed* saved = nullptr) {
+    const auto access=windowsStartupAccess(entry,enable);
+    if (access == StartupAccess::Elevation) return requestSystemStartupChange(owner,entry,enable);
+    if (access == StartupAccess::Unavailable) return ERROR_ACCESS_DENIED;
+    Lock lock;
+    return lock && setWindowsStartup(entry,saved,enable) ? ERROR_SUCCESS : ERROR_ACCESS_DENIED;
+}
+
+static DWORD saveRetainedQueue(const Entry& entry) {
+    Key root(HKEY_CURRENT_USER,settingsKey,KEY_SET_VALUE | KEY_QUERY_VALUE,true);
+    const auto id=number(root.handle,L"NextId",1);
+    if (!id || id==MAXDWORD || !setNumber(root.handle,L"NextId",id+1) ||
+        RegFlushKey(root.handle)!=ERROR_SUCCESS) return 0;
+    const auto existing=managedEntries();
+    const auto rank=existing.empty() ? id : std::max(id,existing.back().rank+1);
+    if (folderSource(entry.source)) {
+        const auto bytes=shortcutBytes(entry.command);
+        const auto folder=dataPath();
+        if (!bytes || folder.empty() ||
+            (!CreateDirectoryW(folder.c_str(),nullptr) && GetLastError()!=ERROR_ALREADY_EXISTS) ||
+            !writeShortcut(backupPath(id),*bytes)) return 0;
+    }
+    Key saved(HKEY_CURRENT_USER,itemKey(id),KEY_SET_VALUE,true);
+    if (setString(saved.handle,L"Name",entry.name) &&
+        setString(saved.handle,L"Command",entry.command,folderSource(entry.source) ? REG_SZ : entry.type) &&
+        setNumber(saved.handle,L"Source",static_cast<DWORD>(entry.source)) &&
+        setNumber(saved.handle,L"Rank",rank) && setNumber(saved.handle,L"NativeWasEnabled",entry.enabled) &&
+        setNumber(saved.handle,L"Mode",4) && RegFlushKey(saved.handle)==ERROR_SUCCESS) return id;
+    RegDeleteTreeW(HKEY_CURRENT_USER,itemKey(id).c_str());
+    if (folderSource(entry.source)) DeleteFileW(backupPath(id).c_str());
+    return 0;
+}
+
+DWORD changeStartupMode(HWND owner, const Entry& entry, const Managed* saved, bool delay, bool enable) {
+    if (saved && !saved->retainedOriginal) {
+        if (!delay) return applyNativeMode(owner,saved->entry,enable,saved);
+        Lock lock;
+        if (!lock) return ERROR_BUSY;
+        if (saved->entry.enabled) return setBlocked(*saved,false) ? ERROR_SUCCESS : ERROR_ACCESS_DENIED;
+        if (!setWindowsStartup(saved->entry,saved,true)) return ERROR_ACCESS_DENIED;
+        const auto originals=discover();
+        const auto current=findOriginal(originals,entry);
+        if (current && takeOver(*current)) return ERROR_SUCCESS;
+        if (current) setWindowsStartup(*current,nullptr,false);
+        return ERROR_ACCESS_DENIED;
+    }
+
+    Entry current;
+    DWORD staged = 0;
+    {
+        Lock lock;
+        if (!lock) return ERROR_BUSY;
+        const auto originals=discover();
+        const auto found=findOriginal(originals,entry);
+        if (!found || (saved && !sourceMatchesBackup(*found,*saved)) ||
+            (!saved && (found->command!=entry.command || found->type!=entry.type))) return ERROR_FILE_NOT_FOUND;
+        current=*found;
+        if (delay && !canDelayStartup(current)) return ERROR_ACCESS_DENIED;
+        if (delay && !saved) {
+            const auto existing=managedEntries();
+            if (std::any_of(existing.begin(),existing.end(),[&](const Managed& row){return sameEntry(row.entry,current);}))
+                return ERROR_BUSY;
+            staged=saveRetainedQueue(current);
+            if (!staged) return ERROR_WRITE_FAULT;
+        }
+    }
+
+    const bool desired = !delay && enable;
+    const auto outcome=current.enabled == desired ? ERROR_SUCCESS : applyNativeMode(owner,current,desired);
+    if (outcome != ERROR_SUCCESS && !staged) return outcome;
+    if ((outcome != ERROR_SUCCESS && staged) || (!delay && saved)) {
+        Lock lock;
+        if (!lock) return ERROR_BUSY;
+        const auto id=staged ? staged : saved->id;
+        if (RegDeleteTreeW(HKEY_CURRENT_USER,itemKey(id).c_str())!=ERROR_SUCCESS) return ERROR_WRITE_FAULT;
+        if (folderSource(entry.source)) DeleteFileW(backupPath(id).c_str());
+    }
+    return outcome;
+}
+
+bool restoreDelayedApprovals() {
+    const auto originals=discover();
+    for (const auto& item : managedEntries()) {
+        if (!item.retainedOriginal || !item.nativeWasEnabled) continue;
+        const auto current=findOriginal(originals,item.entry);
+        if (current && !current->enabled && sourceMatchesBackup(*current,item) &&
+            applyNativeMode(nullptr,*current,true)!=ERROR_SUCCESS) return false;
+    }
+    return true;
+}
+
 bool removeInvalidStartup(const Entry& entry) {
     if (entry.source != Source::UserRun || !entry.targetMissing || !missingRunTarget(entry)) return false;
     auto records=managedEntries();
@@ -670,6 +794,7 @@ unsigned scan() {
         auto managed = std::find_if(records.active.begin(), records.active.end(),
             [&](const Managed& item) { return sameEntry(entry, item.entry); });
         if (managed != records.active.end()) {
+            if (managed->retainedOriginal) continue;
             if (!managed->blocked && entry.targetMissing) continue;
             if (entry.enabled && !suppress(entry, *managed)) ++failures;
             continue;
@@ -683,14 +808,14 @@ unsigned scan() {
 }
 
 bool restore(const Managed& item, bool rememberExclusion) {
-    if (!restoreOriginal(item)) return false;
+    if (!item.retainedOriginal && !restoreOriginal(item)) return false;
     if (rememberExclusion) {
         Key key(HKEY_CURRENT_USER, itemKey(item.id), KEY_SET_VALUE);
         if (!setNumber(key.handle, L"Mode", 2) || RegFlushKey(key.handle) != ERROR_SUCCESS) return false;
     } else if (RegDeleteTreeW(HKEY_CURRENT_USER, itemKey(item.id).c_str()) != ERROR_SUCCESS) {
         return false;
     }
-    if (item.entry.source == Source::UserFolder) DeleteFileW(backupPath(item.id).c_str());
+    if (folderSource(item.entry.source)) DeleteFileW(backupPath(item.id).c_str());
     return true;
 }
 
@@ -698,10 +823,7 @@ bool move(const Managed& item, int direction) {
     auto items = queue();
     const auto originals = discover();
     std::erase_if(items, [&](const Managed& candidate) {
-        return !candidate.entry.enabled || candidate.entry.targetMissing || hasIndependentStartup(candidate.entry) ||
-            std::any_of(originals.begin(), originals.end(), [&](const Entry& entry) {
-                return entry.enabled && sameEntry(entry, candidate.entry);
-            });
+        return !queueReady(candidate,originals);
     });
     auto current = std::find_if(items.begin(), items.end(), [&](const Managed& row) { return row.id == item.id; });
     if (current == items.end()) return false;
@@ -793,7 +915,7 @@ static std::optional<bool> startConsoleShortcut(const std::wstring& path) {
 
 bool alreadyActive(const Entry& entry) {
     // A process path alone is insufficient to distinguish invocations with arguments.
-    if (entry.source!=Source::UserRun || entry.type!=REG_SZ) return false;
+    if (folderSource(entry.source) || entry.type!=REG_SZ) return false;
     auto target=entry.command;
     const auto first=target.find_first_not_of(L" \t");
     if (first==std::wstring::npos) return false;
@@ -825,7 +947,7 @@ bool alreadyActive(const Entry& entry) {
 }
 
 bool launch(const Managed& item) {
-    if (item.entry.source == Source::UserFolder) {
+    if (folderSource(item.entry.source)) {
         auto file = backupPath(item.id);
         if (!validShortcut(file)) { SetLastError(ERROR_FILE_NOT_FOUND); return false; }
         if (const auto console = startConsoleShortcut(file); console.has_value()) return *console;

@@ -122,8 +122,8 @@ void Settings::create() {
     chosen = make(L"STATIC", L"", SS_LEFT | SS_ENDELLIPSIS);
     selectionState = make(L"STATIC", L"", SS_LEFT | SS_ENDELLIPSIS);
     empty = make(L"STATIC", L"没有匹配的启动项", SS_CENTER);
-    original = make(L"BUTTON", L"原生启用", WS_TABSTOP, Original);
-    stagger = make(L"BUTTON", L"延迟队列", WS_TABSTOP, Stagger);
+    original = make(L"BUTTON", L"原生启动", WS_TABSTOP, Original);
+    stagger = make(L"BUTTON", L"队列延迟", WS_TABSTOP, Stagger);
     block = make(L"BUTTON", L"原生禁用", WS_TABSTOP, Block);
     removeInvalid = make(L"BUTTON", L"清理残留", WS_TABSTOP, RemoveInvalid);
     details = make(L"STATIC", L"", SS_LEFT | SS_ENDELLIPSIS);
@@ -267,25 +267,27 @@ const Row* Settings::selected() const {
 }
 
 bool Settings::permits(const Row& row, Mode mode) const {
-    if (row.external || row.conflict) return false;
-    if (mode == Mode::Original)
-        return (row.record || !row.entry.enabled) && windowsStartupAccess(row.entry,true)!=StartupAccess::Unavailable;
-    if (mode == Mode::Stagger) return row.mode!=mode && taskReady && row.entry.enabled && !row.entry.targetMissing &&
-        (row.record || (row.entry.eligible && row.entry.enabled));
-    return (row.record || row.entry.enabled) && windowsStartupAccess(row.entry,false)!=StartupAccess::Unavailable;
+    if (row.external || row.conflict || row.mode == mode) return false;
+    if (mode == Mode::Stagger) return taskReady && !row.entry.targetMissing &&
+        ((row.record && !row.record->retainedOriginal) || canDelayStartup(row.entry));
+    return windowsStartupAccess(row.entry,mode==Mode::Original)!=StartupAccess::Unavailable;
 }
 
 void Settings::updateActions() {
     const auto row = selected();
     const bool canEnable = row && permits(*row,Mode::Original);
     const bool canDisable = row && permits(*row,Mode::Block);
+    const bool canDelay = row && permits(*row,Mode::Stagger);
     const bool enableAsAdmin = canEnable && windowsStartupAccess(row->entry,true)==StartupAccess::Elevation;
     const bool disableAsAdmin = canDisable && windowsStartupAccess(row->entry,false)==StartupAccess::Elevation;
+    const bool delayAsAdmin = canDelay && row->entry.enabled &&
+        windowsStartupAccess(row->entry,false)==StartupAccess::Elevation;
     EnableWindow(original, canEnable);
-    EnableWindow(stagger, row && permits(*row,Mode::Stagger));
+    EnableWindow(stagger, canDelay);
     EnableWindow(block, canDisable);
     SendMessageW(original,BCM_SETSHIELD,0,enableAsAdmin);
     SendMessageW(block,BCM_SETSHIELD,0,disableAsAdmin);
+    SendMessageW(stagger,BCM_SETSHIELD,0,delayAsAdmin);
     EnableWindow(up,queueSelection > 0);
     EnableWindow(down,queueSelection >= 0 && static_cast<size_t>(queueSelection+1) < order.size());
     std::wstring information;
@@ -295,7 +297,7 @@ void Settings::updateActions() {
     if (row) {
         information = row->entry.command.empty() ? row->entry.name : row->entry.command;
         if (row->external) information = L"外部计划任务 · 请在对应应用中修改自启动";
-        else if (enableAsAdmin || disableAsAdmin) information = L"所有用户的启动项 · 修改时需确认管理员权限";
+        else if (enableAsAdmin || disableAsAdmin || delayAsAdmin) information = L"系统级启动项 · 更改原生状态时需管理员授权";
     }
     SetWindowTextW(details,information.c_str());
     layout();
@@ -348,12 +350,12 @@ void Settings::refresh(bool applyScan, const std::wstring& message) {
     DWORD ordinal = 0;
     for (const auto& item : records) {
         const bool external = hasIndependentStartup(item.entry);
-        const bool conflict = std::any_of(discoveries.begin(),discoveries.end(),[&](const Entry& e) {
-            return e.enabled && sameEntry(e,item.entry);
-        });
-        const bool scheduled = !item.blocked && item.entry.enabled && !external && !item.entry.targetMissing && !conflict;
-        const auto mode = external ? Mode::ReadOnly : item.blocked || !item.entry.enabled ? Mode::Block : Mode::Stagger;
-        std::wstring state = scheduled ? L"延迟队列" : external ? L"独立计划任务" : conflict ? L"原入口仍启用" :
+        const bool conflict = originalConflict(item,discoveries);
+        const bool scheduled = queueReady(item,discoveries);
+        const auto mode = external ? Mode::ReadOnly : scheduled ? Mode::Stagger :
+            item.retainedOriginal && item.entry.enabled ? Mode::Original : Mode::Block;
+        std::wstring state = scheduled ? L"队列延迟" : external ? L"独立计划任务" : conflict ? L"原启动入口已变化" :
+            mode==Mode::Original ? L"原生启动" :
             item.entry.targetMissing ? L"程序缺失" : item.blocked ? L"旧备份 · 已停用" : L"Windows已禁用";
         rows.push_back({item.entry,item,mode,state,scheduled ? ++ordinal : 0,external,conflict});
         if (scheduled) {
@@ -390,29 +392,10 @@ void Settings::switchMode(Mode mode) {
     auto selectedRow = selected();
     if (!selectedRow || !permits(*selectedRow,mode)) return;
     const auto row = *selectedRow;
-    if (mode!=Mode::Stagger && windowsStartupAccess(row.entry,mode==Mode::Original)==StartupAccess::Elevation) {
-        const auto result=requestSystemStartupChange(window,row.entry,mode==Mode::Original);
-        refresh(false,result==ERROR_CANCELLED ? L"已取消管理员授权" : result ?
-            L"未能修改系统启动项，请核对权限或系统策略" :
-            mode==Mode::Block ? L"Windows启动项已禁用" : L"Windows启动项已启用");
-        return;
-    }
-    bool ok{};
-    {
-        Lock lock;
-        if (lock && row.record) {
-            auto saved = managedEntries();
-            auto found = std::find_if(saved.begin(),saved.end(),[&](const Managed& item){return item.id==row.record->id;});
-            if (found!=saved.end()) ok = mode==Mode::Stagger ? setBlocked(*found,false) :
-                setWindowsStartup(found->entry,&*found,mode==Mode::Original);
-        } else if (lock) {
-            auto source=discover();
-            auto found=std::find_if(source.begin(),source.end(),[&](const Entry& e){return sameEntry(e,row.entry);});
-            if (found!=source.end()) ok = mode==Mode::Stagger ? takeOver(*found) :
-                setWindowsStartup(*found,nullptr,mode==Mode::Original);
-        }
-    }
-    refresh(false,!ok ? L"未能更新启动方式，请核对入口变化或权限" : mode==Mode::Block ? L"Windows启动项已禁用" :
+    const auto result=changeStartupMode(window,row.entry,row.record ? &*row.record : nullptr,
+        mode==Mode::Stagger,mode==Mode::Original);
+    refresh(false,result==ERROR_CANCELLED ? L"已取消管理员授权" :
+        result ? L"未能更新启动方式，请核对入口变化或权限" : mode==Mode::Block ? L"Windows启动项已禁用" :
         mode==Mode::Stagger ? L"已加入延迟队列" : L"Windows启动项已启用");
 }
 
@@ -671,7 +654,9 @@ int openSettings(HINSTANCE instance,int show,bool test) {
     klass.lpfnWndProc=Settings::proc;
     klass.hInstance=instance;
     klass.hCursor=LoadCursorW(nullptr,IDC_ARROW);
-    klass.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
+    klass.hIcon=LoadIconW(instance,MAKEINTRESOURCEW(101));
+    klass.hIconSm=static_cast<HICON>(LoadImageW(instance,MAKEINTRESOURCEW(101),IMAGE_ICON,
+        GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),LR_SHARED));
     klass.lpszClassName=L"StartupRelay.Settings";
     if(!RegisterClassExW(&klass)) return 1;
     Settings settings;

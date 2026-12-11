@@ -32,6 +32,8 @@ struct Managed {
     DWORD id{};
     DWORD rank{};
     bool blocked{};
+    bool retainedOriginal{};
+    bool nativeWasEnabled{};
 };
 
 struct Preferences {
@@ -75,6 +77,11 @@ StartupAccess windowsStartupAccess(const Entry& item, bool enabled);
 bool setWindowsStartup(const Entry& item, const Managed* saved, bool enabled);
 DWORD requestSystemStartupChange(HWND owner, const Entry& item, bool enabled);
 bool setSystemStartup(Source source, const std::wstring& name, bool enabled);
+bool canDelayStartup(const Entry& entry);
+bool originalConflict(const Managed& item, const std::vector<Entry>& originals);
+bool queueReady(const Managed& item, const std::vector<Entry>& originals);
+DWORD changeStartupMode(HWND owner, const Entry& entry, const Managed* saved, bool delay, bool enable);
+bool restoreDelayedApprovals();
 bool removeInvalidStartup(const Entry& item);
 bool restore(const Managed& item, bool rememberExclusion);
 bool move(const Managed& item, int direction);

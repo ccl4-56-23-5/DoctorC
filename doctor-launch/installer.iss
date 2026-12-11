@@ -1,10 +1,10 @@
-#define ProductVersion "0.1.7beta+8"
+#define ProductVersion "0.1.8beta+9"
 
 [Setup]
 AppId={{836340D4-4452-4736-80F3-34BA343CD44F}
 AppName=LaunchDoctorC
 AppVersion={#ProductVersion}
-VersionInfoVersion=0.1.7.8
+VersionInfoVersion=0.1.8.9
 DefaultDirName={localappdata}\Programs\LaunchDoctorC
 DefaultGroupName=LaunchDoctorC
 DisableProgramGroupPage=yes
@@ -17,6 +17,7 @@ OutputBaseFilename=LaunchDoctorC-{#ProductVersion}-x64-setup
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+SetupIconFile=assets\launchdoctor.ico
 UninstallDisplayIcon={app}\LaunchDoctorC.exe
 CloseApplications=yes
 

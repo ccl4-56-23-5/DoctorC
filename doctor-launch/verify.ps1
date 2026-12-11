@@ -2,7 +2,7 @@ param([string]$FixturePath)
 
 $ErrorActionPreference = 'Stop'
 $workspace = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
-$fixture = if ($FixturePath) { [IO.Path]::GetFullPath($FixturePath) } elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot '.build\LaunchDoctorCFixture.exe')) { Join-Path $PSScriptRoot '.build\LaunchDoctorCFixture.exe' } else { Join-Path $workspace '.cache\LaunchDoctorC\0.1.7beta+8\LaunchDoctorCFixture.exe' }
+$fixture = if ($FixturePath) { [IO.Path]::GetFullPath($FixturePath) } elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot '.build\LaunchDoctorCFixture.exe')) { Join-Path $PSScriptRoot '.build\LaunchDoctorCFixture.exe' } else { Join-Path $workspace '.cache\LaunchDoctorC\0.1.8beta+9\LaunchDoctorCFixture.exe' }
 $fixtureRoot = Join-Path $env:LOCALAPPDATA 'StartupRelayFixture'
 $folder = Join-Path $fixtureRoot Startup
 $run = 'HKCU:\Software\StartupRelayFixtureRun'
@@ -83,6 +83,34 @@ try {
     Assert ((Get-ItemPropertyValue -LiteralPath $machineApproval -Name 'System fixture')[0] -eq 2) 'System helper did not enable the Run32 item'
     Invoke-Fixture '--system-startup 0 off "System fixture"' 1
     Invoke-Fixture '--system-startup 3 off "Unknown system item"' 5
+    foreach ($case in @(
+        @{Name='System fixture'; Approval=$machineApproval; Path=$machineRun},
+        @{Name='NativeSwitch'; Approval=$approved; Path=$run},
+        @{Name='Parked.lnk'; Approval='HKCU:\Software\StartupRelayFixtureApproved\StartupFolder'; Link=$parkedLink}
+    )) {
+        $name=$case.Name
+        foreach ($mode in 'delay','disabled','delay','native','disabled','native','delay','native') {
+            Invoke-Fixture "--test-mode $mode `"$name`""
+            $nativeState=Get-ItemPropertyValue -LiteralPath $case.Approval -Name $name
+            Assert ($nativeState[0] -eq $(if ($mode -eq 'native') { 2 } else { 3 })) "Wrong native state for $name / $mode"
+            $queueRecord=Get-ChildItem -LiteralPath "$settings\Items" | ForEach-Object { Get-ItemProperty -LiteralPath $_.PSPath } |
+                Where-Object { $_.Mode -eq 4 -and $_.Name -eq $name }
+            Assert (([bool]$queueRecord) -eq ($mode -eq 'delay')) "Wrong delayed record for $name / $mode"
+            if ($case.Link) { Assert ((Get-FileHash -LiteralPath $case.Link).Hash -eq $linkHash) 'Original shortcut changed during mode switch' }
+            else { Assert ($null -ne (Get-Item -LiteralPath $case.Path).GetValue($name)) 'Original Run value disappeared during mode switch' }
+        }
+    }
+    $systemMarker=Join-Path $folder 'system-run.txt'
+    $systemCommand='"'+$env:SystemRoot+'\System32\cmd.exe" /d /c echo system>>"'+$systemMarker+'"'
+    New-ItemProperty -LiteralPath $machineRun -Name 'System fixture' -Value $systemCommand -Force | Out-Null
+    Invoke-Fixture '--test-mode delay "System fixture"'
+    Invoke-Fixture '--run'
+    $deadline=[Diagnostics.Stopwatch]::StartNew()
+    while (!(Test-Path -LiteralPath $systemMarker) -and $deadline.Elapsed.TotalSeconds -lt 5) { Start-Sleep -Milliseconds 100 }
+    Assert ((Get-Content -LiteralPath $systemMarker) -eq 'system') 'The retained, Windows-disabled Run32 item did not run from the delay queue'
+    Invoke-Fixture '--test-mode native "System fixture"'
+    Invoke-Fixture '--test-reset-run'
+    Remove-Item -LiteralPath $systemMarker
     Invoke-Fixture '--test-windows-off NativeSwitch'
     Assert-Run NativeSwitch $true
     $nativeDisabled = Get-ItemPropertyValue -LiteralPath $approved -Name NativeSwitch
