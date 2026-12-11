@@ -269,17 +269,23 @@ const Row* Settings::selected() const {
 bool Settings::permits(const Row& row, Mode mode) const {
     if (row.external || row.conflict) return false;
     if (mode == Mode::Original)
-        return (row.record || !row.entry.enabled) && canSetWindowsStartup(row.entry,true);
+        return (row.record || !row.entry.enabled) && windowsStartupAccess(row.entry,true)!=StartupAccess::Unavailable;
     if (mode == Mode::Stagger) return row.mode!=mode && taskReady && row.entry.enabled && !row.entry.targetMissing &&
         (row.record || (row.entry.eligible && row.entry.enabled));
-    return (row.record || row.entry.enabled) && canSetWindowsStartup(row.entry,false);
+    return (row.record || row.entry.enabled) && windowsStartupAccess(row.entry,false)!=StartupAccess::Unavailable;
 }
 
 void Settings::updateActions() {
     const auto row = selected();
-    EnableWindow(original, row && permits(*row,Mode::Original));
+    const bool canEnable = row && permits(*row,Mode::Original);
+    const bool canDisable = row && permits(*row,Mode::Block);
+    const bool enableAsAdmin = canEnable && windowsStartupAccess(row->entry,true)==StartupAccess::Elevation;
+    const bool disableAsAdmin = canDisable && windowsStartupAccess(row->entry,false)==StartupAccess::Elevation;
+    EnableWindow(original, canEnable);
     EnableWindow(stagger, row && permits(*row,Mode::Stagger));
-    EnableWindow(block, row && permits(*row,Mode::Block));
+    EnableWindow(block, canDisable);
+    SendMessageW(original,BCM_SETSHIELD,0,enableAsAdmin);
+    SendMessageW(block,BCM_SETSHIELD,0,disableAsAdmin);
     EnableWindow(up,queueSelection > 0);
     EnableWindow(down,queueSelection >= 0 && static_cast<size_t>(queueSelection+1) < order.size());
     std::wstring information;
@@ -289,6 +295,7 @@ void Settings::updateActions() {
     if (row) {
         information = row->entry.command.empty() ? row->entry.name : row->entry.command;
         if (row->external) information = L"外部计划任务 · 请在对应应用中修改自启动";
+        else if (enableAsAdmin || disableAsAdmin) information = L"所有用户的启动项 · 修改时需确认管理员权限";
     }
     SetWindowTextW(details,information.c_str());
     layout();
@@ -383,6 +390,13 @@ void Settings::switchMode(Mode mode) {
     auto selectedRow = selected();
     if (!selectedRow || !permits(*selectedRow,mode)) return;
     const auto row = *selectedRow;
+    if (mode!=Mode::Stagger && windowsStartupAccess(row.entry,mode==Mode::Original)==StartupAccess::Elevation) {
+        const auto result=requestSystemStartupChange(window,row.entry,mode==Mode::Original);
+        refresh(false,result==ERROR_CANCELLED ? L"已取消管理员授权" : result ?
+            L"未能修改系统启动项，请核对权限或系统策略" :
+            mode==Mode::Block ? L"Windows启动项已禁用" : L"Windows启动项已启用");
+        return;
+    }
     bool ok{};
     {
         Lock lock;

@@ -14,6 +14,7 @@ namespace {
 constexpr wchar_t runKey[] = L"Software\\StartupRelayFixtureRun";
 constexpr wchar_t approvedKey[] = L"Software\\StartupRelayFixtureApproved\\";
 constexpr wchar_t dataName[] = L"StartupRelayFixture";
+constexpr wchar_t fixtureMachineRun32[] = L"Software\\StartupRelayFixture\\MachineRun32";
 #else
 constexpr wchar_t runKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t approvedKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\";
@@ -203,12 +204,20 @@ bool enabled(HKEY hive, const wchar_t* category, const std::wstring& name) {
 
 struct ApprovalLocation { HKEY hive; const wchar_t* category; };
 
+bool systemStartupSource(Source source) {
+    return source == Source::MachineRun || source == Source::MachineRun32 || source == Source::CommonFolder;
+}
+
 ApprovalLocation approvalLocation(Source source) {
     switch (source) {
     case Source::UserRun: return {HKEY_CURRENT_USER, L"Run"};
     case Source::UserFolder: return {HKEY_CURRENT_USER, L"StartupFolder"};
     case Source::MachineRun: return {HKEY_LOCAL_MACHINE, L"Run"};
+#ifdef STARTRELAY_TEST
+    case Source::MachineRun32: return {HKEY_CURRENT_USER, L"Run32"};
+#else
     case Source::MachineRun32: return {HKEY_LOCAL_MACHINE, L"Run32"};
+#endif
     case Source::CommonFolder: return {HKEY_LOCAL_MACHINE, L"StartupFolder"};
     }
     return {nullptr, L""};
@@ -431,7 +440,9 @@ std::vector<Entry> discover() {
     std::vector<Entry> result;
     readRun(result, Source::UserRun, HKEY_CURRENT_USER, KEY_WOW64_64KEY, runKey, L"Run");
     readFolder(result, Source::UserFolder, false);
-#ifndef STARTRELAY_TEST
+#ifdef STARTRELAY_TEST
+    readRun(result, Source::MachineRun32, HKEY_CURRENT_USER, KEY_WOW64_64KEY, fixtureMachineRun32, L"Run32");
+#else
     readRun(result, Source::MachineRun, HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY, machineRunKey, L"Run");
     readRun(result, Source::MachineRun32, HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, machineRunKey, L"Run32");
     readFolder(result, Source::CommonFolder, true);
@@ -511,20 +522,18 @@ bool setBlocked(const Managed& item, bool blocked) {
     return false;
 }
 
-bool canSetWindowsStartup(const Entry& entry, bool enable) {
+StartupAccess windowsStartupAccess(const Entry& entry, bool enable) {
     if (sameText(entry.name,L"StartupRelay") || hasIndependentStartup(entry) ||
-        (enable && entry.targetMissing)) return false;
+        (enable && entry.targetMissing)) return StartupAccess::Unavailable;
     if ((entry.source == Source::UserFolder || entry.source == Source::CommonFolder) &&
-        !safeShortcutName(entry.name)) return false;
+        !safeShortcutName(entry.name)) return StartupAccess::Unavailable;
     const auto location = approvalLocation(entry.source);
-    if (location.hive==HKEY_CURRENT_USER) {
-        Key approval(location.hive, std::wstring(approvedKey)+location.category,
-            KEY_QUERY_VALUE | KEY_WOW64_64KEY);
-        return supportedApproval(readValue(approval.handle, entry.name.c_str()));
-    }
-    Key approval(location.hive, std::wstring(approvedKey)+location.category,
-        KEY_QUERY_VALUE | KEY_SET_VALUE | KEY_WOW64_64KEY);
-    return approval.handle && supportedApproval(readValue(approval.handle, entry.name.c_str()));
+    const auto path = std::wstring(approvedKey)+location.category;
+    Key readable(location.hive, path, KEY_QUERY_VALUE | KEY_WOW64_64KEY);
+    if (!supportedApproval(readValue(readable.handle, entry.name.c_str()))) return StartupAccess::Unavailable;
+    if (!systemStartupSource(entry.source)) return StartupAccess::Direct;
+    Key writable(location.hive, path, KEY_QUERY_VALUE | KEY_SET_VALUE | KEY_WOW64_64KEY);
+    return writable.handle ? StartupAccess::Direct : StartupAccess::Elevation;
 }
 
 static bool rememberNativeChoice(const Entry& entry) {
@@ -545,7 +554,8 @@ static bool rememberNativeChoice(const Entry& entry) {
 }
 
 bool setWindowsStartup(const Entry& entry, const Managed* saved, bool enable) {
-    if (!canSetWindowsStartup(entry, enable) || (saved && !sameEntry(entry, saved->entry))) return false;
+    if (windowsStartupAccess(entry, enable) != StartupAccess::Direct ||
+        (saved && !sameEntry(entry, saved->entry))) return false;
     const auto original = discover();
     const auto current = std::find_if(original.begin(),original.end(),[&](const Entry& candidate) {
         return sameEntry(entry,candidate);
@@ -575,11 +585,53 @@ bool setWindowsStartup(const Entry& entry, const Managed* saved, bool enable) {
     if (RegSetValueExW(approval.handle,entry.name.c_str(),0,REG_BINARY,status,sizeof(status)) != ERROR_SUCCESS)
         return false;
     if (RegFlushKey(approval.handle) != ERROR_SUCCESS || (saved && !restore(*saved,true)) ||
-        (!saved && enable && location.hive==HKEY_CURRENT_USER && !rememberNativeChoice(entry))) {
+        (!saved && enable && !systemStartupSource(entry.source) && !rememberNativeChoice(entry))) {
         rollback();
         return false;
     }
     return true;
+}
+
+bool setSystemStartup(Source source, const std::wstring& name, bool enable) {
+    if (!systemStartupSource(source) || name.empty()) return false;
+    Lock lock;
+    if (!lock) return false;
+    const auto entries = discover();
+    const auto entry = std::find_if(entries.begin(),entries.end(),[&](const Entry& item) {
+        return item.source == source && sameText(item.name,name);
+    });
+    return entry != entries.end() && (entry->enabled == enable || setWindowsStartup(*entry,nullptr,enable));
+}
+
+DWORD requestSystemStartupChange(HWND owner, const Entry& entry, bool enable) {
+    const auto executable = executablePath();
+    if (executable.empty()) return ERROR_FILE_NOT_FOUND;
+    std::wstring arguments = L"--system-startup " + std::to_wstring(static_cast<DWORD>(entry.source)) +
+        (enable ? L" on \"" : L" off \"");
+    size_t slashes = 0;
+    for (const auto c : entry.name) {
+        if (c == L'\\') { ++slashes; continue; }
+        arguments.append(c == L'"' ? slashes*2+1 : slashes,L'\\');
+        arguments.push_back(c);
+        slashes = 0;
+    }
+    arguments.append(slashes*2,L'\\');
+    arguments.push_back(L'"');
+    SHELLEXECUTEINFOW info{sizeof(info)};
+    info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI | SEE_MASK_NO_CONSOLE;
+    info.hwnd = owner;
+    info.lpVerb = L"runas";
+    info.lpFile = executable.c_str();
+    info.lpParameters = arguments.c_str();
+    info.nShow = SW_HIDE;
+    if (!ShellExecuteExW(&info)) return GetLastError();
+    if (!info.hProcess) return ERROR_INVALID_HANDLE;
+    DWORD result = ERROR_GEN_FAILURE;
+    const auto wait = WaitForSingleObject(info.hProcess,15000);
+    if (wait == WAIT_OBJECT_0) GetExitCodeProcess(info.hProcess,&result);
+    else if (wait == WAIT_TIMEOUT) result = ERROR_TIMEOUT;
+    CloseHandle(info.hProcess);
+    return result;
 }
 
 bool removeInvalidStartup(const Entry& entry) {

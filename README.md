@@ -8,7 +8,7 @@ DoctorC提供Android文件管理、局域网互传、本地阅读和媒体播放
 - [MookDoctorC（doctor-mook）](doctor-mook/) · Android 本地阅读、播客及音乐播放器，支持通过 FileDoctorC 迁移资料。[下载 Android APK 1.0.24+33](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/mookdoctorc-v1.0.24%2B33)
   - [CLM Studio](doctor-mook/clm-studio/) · MookDoctorC 配套的 Windows 音频封装工具，在同一发行页下载 [Windows 安装包 0.2.1+5](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/mookdoctorc-v1.0.24%2B33)。
 
-- [LaunchDoctorC（doctor-launch）](doctor-launch/) · Windows登录启动项管理与延迟队列。[下载0.1.5beta+6 Windows x64](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/launchdoctorc-v0.1.6beta%2B7)
+- [LaunchDoctorC（doctor-launch）](doctor-launch/) · Windows登录启动项管理与延迟队列。[下载0.1.5beta+6 Windows x64](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/launchdoctorc-v0.1.7beta%2B8)
 
 各组件在同一个仓库独立发版。下载时按 `filedoctorc-` 、`mookdoctorc-` 或 `launchdoctorc-` 标签选对应产品。各项目目录提供使用和构建方法，安装包的 SHA-256 附于发行说明。
 

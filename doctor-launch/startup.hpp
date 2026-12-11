@@ -15,6 +15,7 @@ inline constexpr wchar_t settingsKey[] = L"Software\\StartupRelay";
 #endif
 
 enum class Source : DWORD { UserRun, UserFolder, MachineRun, MachineRun32, CommonFolder };
+enum class StartupAccess { Unavailable, Direct, Elevation };
 
 struct Entry {
     Source source{};
@@ -70,8 +71,10 @@ bool takeOver(const Entry& item);
 bool blockStartup(const Entry& item);
 bool setBlocked(const Managed& item, bool blocked);
 bool canBlockStartup(const Entry& item);
-bool canSetWindowsStartup(const Entry& item, bool enabled);
+StartupAccess windowsStartupAccess(const Entry& item, bool enabled);
 bool setWindowsStartup(const Entry& item, const Managed* saved, bool enabled);
+DWORD requestSystemStartupChange(HWND owner, const Entry& item, bool enabled);
+bool setSystemStartup(Source source, const std::wstring& name, bool enabled);
 bool removeInvalidStartup(const Entry& item);
 bool restore(const Managed& item, bool rememberExclusion);
 bool move(const Managed& item, int direction);

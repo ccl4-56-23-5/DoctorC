@@ -2,7 +2,7 @@ param([string]$FixturePath)
 
 $ErrorActionPreference = 'Stop'
 $workspace = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
-$fixture = if ($FixturePath) { [IO.Path]::GetFullPath($FixturePath) } elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot '.build\LaunchDoctorCFixture.exe')) { Join-Path $PSScriptRoot '.build\LaunchDoctorCFixture.exe' } else { Join-Path $workspace '.cache\LaunchDoctorC\0.1.6beta+7\LaunchDoctorCFixture.exe' }
+$fixture = if ($FixturePath) { [IO.Path]::GetFullPath($FixturePath) } elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot '.build\LaunchDoctorCFixture.exe')) { Join-Path $PSScriptRoot '.build\LaunchDoctorCFixture.exe' } else { Join-Path $workspace '.cache\LaunchDoctorC\0.1.7beta+8\LaunchDoctorCFixture.exe' }
 $fixtureRoot = Join-Path $env:LOCALAPPDATA 'StartupRelayFixture'
 $folder = Join-Path $fixtureRoot Startup
 $run = 'HKCU:\Software\StartupRelayFixtureRun'
@@ -73,6 +73,16 @@ try {
 
     Invoke-Fixture '--register'
     Invoke-Fixture '--test-resize'
+    $machineRun = "$settings\MachineRun32"
+    $machineApproval = 'HKCU:\Software\StartupRelayFixtureApproved\Run32'
+    New-Item -Path $machineRun,$machineApproval -Force | Out-Null
+    New-ItemProperty -LiteralPath $machineRun -Name 'System fixture' -Value ('"'+$fixture+'"') | Out-Null
+    Invoke-Fixture '--system-startup 3 off "System fixture"'
+    Assert ((Get-ItemPropertyValue -LiteralPath $machineApproval -Name 'System fixture')[0] -eq 3) 'System helper did not disable the Run32 item'
+    Invoke-Fixture '--system-startup 3 on "System fixture"'
+    Assert ((Get-ItemPropertyValue -LiteralPath $machineApproval -Name 'System fixture')[0] -eq 2) 'System helper did not enable the Run32 item'
+    Invoke-Fixture '--system-startup 0 off "System fixture"' 1
+    Invoke-Fixture '--system-startup 3 off "Unknown system item"' 5
     Invoke-Fixture '--test-windows-off NativeSwitch'
     Assert-Run NativeSwitch $true
     $nativeDisabled = Get-ItemPropertyValue -LiteralPath $approved -Name NativeSwitch

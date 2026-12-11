@@ -85,7 +85,14 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
             const auto code=wcstoul(args[2],&end,10);
             if (*args[2] && !*end) result=runQueue(code);
         }
-        else if (command == L"--register" && count == 2) {
+        else if (command == L"--system-startup" && count == 5) {
+            const std::wstring action=args[3];
+            if (args[2][0] >= L'2' && args[2][0] <= L'4' && !args[2][1] &&
+                (action == L"on" || action == L"off")) {
+                const auto source=static_cast<Source>(args[2][0]-L'0');
+                result=setSystemStartup(source,args[4],action == L"on") ? 0 : ERROR_ACCESS_DENIED;
+            }
+        } else if (command == L"--register" && count == 2) {
             Lock lock;
             if (lock) {
                 auto prefs = preferences();
