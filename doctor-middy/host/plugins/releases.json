@@ -1,0 +1,38 @@
+{
+  "plugins": [
+    {
+      "id": "batch-renamer",
+      "name": "批量重命名",
+      "version": "1.0.4",
+      "minHostVersion": "1.0.24",
+      "releaseTag": "middydoctorc-batch-renamer-v1.0.4",
+      "asset": "MiddyDoctorC-Plugin-BatchRenamer-1.0.4-x64.exe",
+      "productName": "LiteLaunch Batch Renamer",
+      "description": "中文单页规则、选择式文件信息、插入内容预览与简易处理",
+      "sha256": "4989AA6A88C418D254A1C2CBF60100D278B125765EE4AF09DDB48009D69CCBE3"
+    },
+    {
+      "id": "cursor-switcher",
+      "name": "鼠标指针样式",
+      "version": "1.0.1",
+      "minHostVersion": "1.0.24",
+      "releaseTag": "middydoctorc-cursor-switcher-v1.0.1",
+      "asset": "MiddyDoctorC-Plugin-CursorSwitcher-1.0.1-x64.exe",
+      "productName": "LiteLaunch Cursor Switcher",
+      "description": "仅显示后装方案，快速切换与恢复上一套",
+      "sha256": "3D50BED51228C903D262A97B476473D7DE208A487E63D79422F237F493BCBD2D"
+    },
+    {
+      "id": "privacy-curtain",
+      "name": "你看你马",
+      "version": "1.0.9",
+      "minHostVersion": "1.1.3",
+      "releaseTag": "middydoctorc-privacy-curtain-v1.0.9",
+      "asset": "MiddyDoctorC-Plugin-PrivacyCurtain-1.0.9-x64.exe",
+      "productName": "LiteLaunch Privacy Curtain",
+      "description": "单击开启多屏隐私幕布，右键设置解锁密码",
+      "sha256": "9667AA8A6E38BCC2139CC812013CE99B863A36D6DDB0828446628671F270C67B"
+    }
+  ],
+  "schemaVersion": 1
+}
