@@ -30,7 +30,6 @@ abstract class ReaderDocument implements Closeable {
     final List<Chapter> chapters = new ArrayList<>();
 
     static ReaderDocument open(Context context, SourceFiles files, Library.Book book) throws IOException {
-        if (LanShare.remote(book.uri())) return new LanBookDocument(LanShare.get(context), book.uri());
         if (book.epub()) return new Epub(files.descriptor(book.uri()), book.name());
         try (InputStream in = files.read(book.uri())) {
             return new Plain(TextSource.decode(SourceFiles.bytes(in, SourceFiles.TXT_LIMIT), false), TxtContents.mask(context));

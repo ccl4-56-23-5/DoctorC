@@ -17,18 +17,23 @@ final class GlassDock extends LinearLayout {
     private static final Typeface EMPHASIS = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     private final Matrix sheenMatrix = new Matrix();
     private final LinearGradient daySelection = new LinearGradient(0f, 0f, 0f, 1f,
-            0x64f5cfb2, 0x3ac28559, Shader.TileMode.CLAMP);
+            0x553cbd91, 0x3935ac87, Shader.TileMode.CLAMP);
     private final LinearGradient nightSelection = new LinearGradient(0f, 0f, 0f, 1f,
-            0x48ebad85, 0x35bb7857, Shader.TileMode.CLAMP);
+            0x5196ebcd, 0x3635bd97, Shader.TileMode.CLAMP);
     private final RectF tray = new RectF(), indicator = new RectF(), extent = new RectF();
     private final HazeDock glass, lens;
     private final MotionProgress pressMotion;
     private float pressed;
     private ShelfUi ui;
     private View content;
+    private final Paint sheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private Shader trayLight;
+    private boolean lightDark;
+    private float lightHeight;
     private boolean dirty = true;
     private ValueAnimator slide;
     private float selection;
+    private final DockGeometry layout = new DockGeometry();
     private int active;
     private boolean audioColors;
     private final IntConsumer changePage;
@@ -120,31 +125,48 @@ final class GlassDock extends LinearLayout {
         }
         ui = palette;
         content = source;
-        select(selected, animate);
+        if (animate && !dragging) {
+            if (slide != null) slide.cancel();
+            markSelected(selected);
+        } else select(selected, false);
         backdropChanged();
     }
 
-    void select(int selected, boolean animated) {
+    private void markSelected(int selected) {
         active = selected;
         for (int i = 0; i < tabs.length; i++) {
             tabs[i].setSelected(i == active);
             tabs[i].label.setTypeface(i == active ? EMPHASIS : LABEL);
         }
+    }
+
+    float position() { return selection; }
+
+    void followPage(float start, float progress) {
+        if (!dragging) {
+            selection = MotionGeometry.mix(start, Math.max(0, indexOf(active)), progress);
+            colorLabels();
+        }
+        backdropChanged();
+    }
+
+    void select(int selected, boolean animated) {
+        markSelected(selected);
         if (dragging) return;
         animateSelection(Math.max(0, indexOf(selected)), animated, pressed > 0);
     }
 
     private void animateSelection(float target, boolean animated, boolean spring) {
         if (slide != null) slide.cancel();
-        if (!animated || !ValueAnimator.areAnimatorsEnabled()) {
+        if (Math.abs(selection - target) < .001f || !animated || !ValueAnimator.areAnimatorsEnabled()) {
             selection = target;
             colorLabels();
             invalidate();
             return;
         }
         slide = ValueAnimator.ofFloat(selection, target);
-        slide.setInterpolator(spring ? new OvershootInterpolator(.75f) : Transitions.EASE);
-        slide.setDuration(Transitions.atRate(265));
+        slide.setInterpolator(spring ? new OvershootInterpolator(.32f) : Transitions.EASE);
+        slide.setDuration(Transitions.atRate(305));
         slide.addUpdateListener(value -> {
             selection = (float) value.getAnimatedValue();
             colorLabels();
@@ -153,15 +175,17 @@ final class GlassDock extends LinearLayout {
         slide.start();
     }
 
-    void useAudioColors(boolean value) {
+    void useAudioColors(boolean value, int surface) {
+        glass.surface(surface);
+        lens.surface(surface);
         audioColors = value;
         colorLabels();
         backdropChanged();
     }
 
     private void colorLabels() {
-        int inactive = ui.dark ? 0xffbec9d9 : audioColors ? 0xff50607a : ui.secondary;
-        int accent = ui.dark ? 0xffffd1a6 : 0xff8a4222;
+        int inactive = ui.dark ? 0xffb3c4bf : audioColors ? 0xff50625e : ui.secondary;
+        int accent = ui.dark ? 0xffb8f8df : 0xff0b5442;
         for (int i : visible) {
             float fill = Math.max(0, 1 - Math.abs(selection - indexOf(i)));
             int color = ShelfUi.mix(inactive, accent, fill);
@@ -189,11 +213,17 @@ final class GlassDock extends LinearLayout {
         return -1;
     }
 
-    private float position(float x) {
-        int first = tabs[visible[0]].getLeft();
-        float cell = (tabs[visible[visible.length - 1]].getRight() - first) / (float) visible.length;
-        return cell == 0 ? selection : Math.max(0, Math.min(visible.length - 1, (x - first) / cell - .5f));
+    @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+        super.onLayout(changed, l, t, r, b);
+        layout.reset(visible.length);
+        for (int i = 0; i < visible.length; i++) {
+            View child = tabs[visible[i]];
+            layout.cell(i, child.getLeft(), child.getRight());
+        }
+        dirty = true;
     }
+
+    private float position(float x) { return layout.at(x); }
 
     private void updateDrag(float x) {
         if (slide != null) slide.cancel();
@@ -234,7 +264,7 @@ final class GlassDock extends LinearLayout {
                 dragging=false;
                 if(getParent()!=null)getParent().requestDisallowInterceptTouchEvent(false);
                 if (target != active) changePage.accept(target);
-                animateSelection(Math.max(0, indexOf(active)), true, true);
+                else animateSelection(Math.max(0, indexOf(active)), true, true);
                 pressMotion.move(0, null);
             }
             return true;
@@ -255,26 +285,37 @@ final class GlassDock extends LinearLayout {
         float vertical = expansion * tray.height() / tray.width();
         tray.inset(-expansion, -vertical);
         drawGlass(canvas, glass, tray, dirty, -1);
+        if (trayLight == null || lightDark != ui.dark || lightHeight != tray.height()) {
+            lightDark = ui.dark;
+            lightHeight = tray.height();
+            trayLight = new LinearGradient(0, tray.top, 0, tray.bottom, ui.dark
+                    ? new int[]{0x25e4fff8, 0x04e4fff8, 0x0d0c211f, 0x1f9deed9}
+                    : new int[]{0x66ffffff, 0x13ffffff, 0x08265c50, 0x1a81b7a9},
+                    new float[]{0, .36f, .72f, 1}, Shader.TileMode.CLAMP);
+            sheenPaint.setShader(trayLight);
+        }
+        canvas.drawRoundRect(tray, tray.height()/2, tray.height()/2, sheenPaint);
 
-        float first = tabs[visible[0]].getLeft();
-        float cell = (tabs[visible[visible.length - 1]].getRight() - first) / (float) visible.length;
-        float center = first + cell * (selection + .5f);
+        float cell = layout.width(selection);
+        float center = layout.center(selection);
+        if (cell <= 0) return;
         DockTab cellView = tabs[visible[0]];
         boolean wide = TabletLayout.wide(ui);
-        float halfWidth = Math.max(0, Math.min(cell - ui.dp(6), ui.dp(wide ? 73 : 64)) * .5f)
+        float halfWidth = Math.max(0, Math.min(cell - ui.dp(3), ui.dp(wide ? 73 : 64)) * .5f)
                 + ui.dp(5) * pressed;
         float halfHeight = Math.min(cellView.getHeight() - ui.dp(5),
-                Math.max(ui.dp(46), cellView.groupHeight() + ui.dp(11))) * .5f + ui.dp(2) * pressed;
+                Math.max(ui.dp(47), cellView.groupHeight() + ui.dp(12))) * .5f + ui.dp(2) * pressed;
         float side = tray.left + ui.dp(4) + halfWidth;
         center = Math.max(side, Math.min(tray.right - ui.dp(4) - halfWidth, center));
         float centerY = (cellView.getTop() + cellView.getBottom()) * .5f;
         indicator.set(center - halfWidth, centerY - halfHeight, center + halfWidth, centerY + halfHeight);
         float radius = Math.min(Math.min(indicator.width(), indicator.height()) * .5f,
-                ui.dp(wide ? 17 : 15) + ui.dp(3) * pressed);
+                indicator.height() * .5f);
+        // The selection inherits the tray blur. Only request a second optical sample under pressure.
         if (pressed > 0) {
             extent.set(indicator);
             extent.inset(-ui.dp(1), -ui.dp(1));
-            int saved = canvas.saveLayerAlpha(extent, Math.round(235 * pressed));
+            int saved = canvas.saveLayerAlpha(extent, Math.round(255 * pressed));
             drawGlass(canvas, lens, indicator, dirty, radius);
             canvas.restoreToCount(saved);
         }
@@ -283,12 +324,13 @@ final class GlassDock extends LinearLayout {
         sheenMatrix.postTranslate(0f, indicator.top);
         sheen.setLocalMatrix(sheenMatrix);
         paint.setColor(Color.WHITE);
+        paint.setAlpha(Math.round(255 - 152 * pressed));
         paint.setShader(sheen);
         canvas.drawRoundRect(indicator, radius, radius, paint);
         paint.setShader(null);
         paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(Math.max(1f, ui.dp(1) * .52f));
-        paint.setColor(ui.dark ? 0x52f2bf91 : 0x36ae704b);
+        paint.setStrokeWidth(Math.max(1f, getResources().getDisplayMetrics().density * .75f));
+        paint.setColor(ui.dark ? 0x5cdbfff2 : 0x99ffffff);
         canvas.drawRoundRect(indicator, radius, radius, paint);
         paint.setStyle(Paint.Style.FILL);
         dirty = false;

@@ -62,14 +62,13 @@ internal object MusicStore {
             val root = android.provider.DocumentsContract.getTreeDocumentId(directory)
             SourceFiles(context).displayName(android.provider.DocumentsContract.buildDocumentUriUsingTree(directory, root))
         }.getOrDefault("根目录")
+        val imported = db.rawQuery("SELECT uri FROM music_items WHERE imported=1", null).use { cursor ->
+            buildList { while (cursor.moveToNext()) add(Uri.parse(cursor.getString(0))) }
+        }
+        val moved = LibraryStorage.identities(context, imported, signal)
         db.beginTransaction()
         try {
             db.execSQL("UPDATE music_items SET active=0 WHERE imported=0 AND active=1")
-            // The same SAF document can have distinct URIs through a parent and a child grant.
-            val moved = HashSet<String>()
-            db.rawQuery("SELECT uri FROM music_items WHERE imported=1", null).use { cursor ->
-                while (cursor.moveToNext()) moved.add(LibraryScanner.sourceId(Uri.parse(cursor.getString(0))))
-            }
             for (file in files) {
                 if (LibraryScanner.sourceId(file.uri) in moved) continue
                 signal.throwIfCanceled()

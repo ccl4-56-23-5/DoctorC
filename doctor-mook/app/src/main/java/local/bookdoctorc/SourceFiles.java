@@ -52,6 +52,11 @@ final class SourceFiles {
 
     boolean canWrite(Uri uri){
         if ((context.getPackageName() + ".files").equals(uri.getAuthority())) return true;
+        if (android.os.Build.VERSION.SDK_INT >= 29 && "media".equals(uri.getAuthority())) {
+            try (Cursor rows = resolver.query(uri, new String[]{"owner_package_name"}, null, null, null)) {
+                if (rows != null && rows.moveToFirst() && context.getPackageName().equals(rows.getString(0))) return true;
+            } catch (RuntimeException ignored) { /* Fall back to explicit grants. */ }
+        }
         Uri candidate=authorizedUri(uri,true);
         for(UriPermission permission:resolver.getPersistedUriPermissions()){
             if(permission.isWritePermission() && grants(permission.getUri(),candidate))return true;

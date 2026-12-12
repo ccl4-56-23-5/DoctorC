@@ -1,0 +1,392 @@
+package local.bookdoctorc
+
+import android.content.res.ColorStateList
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.RenderEffect
+import android.graphics.Shader
+import android.os.Build
+import android.os.SystemClock
+import android.graphics.Typeface
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.TextView
+import kotlin.math.roundToInt
+
+import local.bookdoctorc.MusicPage.Companion.colors
+import local.bookdoctorc.MusicPage.Companion.iconButton
+import local.bookdoctorc.MusicPage.Companion.image
+import local.bookdoctorc.MusicPage.Companion.label
+import local.bookdoctorc.MusicPage.Companion.artwork
+import local.bookdoctorc.MusicPage.Companion.update
+import local.bookdoctorc.MusicPage.Companion.button
+import local.bookdoctorc.MusicPage.Companion.timestamp
+import local.bookdoctorc.MusicPage.Companion.observe
+import local.bookdoctorc.MusicPage.Companion.fallbackArt
+import local.bookdoctorc.MusicPage.Companion.MODE_ICONS
+import local.bookdoctorc.MusicPage.Row
+
+internal class MusicPlayerView(private val activity: MainActivity, private val ui: ShelfUi, private val music: MusicPlayback) {
+    val view = ui.column()
+    val backdrop = MusicPlayerBackdrop(ui)
+    private val cover = image(ui, 22)
+    private val colors = colors(ui)
+    private val title = label(ui, "", 29, colors.ink(), true).apply {
+        letterSpacing = -.026f
+        maxLines = 2
+    }
+    private val sub = label(ui, "", 14, colors.muted(), false)
+    private val position = ui.text("", 11, colors.muted(), false)
+    private val duration = ui.text("", 11, colors.muted(), false)
+    private val seek = SeekBar(activity)
+    private val action = iconButton(ui, if (ui.dark) 0xff142f26.toInt() else Color.WHITE)
+    private val mode = iconButton(ui, colors.ink())
+    private val artStage = FrameLayout(activity)
+    private val coverFace = FrameLayout(activity)
+    private val lyrics = LyricViewport(ui, ::tapLyric) { down ->
+        touching = down
+        if (!down) manualUntil = SystemClock.uptimeMillis() + 3200
+    }
+    private val scroll = lyrics.scroll
+    private val words = ui.column()
+    private val rateButton = ui.action("1×") {}.apply {
+        background = PaperMenu.press(ui, colors.card(), 16)
+        setTextColor(colors.accent())
+        setOnClickListener { SpeedSheet.open(activity, ui, music, it) }
+    }
+    private val lyricMotion = MotionProgress(Transitions.ANCHORED_MENU_MS, Transitions.OPEN_CLOSE, ::lyricFrame)
+    private var lyricsShown = false
+    private var lyricsKey: String? = null
+    private var renderedLyrics: List<MusicMetadata.Line>? = null
+    private data class LyricRow(val at: Long?, val text: TextView, var blur: Int = -1)
+    private var lyricRows = emptyList<LyricRow>()
+    private val edgeBlurs by lazy {
+        arrayOfNulls<RenderEffect>(5).also { effects ->
+            if (Build.VERSION.SDK_INT >= 31) for (level in 1..4) {
+                val radius = level * ui.px(1).toFloat()
+                effects[level] = RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.DECAL)
+            }
+        }
+    }
+    private var activeLine: TextView? = null
+    private var followPending = false
+    private var touching = false
+    private var manualUntil = 0L
+    private var picture: Bitmap? = null
+    private var pictureKey: String? = null
+    private var seeking = false
+    private var modeIndex = -1
+    private var paused = true
+    private val listener = Runnable { sync() }
+
+    init {
+        val config = activity.resources.configuration
+        val wide = TabletLayout.wide(ui)
+        view.setPadding(0, ui.px(if (wide) 28 else 17), 0, ui.px(26))
+        val side = ui.px(if (wide) minOf(414, (config.screenWidthDp - 148) / 2,
+            (config.screenHeightDp * .65f).roundToInt()) else
+            minOf(346, config.screenWidthDp - 64, (config.screenHeightDp * .45f).roundToInt()).coerceAtLeast(132))
+        coverFace.addView(cover, FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH))
+        artStage.addView(coverFace, FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH))
+        coverFace.elevation = ui.px(3).toFloat()
+        cover.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        cover.contentDescription = "显示歌词"
+        cover.setOnClickListener { toggleLyrics() }
+        scroll.addView(words, FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP))
+        scroll.setOnScrollChangeListener { _, _, _, _, _ -> blurLyricEdges() }
+        scroll.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (bottom - top != oldBottom - oldTop) {
+                padLyrics()
+                if (lyricsShown) bindLyrics(true)
+            }
+        }
+        artStage.addView(lyrics, FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH))
+        val stageSize = LinearLayout.LayoutParams(side, side).apply { gravity = Gravity.CENTER_HORIZONTAL }
+        val controls = ui.column()
+        if (wide) {
+            val console = ui.row()
+            console.gravity = Gravity.CENTER_VERTICAL
+            console.addView(artStage, stageSize)
+            console.addView(controls, LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1f).apply {
+                marginStart = ui.px(42); marginEnd = ui.px(18)
+            })
+            view.addView(console)
+        } else {
+            view.addView(artStage, stageSize)
+            val controlWidth = ui.px(minOf(346, config.screenWidthDp - 64).coerceAtLeast(166))
+            view.addView(controls, LinearLayout.LayoutParams(controlWidth, ShelfUi.WRAP).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = ui.px(26)
+            })
+        }
+        val track = ui.row().apply { gravity = Gravity.CENTER_VERTICAL }
+        val labels = ui.column()
+        if (Build.VERSION.SDK_INT >= 28) title.isAccessibilityHeading = true
+        labels.addView(title)
+        labels.addView(sub, LinearLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP).apply { topMargin = ui.px(3) })
+        track.addView(labels, LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1f))
+        track.addView(rateButton, LinearLayout.LayoutParams(ui.px(78), ui.px(44)).apply {
+            marginStart = ui.px(6)
+        })
+        controls.addView(track)
+        ui.spacer(controls, 18)
+        seek.max = 1000
+        seek.splitTrack = false
+        seek.setPadding(ui.px(8), 0, ui.px(8), 0)
+        seek.progressTintList = ColorStateList.valueOf(colors.accent())
+        seek.progressBackgroundTintList = ColorStateList.valueOf(colors.border())
+        seek.thumbTintList = ColorStateList.valueOf(colors.accent())
+        seek.contentDescription = "播放进度"
+        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar, value: Int, user: Boolean) {
+                if (user) update(position, timestamp(music.duration * value / 1000))
+            }
+            override fun onStartTrackingTouch(bar: SeekBar) { seeking = true }
+            override fun onStopTrackingTouch(bar: SeekBar) {
+                seeking = false
+                music.seekTo(music.duration * bar.progress / 1000)
+            }
+        })
+        controls.addView(seek, LinearLayout.LayoutParams(ShelfUi.MATCH, ui.px(33)))
+        val ruler = ui.row()
+        ruler.addView(position, LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1f))
+        ruler.addView(duration)
+        controls.addView(ruler)
+        ui.spacer(controls, 16)
+        val buttons = ui.row().apply { gravity = Gravity.CENTER_VERTICAL }
+        mode.setOnClickListener { music.cycleMode() }
+        val queue = transport(R.drawable.queue_glyph, "播放队列") {}
+        queue.setOnClickListener { showQueue(queue) }
+        val previous = transport(R.drawable.previous_glyph, "上一首", music::previous)
+        val next = transport(R.drawable.next_glyph, "下一首") { music.next() }
+        action.background = PaperMenu.press(ui, if (ui.dark) 0xff9de0c7.toInt() else colors.accent(), 32)
+        action.setImageResource(R.drawable.play_glyph)
+        action.contentDescription = "播放"
+        action.setOnClickListener { music.toggle() }
+        val primary = ui.px(if (wide) 66 else 60)
+        for (item in listOf(mode, previous, action, next, queue)) {
+            if (item === action) buttons.addView(item, LinearLayout.LayoutParams(primary, primary))
+            else buttons.addView(item, LinearLayout.LayoutParams(0, ui.px(48), 1f))
+        }
+        controls.addView(buttons)
+        lyricFrame(0f)
+        observe(view, music, listener)
+        sync()
+    }
+
+    private fun transport(resource: Int, description: String, click: () -> Unit) =
+        iconButton(ui, colors.ink()).apply {
+            setImageResource(resource)
+            contentDescription = description
+            setOnClickListener { click() }
+        }
+
+    private fun toggleLyrics() {
+        lyricsShown = !lyricsShown
+        cover.isClickable = !lyricsShown
+        cover.contentDescription = if (lyricsShown) null else "显示歌词"
+        cover.importantForAccessibility = if (lyricsShown) View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            else View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        if (lyricsShown) {
+            touching = false
+            manualUntil = 0
+        }
+        lyricMotion.move(if (lyricsShown) 1f else 0f, null)
+        if (lyricsShown) bindLyrics(true)
+    }
+
+    private fun lyricFrame(fraction: Float) {
+        coverFace.scaleX = 1f - .06f * fraction
+        coverFace.scaleY = coverFace.scaleX
+        coverFace.alpha = 1f - fraction
+        coverFace.elevation = ui.px(3) * (1f - fraction)
+        coverFace.visibility = if (fraction < 1f) View.VISIBLE else View.INVISIBLE
+        lyrics.alpha = fraction
+        lyrics.translationY = ui.px(10) * (1f - fraction)
+        lyrics.visibility = if (fraction > 0f) View.VISIBLE else View.INVISIBLE
+        backdrop.reveal(fraction)
+    }
+
+    private fun seekLyric(at: Long) {
+        touching = false
+        manualUntil = 0L
+        music.seekTo(at)
+        if (!music.wantsPlayback) music.resume()
+    }
+
+    private fun tapLyric(x: Float, y: Float) {
+        if (!lyricsShown) return
+        val offset = y + scroll.scrollY - words.top
+        for (line in lyricRows) {
+            val row = line.text
+            if (offset < row.top || offset >= row.bottom) continue
+            val layout = row.layout ?: continue
+            val textY = offset - row.top - row.totalPaddingTop
+            val textX = x - words.left - row.left - row.totalPaddingLeft
+            if (textY >= 0 && textY < layout.height) {
+                val index = layout.getLineForVertical(textY.toInt())
+                if (textX >= layout.getLineLeft(index) && textX <= layout.getLineRight(index)) {
+                    line.at?.let(::seekLyric) ?: toggleLyrics()
+                    return
+                }
+            }
+            break
+        }
+        toggleLyrics()
+    }
+
+    private fun padLyrics() {
+        val centered = (scroll.height / 2 - ui.px(22)).coerceAtLeast(0)
+        words.setPadding(ui.px(14), centered, ui.px(14), centered)
+    }
+
+    private fun blurLyricEdges() {
+        if (Build.VERSION.SDK_INT < 31 || scroll.height <= 0) return
+        val edge = ui.px(43).toFloat()
+        for (line in lyricRows) {
+            val center = (line.text.top + line.text.bottom) / 2f - scroll.scrollY
+            val distance = minOf(center, scroll.height - center)
+            val level = ((1f - distance / edge) * 4f).roundToInt().coerceIn(0, 4)
+            if (level == line.blur) continue
+            line.blur = level
+            line.text.setRenderEffect(edgeBlurs[level])
+        }
+    }
+
+    private fun bindLyrics(reveal: Boolean = false) {
+        val song = music.current
+        val key = song?.let { "${it.key}|${it.modified}|${it.bytes}" }
+        val metadata = song?.let(music::cached)
+        val lines = metadata?.lyrics
+        val message = when {
+            song == null || metadata?.lyricsComplete == true -> "这首曲目没有内嵌歌词"
+            metadata == null -> "正在读取内嵌歌词…"
+            else -> "这首曲目没有内嵌歌词"
+        }
+        if (key != lyricsKey || lines !== renderedLyrics || words.childCount == 0) {
+            lyricsKey = key
+            renderedLyrics = lines
+            words.removeAllViews()
+            scroll.scrollTo(0, 0)
+            activeLine = null
+            if (lines.isNullOrEmpty()) {
+                lyricRows = emptyList()
+                words.addView(ui.text(message, 14, colors.muted(), false).apply {
+                    gravity = Gravity.CENTER
+                    minHeight = ui.px(44)
+                })
+                song?.let(music::request)
+            } else {
+                lyricRows = lines.map { line ->
+                    val at = line.millis
+                    val row = ui.text(line.text, if (TabletLayout.wide(ui)) 20 else 17, colors.muted(), false)
+                    row.gravity = Gravity.CENTER
+                    row.setLineSpacing(ui.px(3).toFloat(), 1f)
+                    row.setPadding(0, ui.px(9), 0, ui.px(9))
+                    row.minimumHeight = ui.px(45)
+                    words.addView(row, LinearLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP))
+                    if (at != null) {
+                        row.contentDescription = timestamp(at) + " " + line.text
+                        row.setOnClickListener { seekLyric(at) }
+                    }
+                    LyricRow(at, row)
+                }
+            }
+            padLyrics()
+        } else if (lines.isNullOrEmpty()) {
+            update(words.getChildAt(0) as TextView, message)
+        }
+        val active = lyricRows.lastOrNull { it.at != null && it.at <= music.position }?.text
+        val changed = activeLine !== active
+        if (changed) {
+            activeLine?.setTextColor(colors.muted())
+            activeLine?.setTypeface(null, Typeface.NORMAL)
+            active?.setTextColor(colors.ink())
+            active?.setTypeface(null, Typeface.BOLD)
+            activeLine = active
+        }
+        followPending = active != null && (reveal || changed || followPending)
+        if (active != null && followPending && !touching && SystemClock.uptimeMillis() >= manualUntil) {
+            followPending = false
+            scroll.post {
+                if (lyricsShown && activeLine === active) {
+                    val target = (active.top + active.height / 2 - scroll.height / 2).coerceAtLeast(0)
+                    if (reveal) scroll.scrollTo(0, target) else scroll.smoothScrollTo(0, target)
+                    blurLyricEdges()
+                }
+            }
+        } else if (reveal) scroll.post { blurLyricEdges() }
+    }
+
+    private fun showQueue(anchor: View) {
+        val shell = ui.column()
+        shell.setPadding(ui.px(13), ui.px(8), ui.px(13), ui.px(12))
+        shell.background = ui.rounded(colors.card(), 24)
+        val header = ui.row()
+        header.gravity = Gravity.CENTER_VERTICAL
+        header.addView(ui.text("播放队列", 18, colors.ink(), true), LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1f))
+        shell.addView(header)
+        val queueScroll = ScrollView(activity)
+        val body = ui.column()
+        queueScroll.addView(body)
+        val height = minOf(activity.resources.configuration.screenHeightDp / 2, 368)
+        shell.addView(queueScroll, LinearLayout.LayoutParams(ShelfUi.MATCH, ui.px(height)))
+        val close = activity.showSettingsMenu(shell, anchor, Runnable {})
+        header.addView(button(ui, colors, "关闭", { close.accept(null) }))
+        var rows = emptyList<Row>()
+        var members = emptyList<MusicStore.Song>()
+        observe(shell, music, Runnable {
+            val current = music.currentList()
+            if (current !== members) {
+                members = current
+                body.removeAllViews()
+                rows = members.map { song ->
+                    Row(ui, colors, song) { item, _ -> if (music.open(item.key)) close.accept(null) }.also { body.addView(it.view) }
+                }
+            }
+            rows.forEach { it.refresh(music) }
+        })
+    }
+
+    private fun sync() {
+        val selected = music.current
+        val label = MusicRates.title(music.speed)
+        update(rateButton, label)
+        rateButton.contentDescription = "播放倍速 " + label + if (selected != null && music.rates.overrideOf(selected.key) != null) " 单曲" else " 全局"
+        val bitmap = music.cover
+        val key = selected?.takeIf { music.cachedPreview(it) != null }?.folderId
+        if (key != pictureKey || picture !== bitmap) {
+            picture = bitmap
+            pictureKey = key
+            artwork(cover, bitmap, key)
+            backdrop.show(bitmap, key?.let(::fallbackArt) ?: 0)
+        }
+        update(title, music.title)
+        update(sub, music.problem ?: music.artist)
+        if (!seeking) {
+            update(position, timestamp(music.position))
+            val progress = if (music.duration > 0)
+                (1000L * (music.position / 1000 * 1000) / music.duration).toInt().coerceIn(0, 1000) else 0
+            if (seek.progress != progress) seek.progress = progress
+        }
+        val ready = music.duration > 0
+        update(duration, timestamp(music.duration))
+        val stopped = !music.wantsPlayback
+        if (paused != stopped) {
+            paused = stopped
+            action.setImageResource(if (paused) R.drawable.play_glyph else R.drawable.pause_glyph)
+            action.contentDescription = if (paused) "播放" else "暂停"
+        }
+        if (seek.isEnabled != ready) seek.isEnabled = ready
+        if (modeIndex != music.modeIndex()) {
+            modeIndex = music.modeIndex()
+            mode.setImageResource(MODE_ICONS[modeIndex])
+            mode.contentDescription = "播放模式 · " + music.currentModeName()
+        }
+        if (lyricsShown) bindLyrics()
+    }
+}

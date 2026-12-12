@@ -11,20 +11,33 @@ internal class MusicQueue(private val random: Random = Random.Default) {
 
     fun mark(id: String) { heard.add(id) }
 
-    fun next(lists: List<List<String>>, current: String, mode: Mode, plays: (String) -> Int, commit: Boolean): String? {
-        val listIndex = lists.indexOfFirst { current in it }
-        val list = lists.getOrNull(listIndex).orEmpty()
-        val position = list.indexOf(current)
-        if (mode == Mode.SEQUENCE) return list.getOrNull(position + 1)
-            ?: lists.drop(listIndex + 1).firstOrNull { it.isNotEmpty() }?.first()
+    class Index(val lists: List<List<String>>) {
+        val positions = buildMap {
+            for ((group, songs) in lists.withIndex())
+                for ((index, song) in songs.withIndex()) putIfAbsent(song, group to index)
+        }
+    }
+
+    fun next(lists: List<List<String>>, current: String, mode: Mode, plays: (String) -> Int, commit: Boolean) =
+        next(Index(lists), current, mode, plays, commit)
+
+    fun next(index: Index, current: String, mode: Mode, plays: (String) -> Int, commit: Boolean): String? {
+        val (group, position) = index.positions[current] ?: (-1 to -1)
+        val list = index.lists.getOrNull(group).orEmpty()
+        if (mode == Mode.SEQUENCE) {
+            list.getOrNull(position + 1)?.let { return it }
+            for (i in group + 1 until index.lists.size) index.lists[i].firstOrNull()?.let { return it }
+            return null
+        }
         if (mode == Mode.LOOP) return list.getOrNull(position + 1) ?: list.firstOrNull()
-        val candidates = (if (mode == Mode.SMALL) list else lists.flatten())
-            .distinct().filter { it != current && it !in heard }
+        val source = if (mode == Mode.SMALL) list.asSequence() else index.positions.keys.asSequence()
+        val available = source.filter { it != current && it !in heard }
+        if (!commit) return available.firstOrNull()
+        val candidates = available.distinct().toList()
         if (candidates.isEmpty()) return null
-        if (!commit) return candidates.first()
         val weights = candidates.map { 1.0 + sqrt(plays(it).coerceAtLeast(0).toDouble()).coerceAtMost(7.0) }
         var point = random.nextDouble(weights.sum())
-        val index = weights.indexOfFirst { weight -> point -= weight; point < 0 }
-        return candidates[if (index >= 0) index else candidates.lastIndex].also(::mark)
+        val selected = weights.indexOfFirst { weight -> point -= weight; point < 0 }
+        return candidates[if (selected >= 0) selected else candidates.lastIndex].also(::mark)
     }
 }

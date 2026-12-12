@@ -9,6 +9,17 @@ class MusicQueueTest {
     private val queue = MusicQueue(Random(14))
     private val history = { key: String -> if (key == "c") 25 else 0 }
 
+    @Test fun indexedQueueSkipsEmptyGroupsAndProbesWithoutComputingWeights() {
+        val indexed = MusicQueue.Index(listOf(listOf("a", "b"), emptyList(), listOf("c")))
+        assertEquals(0 to 1, indexed.positions["b"])
+        assertEquals("c", queue.next(indexed, "b", MusicQueue.Mode.SEQUENCE, history, false))
+        queue.mark("a")
+        repeat(1000) {
+            assertEquals("c", queue.next(indexed, "b", MusicQueue.Mode.LARGE, { error("probe") }, false))
+        }
+        assertEquals("c", queue.next(indexed, "b", MusicQueue.Mode.LARGE, history, true))
+    }
+
     @Test fun sequentialCrossesPlaylistAndStopsAtTheEnd() {
         assertEquals("c", queue.next(lists, "b", MusicQueue.Mode.SEQUENCE, history, true))
         assertNull(queue.next(lists, "d", MusicQueue.Mode.SEQUENCE, history, true))

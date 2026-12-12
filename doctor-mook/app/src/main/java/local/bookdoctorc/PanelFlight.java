@@ -8,8 +8,8 @@ import android.widget.FrameLayout;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
-/** Draws both ends of a CD transition in a stationary, full-window layer. */
-final class AudioPanelFlight extends FrameLayout {
+/** One full-window clip carries the actual control, destination and scrim in both directions. */
+final class PanelFlight extends FrameLayout {
     final MotionProgress motion;
     private final View panel, source, dim;
     private final Supplier<Rect> sourceBounds;
@@ -28,8 +28,29 @@ final class AudioPanelFlight extends FrameLayout {
     private final int[] window = new int[2];
     private OnLayoutChangeListener pendingLayout;
     private final TurntableDeck deck;
+    private int anchorMargin = -1;
 
-    AudioPanelFlight(ShelfUi ui, View panel, LayoutParams placement, View dim, View anchor,
+    void placeNearAnchor(int margin) { anchorMargin = margin; }
+
+    @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+        super.onLayout(changed, left, top, right, bottom);
+        if (anchorMargin < 0 || source == null) return;
+        refreshOrigin();
+        getLocationInWindow(window);
+        int w = panel.getMeasuredWidth(), h = panel.getMeasuredHeight();
+        int x = Math.max(anchorMargin, Math.min(getWidth() - anchorMargin - w, origin.centerX() - window[0] - w / 2));
+        int y = Math.max(anchorMargin, Math.min(getHeight() - anchorMargin - h, origin.centerY() - window[1] - h / 2));
+        panel.layout(x, y, x + w, y + h);
+    }
+
+    private void refreshOrigin() {
+        if (source == null) return;
+        Rect measured = sourceBounds.get();
+        if (!measured.isEmpty()) origin.set(measured);
+    }
+
+
+    PanelFlight(ShelfUi ui, View panel, LayoutParams placement, View dim, View anchor,
                      Supplier<Rect> sourceBounds, float sourceRadius, float targetRadius, int fallbackColor,
                      int duration, Consumer<Float> onFrame, TurntableDeck playerDeck) {
         super(ui.context);
@@ -57,7 +78,7 @@ final class AudioPanelFlight extends FrameLayout {
             Point position = new Point();
             windowBounds(source, position);
             if (Build.VERSION.SDK_INT >= 29 && source.isHardwareAccelerated()) {
-                recording = new RenderNode("CD source");
+                recording = new RenderNode("Panel source");
                 recording.setPosition(0, 0, origin.width(), origin.height());
                 Canvas canvas = recording.beginRecording();
                 canvas.translate(position.x - origin.left, position.y - origin.top);
@@ -83,10 +104,7 @@ final class AudioPanelFlight extends FrameLayout {
             addOnLayoutChangeListener(pendingLayout);
             return;
         }
-        if (source != null) {
-            Rect measured = sourceBounds.get();
-            if (!measured.isEmpty()) origin.set(measured);
-        }
+        refreshOrigin();
         motion.move(target, finish);
     }
 
@@ -99,7 +117,10 @@ final class AudioPanelFlight extends FrameLayout {
     }
 
     private void frame(float fraction) {
-        if (source != null) source.setAlpha(fraction > 0 ? 0 : sourceAlpha);
+        if (source != null) {
+            if (fraction < 1) refreshOrigin();
+            source.setAlpha(fraction > 0 ? 0 : sourceAlpha);
+        }
         if (deck != null) deck.flightProgress(fraction);
         if (dim != null) dim.setAlpha(fraction);
         if (onFrame != null) onFrame.accept(fraction);
@@ -136,6 +157,7 @@ final class AudioPanelFlight extends FrameLayout {
         if (targetRadius > 0) {
             float shadow = mix(0, targetRadius * .27f, fraction);
             paint.setColor(0x48061119);
+            paint.setAlpha(Math.round(72 * fraction));
             canvas.drawRoundRect(moving.left - shadow, moving.top,
                     moving.right + shadow, moving.bottom + shadow * 1.5f, radius + shadow, radius + shadow, paint);
         }
@@ -143,8 +165,14 @@ final class AudioPanelFlight extends FrameLayout {
         outline.addRoundRect(moving, radius, radius, Path.Direction.CW);
         int saved = canvas.save();
         canvas.clipPath(outline);
+        float reveal = deck == null ? MotionGeometry.content(fraction) : 1;
+        if (deck == null) {
+            paint.setColor(fallbackColor);
+            paint.setAlpha(Math.round(255 * fraction));
+            canvas.drawRect(moving, paint);
+        }
+        int content = reveal < 1 ? canvas.saveLayerAlpha(moving, Math.round(255 * reveal)) : canvas.save();
         canvas.drawColor(fallbackColor);
-        int content = canvas.save();
         if (deck != null) {
             // The growing panel and its single visible disc share the same transform.
             locateDisc(fraction);
@@ -156,13 +184,13 @@ final class AudioPanelFlight extends FrameLayout {
                 canvas.scale(scaleX, scaleY);
             }
         } else {
-            float scale = Math.max(moving.width() / panel.getWidth(), moving.height() / panel.getHeight());
-            canvas.translate(moving.left - left * scale, moving.top - top * scale);
-            canvas.scale(scale, scale);
+            // Preserve final text metrics. Reveal from the same center that carries the source.
+            canvas.translate(moving.centerX() - (left + panel.getWidth() * .5f),
+                    moving.centerY() - (top + panel.getHeight() * .5f));
         }
         drawChild(canvas, panel, time);
         canvas.restoreToCount(content);
-        if (deck == null) drawSource(canvas, moving, 1 - smooth(fraction));
+        if (deck == null) drawSource(canvas, moving, sourceAlpha * (1 - reveal));
         canvas.restoreToCount(saved);
     }
 
@@ -178,7 +206,8 @@ final class AudioPanelFlight extends FrameLayout {
 
     private void drawSource(Canvas canvas, RectF frame, float opacity) {
         if (source == null || opacity <= 0 || frame.isEmpty()) return;
-        float scale = Math.min(frame.width() / captureWidth, frame.height() / captureHeight);
+        float scale = Math.min(1 + .12f * motion.progress(),
+                Math.min(frame.width() / captureWidth, frame.height() / captureHeight));
         int saved = canvas.save();
         if (opacity < 1) canvas.saveLayerAlpha(frame, Math.round(opacity * 255));
         canvas.translate(frame.centerX() - captureWidth * scale / 2,
@@ -211,10 +240,12 @@ final class AudioPanelFlight extends FrameLayout {
         return start + (end - start) * fraction;
     }
 
-    private static float smooth(float value) { return value * value * (3 - 2 * value); }
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
-        return motion.progress() < 1 || super.dispatchTouchEvent(event);
+        if (motion.progress() >= 1) return super.dispatchTouchEvent(event);
+        if (dim != null && event.getActionMasked() == MotionEvent.ACTION_UP
+                && !moving.contains(event.getX(), event.getY())) dim.performClick();
+        return true;
     }
 
     void release() {

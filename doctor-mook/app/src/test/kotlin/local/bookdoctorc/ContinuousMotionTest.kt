@@ -1,0 +1,54 @@
+package local.bookdoctorc
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class ContinuousMotionTest {
+    @Test fun reversalUsesSameOutlineAndOpacity() {
+        var last = -1f
+        for (step in 0..1000) {
+            val p = step / 1000f
+            val t = MotionGeometry.content(p)
+            assertTrue(t >= last && t in 0f..1f)
+            assertEquals(1f, t + MotionGeometry.content(1f - p), .000001f)
+            assertEquals(MotionGeometry.mix(743f, -12f, p), MotionGeometry.mix(-12f, 743f, 1f - p), .0001f)
+            last = t
+        }
+    }
+
+    @Test fun adjacentPagesNeverExposeWallOrOverlap() {
+        for (direction in listOf(-1,1)) for (step in 0..100) {
+            val p = step / 100f
+            val to = 721f * direction
+            val a = MotionGeometry.pageX(0f, to, 721, false, p)
+            val b = MotionGeometry.pageX(to, to, 721, true, p)
+            assertEquals(721 * direction, b - a)
+        }
+    }
+
+    @Test fun retargetKeepsVisibleSlicesAndClearsAllSiblings() {
+        val width = 720
+        for (selected in listOf(-420f, 168f, 300f)) {
+            for (x in listOf(-420f, 168f, 300f)) {
+                assertEquals(x.toInt(), MotionGeometry.pageX(x, selected, width, x == selected, 0f))
+                val end = MotionGeometry.pageX(x, selected, width, x == selected, 1f)
+                assertEquals(if (x == selected) 0 else width, kotlin.math.abs(end))
+            }
+        }
+        assertTrue(MotionGeometry.travelTime(345, 32f, width) < MotionGeometry.travelTime(345, 719f, width))
+    }
+
+    @Test fun measuredSelectionTracksIrregularSlotsInBothDirections() {
+        for (sign in listOf(-1f,1f)) {
+            val dock = DockGeometry()
+            dock.reset(3)
+            dock.cell(0,10f*sign,126f*sign)
+            dock.cell(1,126f*sign,254f*sign)
+            dock.cell(2,254f*sign,371f*sign)
+            for (i in 0..200) {
+                val position = i / 100f
+                assertEquals(position, dock.at(dock.center(position)), .00001f)
+            }
+        }
+    }
+}

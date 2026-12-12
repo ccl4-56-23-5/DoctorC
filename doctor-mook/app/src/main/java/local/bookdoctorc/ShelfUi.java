@@ -53,6 +53,7 @@ final class ShelfUi {
         label.setTextSize(size);
         label.setTextColor(color);
         label.setFontFeatureSettings("kern");
+        if (android.os.Build.VERSION.SDK_INT >= 28) label.setFallbackLineSpacing(true);
         if (strong) label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         return label;
     }
@@ -72,9 +73,9 @@ final class ShelfUi {
     void settingsCardSurface(LinearLayout parent, LinearLayout card) {
         parent.setClipChildren(false);
         parent.setClipToPadding(false);
-        card.setBackground(pillSurface(paper, rule, 20));
+        card.setBackground(rounded(paper, 22));
         card.setClipToOutline(true);
-        card.setElevation(dp(dark ? 3 : 4));
+        card.setElevation(dp(dark ? 0 : 1));
         if (Build.VERSION.SDK_INT >= 28) {
             int color = dark ? Color.BLACK : 0xff233650;
             card.setOutlineAmbientShadowColor(color);
@@ -88,40 +89,10 @@ final class ShelfUi {
         return shape;
     }
 
-    void sharedResourcesToggle(LinearLayout parent, LanShare share, LanShare.Resources resources) {
-        Switch toggle = new Switch(context);
-        toggle.setText("显示共享资源");
-        toggle.setTextColor(ink);
-        toggle.setTextSize(14);
-        toggle.setShowText(false);
-        toggle.setMinimumHeight(dp(48));
-        toggle.setSwitchPadding(dp(13));
-        toggle.setPadding(dp(12), 0, dp(12), 0);
-        toggle.setBackground(pillSurface(paper, rule, 12));
-        toggle.setThumbTintList(ColorStateList.valueOf(accent));
-        toggle.setTrackTintList(ColorStateList.valueOf(dark ? 0x5593c5fd : 0x442a537d));
-        toggle.setOnCheckedChangeListener((view, checked) -> share.setVisible(resources, checked));
-        Runnable update = () -> {
-            toggle.setChecked(share.visible(resources));
-            toggle.setVisibility(share.hasResources(resources) ? View.VISIBLE : View.GONE);
-        };
-        toggle.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-            @Override public void onViewAttachedToWindow(View view) {
-                share.addObserver(update);
-                update.run();
-            }
 
-            @Override public void onViewDetachedFromWindow(View view) { share.removeObserver(update); }
-        });
-        LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(WRAP, WRAP);
-        placement.gravity = Gravity.END;
-        placement.setMargins(0, dp(8), 0, dp(8));
-        parent.addView(toggle, placement);
-        update.run();
-    }
 
     TextView pillButton(String value, boolean primary, Runnable onClick) {
-        int bg = primary ? accent : (dark ? 0xff23344a : 0xffe8f0f9);
+        int bg = primary ? accent : (DesignHome.books(dark).selected());
         int fg = primary ? (dark ? 0xff0d1724 : Color.WHITE) : accent;
         TextView button = text(value, 14, fg, true);
         button.setGravity(Gravity.CENTER);
@@ -357,84 +328,7 @@ final class ShelfUi {
 
     View coverPreview(Library.Book book, File cover) {
         FrameLayout board = coverBoard(book.title(), book.author(), art(book), cover);
-        if (LanShare.remote(book.uri())) {
-            sharedBadge(board);
-            board.setContentDescription(book.title() + "，共享资源");
-        }
         return board;
-    }
-
-    View sharedBadge(FrameLayout parent) {
-        View overlay = new SharedCoverBadge();
-        parent.addView(overlay, new FrameLayout.LayoutParams(MATCH, MATCH));
-        return overlay;
-    }
-
-    TextView sharedListLabel() {
-        TextView label = newSharedLabel();
-        styleSharedLabel(label, SharedBadgeSize.COVER);
-        return label;
-    }
-
-    private TextView newSharedLabel() {
-        TextView label = text("共享", 10, Color.WHITE, true);
-        label.setGravity(Gravity.CENTER);
-        label.setSingleLine(true);
-        label.setIncludeFontPadding(false);
-        label.setContentDescription("共享资源");
-        return label;
-    }
-
-    private void styleSharedLabel(TextView label, SharedBadgeSize size) {
-        label.setTextSize(size.textSize);
-        int horizontal = dp(size.horizontalPadding), vertical = dp(size.verticalPadding);
-        label.setPadding(horizontal, vertical, horizontal, vertical);
-        label.setBackground(pillSurface(0xe619314a, 0x44ffffff, size.radius));
-    }
-
-    private enum SharedBadgeSize {
-        THUMBNAIL(8, 2, 1, 4, 2), COVER(10, 5, 2, 6, 5), LARGE(14, 9, 4, 11, 9);
-
-        final int textSize, horizontalPadding, verticalPadding, radius, inset;
-
-        SharedBadgeSize(int textSize, int horizontalPadding, int verticalPadding, int radius, int inset) {
-            this.textSize = textSize;
-            this.horizontalPadding = horizontalPadding;
-            this.verticalPadding = verticalPadding;
-            this.radius = radius;
-            this.inset = inset;
-        }
-    }
-
-    private final class SharedCoverBadge extends FrameLayout {
-        private final TextView label = newSharedLabel();
-        private final LayoutParams position = new LayoutParams(WRAP, WRAP, Gravity.TOP | Gravity.LEFT);
-        private SharedBadgeSize current;
-
-        SharedCoverBadge() {
-            super(ShelfUi.this.context);
-            addView(label, position);
-        }
-
-        @Override protected void onMeasure(int widthSpec, int heightSpec) {
-            int shortSide = Math.min(MeasureSpec.getSize(widthSpec), MeasureSpec.getSize(heightSpec));
-            SharedBadgeSize size = shortSide <= dp(52) ? SharedBadgeSize.THUMBNAIL
-                    : shortSide < dp(132) ? SharedBadgeSize.COVER : SharedBadgeSize.LARGE;
-            if (current != size) {
-                current = size;
-                styleSharedLabel(label, size);
-                position.setMargins(dp(size.inset), dp(size.inset), 0, 0);
-            }
-            super.onMeasure(widthSpec, heightSpec);
-        }
-    }
-
-    View sharedArtwork(View cover, boolean remote) {
-        if (!remote) return cover;
-        FrameLayout frame = new FrameLayout(context);
-        frame.addView(cover, new FrameLayout.LayoutParams(MATCH, MATCH));
-        sharedBadge(frame);
-        return frame;
     }
 
     private View coverContent(int art, File cover){
@@ -748,13 +642,13 @@ final class ShelfUi {
     private static final class Spine extends View {
         final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         final int color;
-        final int[] glyphs;
+        final String[] glyphs;
         Shader sheen;
 
         Spine(Context context, String title, int color) {
             super(context);
             this.color = color;
-            glyphs = title.codePoints().limit(5).toArray();
+            glyphs = title.codePoints().limit(5).mapToObj(cp -> new String(Character.toChars(cp))).toArray(String[]::new);
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
 
@@ -774,7 +668,7 @@ final class ShelfUi {
             float size = Math.min(w * .67f, Math.min(h / 6.4f, 34));
             paint.setTextSize(size);
             for (int i = 0; i < glyphs.length; i++) {
-                String glyph = new String(Character.toChars(glyphs[i]));
+                String glyph = glyphs[i];
                 c.drawText(glyph, w / 2f, Math.min(h * .20f, size * 1.5f) + i * size * 1.15f, paint);
             }
         }

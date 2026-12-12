@@ -415,7 +415,7 @@ final class ReadingUi {
         float across = x / web.getWidth(), down = y / web.getHeight();
         boolean menu = down < .23f || (down < .40f && across >= .35f && across < .65f);
         if (menu) {
-            activity.readerMenu(this);
+            activity.readerMenu(this, web);
             return;
         }
         int direction = across < .35f ? -1 : 1;
@@ -478,7 +478,7 @@ final class ReadingUi {
         show(index,current,null);
     }
     void setMode(ReaderLayout.Mode value){double current=position();mode=value;show(index,current,null);}
-    void startClock(){if(active && !LanShare.remote(book.uri()))clock.start();}
+    void startClock(){if(active)clock.start();}
     void stopClock(){clock.stop();}
 
     void search(String query, java.util.function.BooleanSupplier cancelled, java.util.function.Consumer<ReaderSearch.Result> done) {
@@ -530,8 +530,7 @@ final class ReadingUi {
     void persist(boolean opened){
         double progress=position();
         int offset=document.offset(index,progress);
-        if(LanShare.remote(book.uri())) LanShare.get(activity).saveProgress(book,index,progress,offset,opened);
-        else library.saveProgress(book,index,progress,offset,opened);
+        library.saveProgress(book,index,progress,offset,opened);
     }
 
     void dispose() {

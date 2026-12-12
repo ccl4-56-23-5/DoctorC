@@ -28,8 +28,8 @@ final class MotionProgress {
     float progress() { return fraction; }
 
     void set(float value) {
-        fraction = value;
-        frame.accept(value);
+        fraction = Math.max(0, Math.min(1, value));
+        frame.accept(fraction);
     }
 
     void move(float target, Runnable end) {
@@ -56,6 +56,7 @@ final class MotionProgress {
         }
         animator.addListener(new AnimatorListenerAdapter() {
             @Override public void onAnimationEnd(Animator animation) {
+                if (animator != animation) return;
                 animator = null;
                 if (end != null) end.run();
             }

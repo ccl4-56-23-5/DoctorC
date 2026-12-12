@@ -2,8 +2,6 @@ package local.bookdoctorc;
 
 import android.content.SharedPreferences;
 import android.os.Build;
-import android.transition.ChangeBounds;
-import android.transition.TransitionManager;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
@@ -50,14 +48,24 @@ final class ReaderOptions {
         card.addView(rows);
         populate.accept(rows);
         if (Build.VERSION.SDK_INT >= 30) header.setStateDescription("已折叠");
+        MotionProgress expansion = new MotionProgress(260, Transitions.OPEN_CLOSE, p -> {
+            if (p > 0) rows.setVisibility(View.VISIBLE);
+            LinearLayout.LayoutParams size = (LinearLayout.LayoutParams) rows.getLayoutParams();
+            if (p > 0 && p < 1) {
+                int width = card.getWidth() - card.getPaddingLeft() - card.getPaddingRight();
+                rows.measure(View.MeasureSpec.makeMeasureSpec(Math.max(1, width), View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+                size.height = Math.round(rows.getMeasuredHeight() * p);
+            } else size.height = ShelfUi.WRAP;
+            rows.setLayoutParams(size);
+            rows.setAlpha(p);
+            arrow.setRotation(180 * p);
+            if (p == 0) rows.setVisibility(View.GONE);
+        });
         header.setOnClickListener(v -> {
-            boolean open = rows.getVisibility() != View.VISIBLE;
-            if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
-                TransitionManager.beginDelayedTransition(view, new ChangeBounds()
-                        .setDuration(Transitions.atRate(220)).setInterpolator(Transitions.EASE));
-            }
-            rows.setVisibility(open ? View.VISIBLE : View.GONE);
-            arrow.setRotation(open ? 180 : 0);
+            boolean open = !v.isSelected();
+            v.setSelected(open);
+            expansion.move(open ? 1 : 0, null);
             if (Build.VERSION.SDK_INT >= 30) header.setStateDescription(open ? "已展开" : "已折叠");
         });
     }
@@ -115,8 +123,7 @@ final class ReaderOptions {
     void action(LinearLayout rows, String name, Runnable action) {
         TextView value = row(rows, name, "›");
         ((View) value.getParent()).setOnClickListener(v -> {
-            activity.closePanelNow();
-            action.run();
+            activity.closePanelThen(action);
         });
     }
 

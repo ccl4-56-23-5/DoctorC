@@ -148,7 +148,7 @@ class AudioMediaService : Service() {
             else -> PlaybackState.STATE_PAUSED
         }
         val now = SystemClock.elapsedRealtime()
-        val speed = if (state == PlaybackState.STATE_PLAYING) { if (musicActive) 1f else playback.speed } else 0f
+        val speed = if (state == PlaybackState.STATE_PLAYING) { if (musicActive) music.speed else playback.speed } else 0f
         val current = Position(state, if (musicActive) music.position else if (opening == null) playback.position else 0, speed, actions, now)
         val previous = position
         if (forcePosition || trackChanged || previous == null || previous.state != state || previous.actions != actions ||

@@ -162,6 +162,7 @@ internal class MusicMove(private val context: Context) {
                     rebind(track, saved)
                     saved
                 }
+                MusicRates(context).remap(track.key, target.toString())
                 if (prefs.getString("last", null) == track.key)
                     check(prefs.edit().putString("last", target.toString()).commit()) { "无法更新最近播放" }
                 check(track.file.delete()) { "目标已验证，内部文件清理失败，请重试" }

@@ -28,43 +28,36 @@ final class BookShelfHome {
     private Library.Box selected;
     private boolean list;
     private int limit = PAGE_SIZE;
-    private int sharedLimit = PAGE_SIZE;
-    private final LanShare lan;
-    private final LinearLayout sharedSection;
-    private List<Library.Book> lastShared = List.of();
 
     BookShelfHome(MainActivity activity, ShelfUi ui, Library library, LinearLayout root) {
         this.activity = activity;
         this.ui = ui;
         this.library = library;
-        lan = LanShare.get(activity);
-        sharedSection = ui.column();
         colors = DesignHome.books(ui.dark);
         boxes = library.boxes();
         long category = activity.settings().getLong("home_category", 0L);
         selected = boxes.stream().filter(box -> box.id() == category).findFirst()
                 .orElse(boxes.isEmpty() ? null : boxes.get(0));
         list = activity.settings().getBoolean("home_book_list", false);
-        DesignHome.header(activity, ui, colors, root, "我的书架", true, "搜索图书", activity::searchHomeBooks);
-        ui.sharedResourcesToggle(root, lan, LanShare.Resources.BOOKS);
+        DesignHome.header(activity, ui, colors, root, "书架", true, "搜索图书", activity::searchHomeBooks);
 
         boolean wide = TabletLayout.wide(ui);
-        FrameLayout hero = DesignHome.hero(ui, R.drawable.mook_books_hero, wide ? 166 : 200, .66f, 0xe4132033, 20);
+        FrameLayout hero = DesignHome.hero(ui, R.drawable.mook_books_hero, wide ? 156 : 168, .68f, 0xe219332e, 24);
         LinearLayout copy = DesignHome.heroText(ui, hero, wide ? 34 : 20);
-        copy.addView(ui.text("书架 · 共 " + library.bookCount() + " 本书", 12, 0xffd7e5f5, true));
+        copy.addView(ui.text("已收藏" + library.bookCount() + "本书", 12, 0xffd7e5f5, true));
         LocalDate today = LocalDate.now();
         long minutes = library.dailyTotals(today.toString(), today.plusDays(1).toString(), false)
                 .getOrDefault(today.toString(), 0L) / 60_000;
-        String statistic = "今日已阅读 " + minutes + " 分钟";
+        String statistic = "今日阅读 " + minutes + " 分钟";
         SpannableString decorated = new SpannableString(statistic);
-        decorated.setSpan(new ForegroundColorSpan(0xffffdbb9), 6, 6 + Long.toString(minutes).length(),
+        decorated.setSpan(new ForegroundColorSpan(0xffa2f1cd), statistic.indexOf(Long.toString(minutes)), statistic.indexOf(Long.toString(minutes)) + Long.toString(minutes).length(),
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         TextView title = ui.text("", wide ? 34 : 26, 0xfffffaf3, true);
         title.setTypeface(Typeface.create("serif", Typeface.BOLD));
         title.setText(decorated);
         copy.addView(title);
         ui.spacer(copy, 9);
-        TextView recent = DesignHome.action(ui, "最近阅读  ›", 0xff1e3550, 0xfff8fbff, 20, this::showRecent);
+        TextView recent = DesignHome.action(ui, "最近阅读  ›", 0xff174839, 0xffe0f3e9, 20, this::showRecent);
         copy.addView(recent, new LinearLayout.LayoutParams(ShelfUi.WRAP, ShelfUi.WRAP));
         root.addView(hero);
 
@@ -79,10 +72,9 @@ final class BookShelfHome {
             heading = total = null;
             contents = ui.column();
             root.addView(contents);
-            TextView empty = ui.text("在「我的」导入 TXT 或 EPUB", 14, colors.muted(), false);
+            TextView empty = ui.text("到「我的」导入TXT或EPUB", 14, colors.muted(), false);
             empty.setPadding(0, ui.dp(16), 0, ui.dp(12));
             contents.addView(empty);
-            bindShared(root);
             return;
         }
 
@@ -105,42 +97,7 @@ final class BookShelfHome {
         ui.spacer(root, 9);
         contents = ui.column();
         root.addView(contents);
-        bindShared(root);
         draw();
-    }
-
-    private void bindShared(LinearLayout root) {
-        root.addView(sharedSection);
-        Runnable listener = () -> drawShared(false);
-        sharedSection.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-            @Override public void onViewAttachedToWindow(View v) {
-                lan.addObserver(listener);
-                listener.run();
-            }
-            @Override public void onViewDetachedFromWindow(View v) { lan.removeObserver(listener); }
-        });
-        if (sharedSection.isAttachedToWindow()) lan.addObserver(listener);
-        drawShared(true);
-    }
-
-    private void drawShared(boolean force) {
-        List<Library.Book> books = lan.books();
-        if (!force && lastShared.equals(books)) return;
-        lastShared = books;
-        sharedSection.removeAllViews();
-        sharedSection.setVisibility(books.isEmpty() ? View.GONE : View.VISIBLE);
-        if (books.isEmpty()) return;
-        ui.spacer(sharedSection, 11);
-        sharedSection.addView(ui.text("共享书架", 21, colors.ink(), true));
-        ui.spacer(sharedSection, 8);
-        int count = Math.min(books.size(), sharedLimit);
-        addBooks(sharedSection, books.subList(0, count), list ? 1 : TabletLayout.wide(ui) ? 6 : 2, list);
-        if (count < books.size()) {
-            sharedSection.addView(DesignHome.action(ui, "加载更多", colors.accent(), colors.paper(), 8, v -> {
-                sharedLimit += PAGE_SIZE;
-                drawShared(true);
-            }));
-        }
     }
 
     private void draw() {
@@ -153,8 +110,7 @@ final class BookShelfHome {
                         selected = box;
                         limit = PAGE_SIZE;
                         activity.settings().edit().putLong("home_category", box.id()).apply();
-                        draw();
-                        Transitions.settle(contents, ui.dp(8));
+                        Transitions.replace(contents, ui.dp(8), this::draw);
                     });
             chip.setSelected(current);
             chip.setOnLongClickListener(view -> { activity.homeCategoryMenu(box, view); return true; });
@@ -244,7 +200,6 @@ final class BookShelfHome {
 
     private void showRecent(View anchor) {
         List<Library.Book> recent = new ArrayList<>(library.recent());
-        for (Library.Book book : lan.books()) if (book.readAt() > 0) recent.add(book);
         recent.sort(Comparator.comparingLong(Library.Book::readAt).reversed());
         if (recent.size() > 6) recent.subList(6, recent.size()).clear();
         LinearLayout body = ui.column();
@@ -269,8 +224,7 @@ final class BookShelfHome {
             TextView button = (TextView) v;
             button.setText(list ? "▤" : "⊞");
             button.setContentDescription(list ? "切换封面网格" : "切换列表");
-            draw();
-            drawShared(true);
+            Transitions.replace(contents, ui.dp(8), BookShelfHome.this::draw);
         });
 
         ImageToggle() {

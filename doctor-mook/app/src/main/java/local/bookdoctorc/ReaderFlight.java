@@ -123,6 +123,7 @@ final class ReaderFlight extends FrameLayout {
     boolean isReady() { return loading.getParent() == null; }
 
     void ready() {
+        // The page is prepared inside the moving surface; never wait for a second entrance.
         removeView(loading);
         readerPage.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_AUTO);
     }
@@ -133,7 +134,7 @@ final class ReaderFlight extends FrameLayout {
     }
 
     private void drawBackdrop(Canvas canvas, float p) {
-        float fade = Math.min(1f, Math.min(p * 4, (1 - p) * 4));
+        float fade = 4 * p * (1 - p);
         if (backdrop != null) {
             paint.setAlpha(Math.round(210 * fade));
             backdropBounds.set(0, 0, getWidth(), getHeight());
@@ -170,9 +171,7 @@ final class ReaderFlight extends FrameLayout {
         int clip = canvas.save();
         canvas.clipPath(outline);
         int page = canvas.save();
-        canvas.translate(bounds.left, bounds.top);
-        float scale = bounds.width() / getWidth();
-        canvas.scale(scale, scale);
+        canvas.translate(bounds.centerX() - getWidth() * .5f, bounds.centerY() - getHeight() * .5f);
         canvas.drawColor(ui.paper);
         super.dispatchDraw(canvas);
         canvas.restoreToCount(page);
@@ -181,12 +180,13 @@ final class ReaderFlight extends FrameLayout {
     }
 
     private void drawCard(Canvas canvas, float fraction) {
-        float reveal = Math.max(0, Math.min(1, (fraction - .10f) / .49f));
+        float reveal = fraction;
         if (reveal == 1) return;
-        float exposed = 1 - reveal * reveal * (3 - 2 * reveal);
+        float exposed = 1 - MotionGeometry.content(reveal);
         float scale = Math.max(bounds.width() / origin.width(), bounds.height() / origin.height());
         int saved = canvas.save();
-        canvas.clipRect(bounds.left, bounds.top, bounds.left + bounds.width() * exposed, bounds.bottom);
+        if (hinged) canvas.clipRect(bounds.left, bounds.top, bounds.left + bounds.width() * exposed, bounds.bottom);
+        else canvas.saveLayerAlpha(bounds, Math.round(255 * exposed));
         canvas.translate(bounds.left, bounds.top);
         if (hinged) {
             camera.save();
@@ -195,7 +195,13 @@ final class ReaderFlight extends FrameLayout {
             camera.restore();
             canvas.concat(perspective);
         }
-        canvas.scale(scale, scale);
+        if (hinged) canvas.scale(scale, scale);
+        else {
+            float zoom = 1 + fraction * .18f;
+            canvas.translate((bounds.width() - origin.width() * zoom) * .5f,
+                    (bounds.height() - origin.height() * zoom) * .5f);
+            canvas.scale(zoom, zoom);
+        }
         canvas.translate(-visible.left, -visible.top);
         if (Build.VERSION.SDK_INT >= 29 && card != null && canvas.isHardwareAccelerated()) {
             canvas.drawRenderNode(card);
@@ -228,6 +234,7 @@ final class ReaderFlight extends FrameLayout {
 
     void release() {
         motion.stop();
+        if (Build.VERSION.SDK_INT >= 29 && card != null) card.discardDisplayList();
         if (source != null) source.setAlpha(sourceAlpha);
     }
 }

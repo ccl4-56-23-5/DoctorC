@@ -22,11 +22,11 @@ import java.util.Objects;
 import java.util.function.BiConsumer;
 
 final class HistoryPage {
-    private static final int[] DAY_COLORS = {0xffe9f0f7, 0xffcfe0f2, 0xff9ec0e4, 0xff6295ca, 0xff2a537d};
-    private static final int[] NIGHT_COLORS = {0xff223144, 0xff2c4460, 0xff3b5f86, 0xff5a89bd, 0xff93c5fd};
+    private static final int[] DAY_COLORS = {0xffe8eee9, 0xffc9e3d5, 0xff8fc5af, 0xff47947c, 0xff12634f};
+    private static final int[] NIGHT_COLORS = {0xff243532, 0xff2f544b, 0xff426f62, 0xff5ead91, 0xff92e0c2};
     private static final int[] LISTEN_DAY = {0xffe8edfb, 0xffcdd6f7, 0xffa4b2e6, 0xff7284cb, 0xff47599e};
     private static final int[] LISTEN_NIGHT = {0xff303952, 0xff3f4d77, 0xff5365a0, 0xff7c90d2, 0xffb6c4f9};
-    private static final int[] MUSIC_DAY = {0xffedf1f5, 0xffd9e3ed, 0xffaec3d8, 0xff7699b9, 0xff37618a};
+    private static final int[] MUSIC_DAY = {0xffe5eeec, 0xffc9e4df, 0xff87c3bb, 0xff3d928c, 0xff20645f};
     private static final int[] MUSIC_NIGHT = {0xff303e4f, 0xff3d5570, 0xff507395, 0xff7295b5, 0xffadcbdf};
     private static final String[] RANGES = {"无阅读", "少于 5 分钟", "5 到 19 分钟", "20 到 59 分钟", "至少 1 小时"};
 
@@ -37,6 +37,7 @@ final class HistoryPage {
     private final TextView pageTitle;
     private final ImageButton change;
     private View activeFace;
+    private MotionProgress changeMotion;
     private final BiConsumer<Long, View> open;
     private final BiConsumer<LibraryItem, VinylFace> openAudio;
     private final ClmPlayback playback;
@@ -80,7 +81,7 @@ final class HistoryPage {
         LinearLayout header = ui.row();
         header.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout titleCol = ui.column();
-        TextView brand = ui.text("STATS", 11, ui.accent, true);
+        TextView brand = ui.text("ACTIVITY", 10, ui.accent, true);
         brand.setLetterSpacing(.18f);
         titleCol.addView(brand);
         pageTitle = heading("", TabletLayout.wide(ui) ? 32 : 28, ui.ink);
@@ -108,7 +109,7 @@ final class HistoryPage {
             @Override public void onViewDetachedFromWindow(View view) {
                 catalog.removeObserver(coverObserver);
                 music.removeObserver(musicObserver);
-                for (int i = 0; i < area.getChildCount(); i++) area.getChildAt(i).animate().cancel();
+                finishChange();
             }
         });
     }
@@ -126,11 +127,7 @@ final class HistoryPage {
         View outgoing = activeFace;
         Face face = currentFace();
         activeFace = face.pane;
-        for (int i = area.getChildCount() - 1; i >= 0; i--) {
-            View previous = area.getChildAt(i);
-            previous.animate().cancel();
-            if (previous != outgoing && previous != activeFace) area.removeViewAt(i);
-        }
+        if (changeMotion != null) changeMotion.stop();
         boolean returning = activeFace.getParent() == area;
         if (!returning) area.addView(activeFace, new FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP));
         activeFace.bringToFront();
@@ -142,22 +139,39 @@ final class HistoryPage {
         change.setContentDescription("切换记录模块 · " + ModuleTabs.LABELS[module]);
         selectedModule.accept(module);
         refresh();
-        if (!animate || outgoing == null || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
-            if (outgoing != null && outgoing != activeFace) area.removeView(outgoing);
-            activeFace.setAlpha(1);
-            activeFace.setTranslationX(0);
+        if (!animate || outgoing == null) {
+            finishChange();
             return;
         }
         if (!returning) {
             activeFace.setAlpha(0f);
             activeFace.setTranslationX(ui.dp(19));
         }
-        int time = Transitions.atRate(Transitions.LOCAL_MS);
-        outgoing.animate().alpha(0).translationX(-ui.dp(16)).setInterpolator(Transitions.EASE)
-                .setDuration(time).withEndAction(() -> {
-                    if (outgoing != activeFace) area.removeView(outgoing);
-                }).start();
-        activeFace.animate().alpha(1).translationX(0).setInterpolator(Transitions.EASE).setDuration(time).start();
+        View[] pages = new View[area.getChildCount()];
+        float[] opacity = new float[pages.length], x = new float[pages.length];
+        for (int i = 0; i < pages.length; i++) {
+            pages[i] = area.getChildAt(i);
+            opacity[i] = pages[i].getAlpha();
+            x[i] = pages[i].getTranslationX();
+        }
+        changeMotion = new MotionProgress(Transitions.LOCAL_MS, Transitions.OPEN_CLOSE, p -> {
+            for (int i = 0; i < pages.length; i++) {
+                View page = pages[i];
+                boolean incoming = page == activeFace;
+                page.setAlpha(MotionGeometry.mix(opacity[i], incoming ? 1 : 0, p));
+                page.setTranslationX(MotionGeometry.mix(x[i], incoming ? 0 : -ui.dp(19), p));
+            }
+        });
+        changeMotion.move(1, this::finishChange);
+    }
+
+    private void finishChange() {
+        if (changeMotion != null) changeMotion.stop();
+        changeMotion = null;
+        for (int i = area.getChildCount() - 1; i >= 0; i--)
+            if (area.getChildAt(i) != activeFace) area.removeViewAt(i);
+        activeFace.setTranslationX(0);
+        activeFace.setAlpha(1);
     }
 
     private Face currentFace() {

@@ -24,37 +24,47 @@ final class DesignHome {
         }
     }
 
-    static Palette books(boolean night) {
-        return night
-                ? new Palette(0xff0f1722, 0xff162233, 0xff1b293b, 0xfff3f6fb, 0xff9eb0c7, 0xff2b3d54, 0xff253c56, 0xff93c5fd)
-                : new Palette(0xffedf2f8, 0xfff8fbff, 0xffffffff, 0xff162336, 0xff5a6d85, 0xffdce5f0, 0xffe0ecf9, 0xff2a537d);
+    // All page surfaces use these roles, including lyrics, menus and the record view.
+    private static final Palette PAPER = new Palette(0xfff3f5f1, 0xfff9faf6, 0xffffffff, 0xff162e2c,
+            0xff576d67, 0xffdfe7e1, 0xffd9eee5, 0xff12634f);
+    private static final Palette NIGHT = new Palette(0xff0e1818, 0xff142120, 0xff1c2b2a, 0xffecf4ed,
+            0xffadc1bb, 0xff314340, 0xff234b43, 0xff92e0c2);
+    private static final Palette RADIO = new Palette(0xfff6f2ef, 0xfffcf9f5, 0xfffffdf9, 0xff352825,
+            0xff75645f, 0xffe6dad2, 0xfff2dfd3, 0xff90472d);
+    private static final Palette RADIO_NIGHT = new Palette(0xff1e1919, 0xff271f1c, 0xff302623, 0xfffff3e9,
+            0xffcdbab0, 0xff473933, 0xff553729, 0xffffb693);
+    static Palette books(boolean night) { return night ? NIGHT : PAPER; }
+    static Palette podcast(boolean night) { return night ? RADIO_NIGHT : RADIO; }
+    static AudiobookPage.Colors audio(Palette p) {
+        return new AudiobookPage.Colors(p.canvas(), p.paper(), p.ink(), p.muted(), p.accent(), p.rule(), p.selected());
     }
 
-    static Palette podcast(boolean night) {
-        return night
-                ? new Palette(0xff1b151e, 0xff261c28, 0xff2c202e, 0xfffcf2f0, 0xffc7aebd, 0xff473347, 0xff462b40, 0xffffc0cb)
-                : new Palette(0xfff5edea, 0xfffdf9f7, 0xffffffff, 0xff2d2029, 0xff745c69, 0xffe8d7d1, 0xfff3e0db, 0xff7c3d52);
+    static LinearLayout heading(ShelfUi ui, Palette palette, String section, String title) {
+        LinearLayout names = ui.column();
+        TextView brand = ui.text(section, 10, palette.accent(), true);
+        brand.setLetterSpacing(.20f);
+        brand.setIncludeFontPadding(false);
+        names.addView(brand);
+        ui.spacer(names, 4);
+        TextView name = ui.text(title, TabletLayout.wide(ui) ? 32 : 28, palette.ink(), true);
+        name.setIncludeFontPadding(false);
+        androidx.core.view.ViewCompat.setAccessibilityHeading(name, true);
+        names.addView(name);
+        return names;
     }
 
     static void header(MainActivity activity, ShelfUi ui, Palette colors, LinearLayout root,
                        String title, boolean serif, String search, View.OnClickListener action) {
         LinearLayout row = ui.row();
-        LinearLayout names = ui.column();
-        TextView brand = ui.text("MOOK", 11, colors.accent(), true);
-        brand.setLetterSpacing(.18f);
-        names.addView(brand);
-        TextView heading = ui.text(title, TabletLayout.wide(ui) ? 34 : 31, colors.ink(), true);
-        if (serif) heading.setTypeface(Typeface.create("serif", Typeface.BOLD));
-        androidx.core.view.ViewCompat.setAccessibilityHeading(heading, true);
-        names.addView(heading);
+        LinearLayout names = heading(ui, colors, serif ? "LIBRARY" : title.equals("音乐") ? "MUSIC" : "PODCASTS", title);
         row.addView(names, new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
         ImageView searchButton = iconAction(activity, ui, colors, R.drawable.mook_search, search, action);
-        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(ui.dp(42), ui.dp(42));
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(ui.dp(46), ui.dp(46));
         size.rightMargin = ui.dp(9);
         row.addView(searchButton, size);
         ImageView theme = iconAction(activity, ui, colors, ui.dark ? R.drawable.mook_sun : R.drawable.mook_moon,
                 ui.dark ? "日间模式" : "夜间模式", activity::toggleHomeTheme);
-        row.addView(theme, new LinearLayout.LayoutParams(ui.dp(42), ui.dp(42)));
+        row.addView(theme, new LinearLayout.LayoutParams(ui.dp(46), ui.dp(46)));
         root.addView(row);
         ui.spacer(root, 14);
     }
@@ -66,8 +76,8 @@ final class DesignHome {
         button.setImageTintList(ColorStateList.valueOf(colors.ink()));
         button.setPadding(ui.dp(10), ui.dp(10), ui.dp(10), ui.dp(10));
         button.setContentDescription(description);
-        button.setBackground(surface(ui, colors.paper(), colors.rule(), 14));
-        button.setElevation(ui.dark ? 0 : ui.dp(1.5f));
+        button.setBackground(surface(ui, colors.paper(), 0, 24));
+        button.setElevation(ui.dark ? 0 : ui.dp(.5f));
         Transitions.attachPress(button, 0.93f);
         button.setOnClickListener(action);
         return button;
@@ -75,14 +85,14 @@ final class DesignHome {
 
     static Drawable surface(ShelfUi ui, int fill, int border, int radius) {
         GradientDrawable shape = ui.rounded(fill, radius);
-        if (border != 0) shape.setStroke(ui.dp(1), border);
+        if (border != 0) shape.setStroke(Math.max(1, ui.dp(.65f)), border);
         return new RippleDrawable(ColorStateList.valueOf(ui.dark ? 0x28ffffff : 0x160a1830), shape, null);
     }
 
     static TextView action(ShelfUi ui, String text, int foreground, int background, int radius, View.OnClickListener listener) {
         TextView button = ui.text(text, 13, foreground, true);
         button.setGravity(Gravity.CENTER);
-        button.setMinimumHeight(ui.dp(38));
+        button.setMinimumHeight(ui.dp(42));
         button.setPadding(ui.dp(15), ui.dp(5), ui.dp(15), ui.dp(5));
         button.setBackground(surface(ui, background, background == 0 ? 0 : (ui.dark ? 0x26ffffff : 0x140a1830), radius));
         Transitions.attachPress(button, 0.95f);
@@ -91,11 +101,11 @@ final class DesignHome {
     }
 
     static FrameLayout hero(ShelfUi ui, int art, int height, float align, int shade, int radius) {
-        int corner = Math.max(radius, 20);
+        int corner = Math.max(radius, 24);
         FrameLayout image = new FrameLayout(ui.context);
         image.setBackground(ui.rounded(shade, corner));
         image.setClipToOutline(true);
-        image.setElevation(ui.dp(ui.dark ? 4 : 6));
+        image.setElevation(ui.dp(ui.dark ? 1 : 2));
         // Keep the photograph's original proportions and let the card crop from a consistent focal point.
         ImageView photo = new ImageView(ui.context) {
             @Override protected void onSizeChanged(int w, int h, int ow, int oh) {

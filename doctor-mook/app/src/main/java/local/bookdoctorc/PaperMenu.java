@@ -125,6 +125,14 @@ final class PaperMenu {
         add(row(ui, icon, label, detail, primary, false, false, null, () -> select(action)));
     }
 
+    // Navigation keeps the menu alive. The tapped row is the source and the return destination.
+    void destination(Icon icon, String label, String detail, boolean primary,
+                     java.util.function.Consumer<View> open) {
+        View entry = row(ui, icon, label, detail, primary, false, false, null, () -> {});
+        entry.setOnClickListener(open::accept);
+        add(entry);
+    }
+
     void choice(String label, String detail, boolean selected, Runnable action) {
         View row = row(ui, null, label, detail, selected, false, selected, null, () -> select(action));
         row.setSelected(selected);
@@ -194,8 +202,7 @@ final class PaperMenu {
     void showNear(View anchor) { show(anchor, true); }
 
     private void show(View anchor, boolean nearAnchor) {
-        if (anchor != null && anchor.isAttachedToWindow() && anchor.getWidth() > 0
-                && ui.context instanceof MainActivity activity) {
+        if (ui.context instanceof MainActivity activity) {
             Runnable dismissed = () -> {
                 if (!picked && abandoned != null) abandoned.run();
             };
@@ -248,12 +255,12 @@ final class PaperMenu {
         line.setMinimumHeight(ui.dp(detail.isEmpty() ? 50 : 60));
         line.setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8));
         int color = danger ? (ui.dark ? 0xffff8f8f : 0xffc63d3d) : ui.accent;
-        int fill = primary ? (ui.dark ? 0xff263a52 : 0xffe8f1fb) : Color.TRANSPARENT;
+        int fill = primary ? DesignHome.books(ui.dark).selected() : Color.TRANSPARENT;
         line.setBackground(press(ui, fill, 14));
         Transitions.attachPress(line, 0.975f);
         if (icon != null) {
             View tile = glyph(ui, icon, color, 18);
-            int tileBg = danger ? (ui.dark ? 0x33ff6b6b : 0x18c63d3d) : (ui.dark ? 0xff283b52 : 0xffeef4fb);
+            int tileBg = danger ? (ui.dark ? 0x33ff6b6b : 0x18c63d3d) : DesignHome.books(ui.dark).canvas();
             tile.setBackground(ui.rounded(tileBg, 11));
             LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(ui.dp(36), ui.dp(36));
             size.rightMargin = ui.dp(12);

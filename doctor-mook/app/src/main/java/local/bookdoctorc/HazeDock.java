@@ -28,6 +28,15 @@ final class HazeDock {
     private final RectF box = new RectF();
     private final int[] origin = new int[2], behind = new int[2];
     private Capture capture;
+    private int surface;
+    private Shader edge;
+    private int edgeHeight;
+    private boolean edgeDark;
+    private android.graphics.Bitmap preview;
+    private final android.graphics.Rect sample = new android.graphics.Rect();
+
+    void surface(int color) { surface = color; }
+
 
     HazeDock(View owner) {
         context = owner.getContext();
@@ -42,12 +51,15 @@ final class HazeDock {
         int saved = canvas.save();
         canvas.translate(x, y);
         box.set(0, 0, w, h);
-        if (Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated() && source != null && source.getWidth() > 0) {
-            if (capture == null) capture = new Capture(context, density);
+        boolean available = source != null && source.getWidth() > 0 && source.getHeight() > 0;
+        if (available) {
             owner.getLocationInWindow(origin);
             source.getLocationInWindow(behind);
-            capture.record(source, origin[0] - behind[0] + x, origin[1] - behind[1] + y,
-                    w, h, radius, colors, refresh);
+        }
+        int dx = origin[0] - behind[0] + x, dy = origin[1] - behind[1] + y;
+        if (Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated() && available) {
+            if (capture == null) capture = new Capture(context, density);
+            capture.record(source, dx, dy, w, h, radius, colors.dark, surface, refresh);
             if (capture.optical != null) {
                 capture.draw(canvas);
             } else {
@@ -55,17 +67,63 @@ final class HazeDock {
                 outline.addRoundRect(box, radius, radius, Path.Direction.CW);
                 canvas.clipPath(outline);
                 capture.draw(canvas);
-                canvas.drawColor(withAlpha(colors.paper, TINT));
+                canvas.drawColor(withAlpha(surface, TINT));
             }
         } else {
-            fallback.setColor(withAlpha(colors.paper, .96f));
-            canvas.drawRoundRect(box, radius, radius, fallback);
+            // API 26–30 has no RenderEffect. Record only a tiny backdrop, never the dock or its text.
+            outline.rewind();
+            outline.addRoundRect(box, radius, radius, Path.Direction.CW);
+            canvas.clipPath(outline);
+            if (available) {
+                int cols = Math.max(2, Math.round(w / (density * BLUR_DP * .65f)));
+                int rows = Math.max(2, Math.round(h / (density * BLUR_DP * .65f)));
+                if (preview == null || preview.getWidth() != cols || preview.getHeight() != rows)
+                    preview = android.graphics.Bitmap.createBitmap(cols, rows, android.graphics.Bitmap.Config.ARGB_8888);
+                preview.eraseColor(surface);
+                Canvas tiny = new Canvas(preview);
+                tiny.scale(cols / (float) w, rows / (float) h);
+                tiny.translate(-dx, -dy);
+                try {
+                    source.draw(tiny);
+                } catch (IllegalArgumentException unavailable) {
+                    // A hardware-only bitmap cannot be rendered into a software preview.
+                    preview.eraseColor(surface);
+                }
+                sample.set(0, 0, cols, rows);
+                fallback.setFilterBitmap(true);
+                fallback.setColor(android.graphics.Color.WHITE);
+                canvas.drawBitmap(preview, sample, box, fallback);
+            }
+            canvas.drawColor(withAlpha(surface, available ? .58f : .92f));
         }
         canvas.restoreToCount(saved);
+        // A narrow light-facing bevel stays visible when the page below is completely uniform.
+        if (edge == null || edgeHeight != h || edgeDark != colors.dark) {
+            edgeDark = colors.dark;
+            edgeHeight = h;
+            edge = new android.graphics.LinearGradient(0, 0, 0, h, colors.dark
+                    ? new int[]{0x98ffffff, 0x28ffffff, 0x0affffff, 0x4768a99c}
+                    : new int[]{0xfaffffff, 0x78ffffff, 0x19669887, 0x4d588479},
+                    new float[]{0, .24f, .62f, 1}, Shader.TileMode.CLAMP);
+        }
+        float stroke = Math.max(1f, density * 1.15f);
+        box.inset(stroke / 2, stroke / 2);
+        fallback.setColor(android.graphics.Color.WHITE);
+        fallback.setStyle(Paint.Style.STROKE);
+        fallback.setStrokeWidth(stroke);
+        fallback.setShader(edge);
+        canvas.save();
+        canvas.translate(x, y);
+        canvas.drawRoundRect(box, Math.max(0, radius - stroke / 2), Math.max(0, radius - stroke / 2), fallback);
+        canvas.restore();
+        fallback.setShader(null);
+        fallback.setStyle(Paint.Style.FILL);
     }
 
     void release() {
         if (Build.VERSION.SDK_INT >= 31 && capture != null) capture.node.discardDisplayList();
+        capture = null;
+        preview = null;
     }
 
     private static int withAlpha(int color, float opacity) {
@@ -95,24 +153,23 @@ final class HazeDock {
             optical = candidate;
             pad = (int) Math.ceil(density * (optical == null ? BLUR_DP * 2 : REFRACTION_DP * REFRACTION + BLUR_DP));
             float blurRadius = BLUR_DP * density;
-            // Haze retains a sharp source at zero depth on the full optical path.
-            blur = DEPTH > 0 || optical == null
-                    ? RenderEffect.createBlurEffect(blurRadius, blurRadius, Shader.TileMode.CLAMP) : null;
+            // Depth controls optical distortion only. The glass backing remains blurred.
+            blur = RenderEffect.createBlurEffect(blurRadius, blurRadius, Shader.TileMode.CLAMP);
         }
 
-        void record(View source, int dx, int dy, int w, int h, float corner, ShelfUi colors, boolean dirty) {
+        void record(View source, int dx, int dy, int w, int h, float corner, boolean night, int paper, boolean dirty) {
             boolean sizeChanged = width != w || height != h;
-            boolean themeChanged = dark != colors.dark || surface != colors.paper;
+            boolean themeChanged = dark != night || surface != paper;
             if (sizeChanged || themeChanged || radius != corner || !node.hasDisplayList()) {
                 width = w;
                 height = h;
                 radius = corner;
-                dark = colors.dark;
-                surface = colors.paper;
+                dark = night;
+                surface = paper;
                 node.setPosition(-pad, -pad, w + pad, h + pad);
                 if (Build.VERSION.SDK_INT >= 33 && optical != null) {
                     RenderEffect effect = optical.configure(w, h, pad, corner, density, dark, surface);
-                    node.setRenderEffect(blur == null ? effect : RenderEffect.createChainEffect(effect, blur));
+                    node.setRenderEffect(RenderEffect.createChainEffect(effect, blur));
                 } else node.setRenderEffect(blur);
             }
             if (!dirty && !sizeChanged && !themeChanged && dx == x && dy == y && node.hasDisplayList()) return;
@@ -158,7 +215,7 @@ final class HazeDock {
             shader.setFloatUniform("edgeSoftness", density);
             shader.setFloatUniform("refractionHeight", Math.min(w, h) * .15f);
             shader.setFloatUniform("refractionStrength", REFRACTION);
-            shader.setFloatUniform("refractionFoldStrength", 0f);
+            shader.setFloatUniform("refractionFoldStrength", DEPTH);
             shader.setFloatUniform("refractionScale", REFRACTION_DP * density);
             shader.setFloatUniform("edgeRefractionWidth", 20f * density);
             shader.setFloatUniform("chromaticAberrationStrength", 0f);

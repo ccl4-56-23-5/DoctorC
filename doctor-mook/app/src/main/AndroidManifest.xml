@@ -1,20 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
-    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
-    <uses-permission android:name="android.permission.INTERNET"/>
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
-    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK"/>
-    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
     <queries><package android:name="local.sevenzip.android"/></queries>
     <application android:label="MookDoctorC" android:icon="@mipmap/ic_mookdoctor"
-        android:allowBackup="false" android:dataExtractionRules="@xml/no_data_transfer" android:enableOnBackInvokedCallback="true" android:usesCleartextTraffic="false"
+        android:allowBackup="false" android:fullBackupContent="false" android:dataExtractionRules="@xml/no_data_transfer" android:enableOnBackInvokedCallback="true" android:usesCleartextTraffic="false"
         android:theme="@style/BookDoctorTheme">
-        <service android:name=".LanShareService" android:exported="false"
-            android:foregroundServiceType="connectedDevice"/>
         <service android:name=".AudioMediaService" android:exported="false"
             android:foregroundServiceType="mediaPlayback"/>
         <provider android:name="androidx.core.content.FileProvider"

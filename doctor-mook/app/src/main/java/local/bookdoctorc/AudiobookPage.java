@@ -19,9 +19,7 @@ final class AudiobookPage {
 
     record Colors(int paper, int card, int ink, int muted, int accent, int border, int control) {
         static Colors forMode(boolean dark) {
-            return dark
-                    ? new Colors(0xff171b2d, 0xff20263c, 0xffedf0ff, 0xffb1badb, 0xffb9c4ff, 0xff3c466c, 0xff303b65)
-                    : new Colors(0xffedf0fa, 0xfff8f9ff, 0xff242d50, 0xff576289, 0xff4658a4, 0xffccd3ed, 0xffdfe5ff);
+            return DesignHome.audio(DesignHome.podcast(dark));
         }
 
     }

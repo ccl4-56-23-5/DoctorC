@@ -24,20 +24,20 @@ import java.util.function.IntConsumer;
 import java.util.function.Supplier;
 
 public final class MainActivity extends Activity {
-    private static final int PICK_FOLDER = 41, EXPORT_BOOK = 42, CREATE_BACKUP = 43, PICK_READER_FONT = 44, PICK_AUDIO_FOLDER = 45, PICK_MUSIC_FOLDER = 46, PICK_MIGRATION = 47, SAVE_MIGRATION = 48, HANDOFF_MIGRATION = 49, MOVE_MUSIC = 50;
+    private static final int PICK_FOLDER = 41, EXPORT_BOOK = 42, CREATE_BACKUP = 43, PICK_READER_FONT = 44, PICK_AUDIO_FOLDER = 45, PICK_MUSIC_FOLDER = 46, PICK_MIGRATION = 47, MOVE_MUSIC = 50;
     private String movingBatch;
     private static final int FLAGS = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
     private final ExecutorService work = Executors.newSingleThreadExecutor();
     private Library library;
-    private LanShare lan;
     private ClmPlayback playback;
     private ModuleTabs moduleTabs;
     private MusicPlayback music;
-    private MusicPage.Mini sharedMini;
+    private MusicPage.Mini nowPlayingMini;
     private Panel musicPlayerPanel;
     private int recordModule;
-    private File migrationDraft;
-    private final Runnable audioObserver = this::syncSharedPlayer;
+    private TransferDelivery delivery;
+    private RestoreFlow restoreFlow;
+    private final Runnable audioObserver = this::syncNowPlaying;
     private boolean bookNavigationContrast;
     private AudiobookPage audioPage;
     private TurntableDeck.Artwork deckArtwork;
@@ -56,8 +56,8 @@ public final class MainActivity extends Activity {
     private MorphSurface boxMorph;
     private ReaderFlight readerFlight;
     private MotionProgress tabMotion;
-    private FrameLayout outgoingPage;
-    private int pageIndex, incomingTab, outgoingTab, pendingTab = -1;
+    private final Map<Integer, FrameLayout> mountedTabs = new HashMap<>();
+    private int pageIndex, outgoingTab;
     private android.window.OnBackInvokedCallback backCallback;
     private boolean readerClosing, readerGesture;
     private boolean folding, resumed;
@@ -95,7 +95,6 @@ public final class MainActivity extends Activity {
         if (state != null) movingBatch = state.getString("movingBatch");
         if (Build.VERSION.SDK_INT >= 29) bookNavigationContrast = getWindow().isNavigationBarContrastEnforced();
         library = Library.get(this);
-        lan = LanShare.get(this);
         playback = ClmPlayback.get(this);
         boolean fromMedia = state == null && AudioMediaService.OPEN_PLAYER.equals(getIntent().getAction());
         files = new SourceFiles(this);
@@ -120,6 +119,10 @@ public final class MainActivity extends Activity {
             return insets;
         });
         stage = new FrameLayout(this) {
+            @Override public void onDescendantInvalidated(View child, View target) {
+                super.onDescendantInvalidated(child, target);
+                if (dock != null) dock.backdropChanged();
+            }
             @Override public boolean onInterceptTouchEvent(MotionEvent event) {
                 return tabMotion != null || super.onInterceptTouchEvent(event);
             }
@@ -128,7 +131,10 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
         setContentView(root);
         if (Build.VERSION.SDK_INT >= 33) installBackCallback();
-        ModuleTransfer.recoverDrafts(this, state == null ? null : state.getString("migrationDraft"));
+        ModuleTransfer.recoverDrafts(this, state == null ? null : state.getString("migrationDraft"),
+                state == null ? null : state.getString("restoreDraft"));
+        delivery = new TransferDelivery(this, state);
+        restoreFlow = new RestoreFlow(this, state);
         if (state != null) {
             importTarget = state.getLong("import");
             exportId = state.getLong("export");
@@ -140,8 +146,6 @@ public final class MainActivity extends Activity {
             pageIndex = moduleTabs.contains(savedPage) ? savedPage : moduleTabs.startup();
             recordModule = moduleTabs.preferred(state.getInt("recordModule",
                     state.getBoolean("listeningRecords") ? ModuleTabs.PODCAST : ModuleTabs.BOOKS));
-            String delivery = state.getString("migrationDraft");
-            if (delivery != null) migrationDraft = new File(new File(getCacheDir(), "module-transfers"), delivery);
             restoredBookInfo = state.getBundle("bookInfo");
         }
         style();
@@ -149,24 +153,25 @@ public final class MainActivity extends Activity {
         playback.addObserver(audioObserver);
         music.addObserver(audioObserver);
         music.refresh(false);
-        if (fromMedia) root.post(() -> showSharedPlayer(null));
+        if (fromMedia) root.post(() -> showNowPlaying(null));
+        restoreFlow.reconnect();
         if (state == null && isTransferIntent(getIntent())) root.post(() -> confirmTransfer(getIntent().getData()));
         if (state != null) {
             long box = state.getLong("box"), book = state.getLong("book");
             if (box > 0 && book <= 0 && pageIndex == ModuleTabs.BOOKS) root.post(() -> redraw(box));
-            if (book != 0) root.post(() -> {
-                Library.Book saved = book < 0 ? lan.book(book) : library.book(book);
+            if (book > 0) root.post(() -> {
+                Library.Book saved = library.book(book);
                 if (saved != null) openReader(saved);
                 else restoreBookInfo();
             });
             else if (restoredBookInfo != null) root.post(this::restoreBookInfo);
-            else if (state.getBoolean("audioPlayer")) root.post(() -> showSharedPlayer(null));
+            else if (state.getBoolean("audioPlayer")) root.post(() -> showNowPlaying(null));
         }
     }
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        if (AudioMediaService.OPEN_PLAYER.equals(intent.getAction())) showSharedPlayer(null);
+        if (AudioMediaService.OPEN_PLAYER.equals(intent.getAction())) showNowPlaying(null);
         else if (isTransferIntent(intent)) confirmTransfer(intent.getData());
     }
 
@@ -209,7 +214,7 @@ public final class MainActivity extends Activity {
     private void applyPagePalette(boolean audio) {
         root.setBackgroundColor(pageIndex == ModuleTabs.PODCAST
                 ? DesignHome.podcast(ui.dark).canvas() : audio ? audioPaper() : ui.paper);
-        dock.useAudioColors(audio);
+        dock.useAudioColors(audio, audio ? audioPaper() : ui.paper);
         if (Build.VERSION.SDK_INT >= 29) getWindow().setNavigationBarContrastEnforced(!audio && bookNavigationContrast);
     }
 
@@ -221,11 +226,13 @@ public final class MainActivity extends Activity {
         if (!slide) {
             if (tabMotion != null) tabMotion.stop();
             tabMotion = null;
-            pendingTab = -1;
-            outgoingPage = null;
+            mountedTabs.clear();
             stage.removeAllViews();
-        } else {
-            outgoingPage = base;
+        }
+        if (slide && mountedTabs.containsKey(pageIndex)) {
+            base = mountedTabs.get(pageIndex);
+            bindBasePage(true, usesAudioPalette());
+            return;
         }
         boolean audioColors = usesAudioPalette();
         FrameLayout retained = pageIndex == ModuleTabs.PODCAST ? audioShelfPage
@@ -244,6 +251,8 @@ public final class MainActivity extends Activity {
         } else {
             createBasePage(scroll);
         }
+        mountedTabs.put(pageIndex, base);
+        if (slide) base.setTranslationX((pageIndex > outgoingTab ? 1 : -1) * stage.getWidth());
         bindBasePage(slide, audioColors);
     }
 
@@ -271,8 +280,8 @@ public final class MainActivity extends Activity {
         });
         page.addView(scroller, new LinearLayout.LayoutParams(ShelfUi.MATCH, 0, 1));
         LinearLayout content = ui.column();
-        int inset = home && TabletLayout.wide(ui) ? 38 : home ? 19 : 16;
-        content.setPadding(ui.dp(inset), ui.dp(home ? 14 : 6), ui.dp(inset), ui.dp(18));
+        int inset = TabletLayout.wide(ui) ? 38 : 19;
+        content.setPadding(ui.dp(inset), ui.dp(14), ui.dp(inset), ui.dp(18));
         scroller.addView(content, new ScrollView.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP, Gravity.CENTER_HORIZONTAL));
         if (pageIndex == ModuleTabs.PROFILE) {
             new LibraryPages(this,ui,library).settings(content);
@@ -318,31 +327,35 @@ public final class MainActivity extends Activity {
             root.addView(dock, floating);
         }
         dock.bind(ui, stage, pageIndex, slide, moduleTabs.dock());
-        if (sharedMini == null) {
-            sharedMini = new MusicPage.Mini(this, ui, music, playback);
+        if (nowPlayingMini == null) {
+            nowPlayingMini = new MusicPage.Mini(this, ui, music, playback);
             FrameLayout.LayoutParams strip = new FrameLayout.LayoutParams(
                     ui.dp(Math.min(420, getResources().getConfiguration().screenWidthDp - 28)), ui.dp(57),
                     Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
             strip.bottomMargin = ui.dp(GlassDock.trayHeight(ui) + 20);
-            root.addView(sharedMini.getView(), strip);
+            root.addView(nowPlayingMini.getView(), strip);
         }
-        syncSharedPlayer();
+        syncNowPlaying();
         applyPagePalette(audioColors);
         updateLayerAccessibility();
-        if (outgoingPage != null) {
-            FrameLayout incoming = base;
-            View previous = outgoingPage;
-            previous.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-            incomingTab = pageIndex;
-            int direction = incomingTab > outgoingTab ? 1 : -1;
-            tabMotion = new MotionProgress(Transitions.TAB_MS, Transitions.OPEN_CLOSE, fraction -> {
-                float distance = stage.getWidth() * direction;
-                incoming.setTranslationX(distance * (1 - fraction));
-                previous.setTranslationX(-distance * fraction);
-                dock.backdropChanged();
-            });
-            tabMotion.move(1, () -> finishTab(true));
+        if (!slide) return;
+        // Preserve every visible slice when interrupted, then settle all siblings together.
+        View[] pages = mountedTabs.values().toArray(new View[0]);
+        float[] positions = new float[pages.length];
+        for (int i = 0; i < pages.length; i++) {
+            positions[i] = pages[i].getTranslationX();
+            pages[i].setImportantForAccessibility(pages[i] == base ? View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                    : View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         }
+        float shift = base.getTranslationX();
+        float start = dock.position();
+        int duration = MotionGeometry.travelTime(Transitions.TAB_MS, shift, stage.getWidth());
+        tabMotion = new MotionProgress(duration, Transitions.OPEN_CLOSE, p -> {
+            for (int i = 0; i < pages.length; i++)
+                pages[i].setTranslationX(MotionGeometry.pageX(positions[i], shift, stage.getWidth(), pages[i] == base, p));
+            dock.followPage(start, p);
+        });
+        tabMotion.move(1, this::finishTab);
     }
 
     private ScrollView pageViewport(int maxWidth) {
@@ -361,38 +374,31 @@ public final class MainActivity extends Activity {
     private void switchTab(int index) {
         if (!moduleTabs.contains(index)) return;
         if (!panels.isEmpty() || readerFlight != null || overlay != null) return;
-        if (tabMotion != null) {
-            dock.select(index, true);
-            if (index != outgoingTab && index != incomingTab) {
-                pendingTab = index;
-                return;
-            }
-            pendingTab = -1;
-            if (pageIndex == index) return;
-            pageIndex = index;
-            applyPagePalette(usesAudioPalette());
-            boolean forward = index == incomingTab;
-            tabMotion.move(forward ? 1 : 0, () -> finishTab(forward));
+        if (pageIndex == index) {
+            if (tabMotion == null) dock.select(index, true);
             return;
         }
-        if (pageIndex == index) return;
+        if (tabMotion != null) {
+            tabMotion.stop();
+            // Only fully off-screen pages can be detached without changing the current frame.
+            mountedTabs.values().removeIf(page -> {
+                if (Math.abs(page.getTranslationX()) < stage.getWidth()) return false;
+                stage.removeView(page);
+                return true;
+            });
+        }
         outgoingTab = pageIndex;
         pageIndex = index;
         renderBase(true);
     }
 
-    private void finishTab(boolean forward) {
-        if (outgoingPage == null) return;
-        if (forward) {
-            stage.removeView(outgoingPage);
-        } else {
-            stage.removeView(base);
-            base = outgoingPage;
-            base.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
-        }
-        outgoingPage = null;
+    private void finishTab() {
+        for (FrameLayout page : mountedTabs.values()) if (page != base) stage.removeView(page);
+        mountedTabs.clear();
+        mountedTabs.put(pageIndex, base);
         tabMotion = null;
         base.setTranslationX(0);
+        base.setAlpha(1);
         dock.backdropChanged();
         if (base.getTag() instanceof AudiobookShelf shelf) shelf.onViewportChanged();
         if (base.getTag() instanceof MusicPage musicPage) musicPage.scrolled();
@@ -402,9 +408,6 @@ public final class MainActivity extends Activity {
                 if (base == current && tabMotion == null && panels.isEmpty()) history.refresh();
             }, 120);
         }
-        int next = pendingTab;
-        pendingTab = -1;
-        if (next >= 0) switchTab(next);
     }
 
     private void renderShelf(LinearLayout content) {
@@ -420,27 +423,7 @@ public final class MainActivity extends Activity {
     }
 
     void searchHomeBooks(View anchor) {
-        searchBooks("搜索图书", library.allBooks(), anchor, true);
-    }
-
-    void lanSettings(View anchor) {
-        LanSettings panel = new LanSettings(this, ui, lan);
-        present("局域网共享", panel.view, anchor, true, panel::close);
-    }
-
-    void enableLan() {
-        if (LanShare.permitted(this)) lan.enable(true);
-        else requestPermissions(new String[]{LanShare.PERMISSION}, 546);
-    }
-
-    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
-        super.onRequestPermissionsResult(request, permissions, results);
-        if (request != 546) return;
-        if (LanShare.permitted(this)) lan.enable(true);
-        else {
-            lan.enable(false);
-            toast("需要局域网权限才能发现和连接设备");
-        }
+        searchBooks("搜索图书", library.allBooks(), anchor);
     }
 
     void readHomeBook(Library.Book book, View anchor) {
@@ -633,10 +616,6 @@ public final class MainActivity extends Activity {
     }
 
     private void searchBooks(String title, List<Library.Book> books, View anchor) {
-        searchBooks(title, books, anchor, false);
-    }
-
-    private void searchBooks(String title, List<Library.Book> books, View anchor, boolean includeShared) {
         LinearLayout page = ui.column();
         EditText field = paperInput("输入书名或作者", "");
         page.addView(field);
@@ -646,16 +625,10 @@ public final class MainActivity extends Activity {
             results.removeAllViews();
             String needle = query.trim().toLowerCase(Locale.ROOT);
             if (needle.isEmpty()) return;
-            List<Library.Book> candidates = books;
-            if (includeShared) {
-                candidates = new ArrayList<>(books);
-                candidates.addAll(lan.books());
-            }
-            for (Library.Book book : candidates) {
+            for (Library.Book book : books) {
                 if (!book.title().toLowerCase(Locale.ROOT).contains(needle)
                         && !book.author().toLowerCase(Locale.ROOT).contains(needle)) continue;
-                View shared = LanShare.remote(book.uri()) ? ui.sharedListLabel() : null;
-                View result = PaperMenu.option(ui, Icon.READ, book.title(), shared, () -> {});
+                View result = PaperMenu.option(ui, Icon.READ, book.title(), () -> {});
                 result.setOnClickListener(face -> {
                     hideKeyboard();
                     openReader(book, face);
@@ -674,9 +647,7 @@ public final class MainActivity extends Activity {
             }
             @Override public void afterTextChanged(android.text.Editable text) {}
         });
-        Runnable update = () -> filter.accept(field.getText().toString());
-        if (includeShared) lan.addObserver(update);
-        present(title, page, anchor, true, () -> { if (includeShared) lan.removeObserver(update); });
+        present(title, page, anchor, true, () -> {});
         focusSearch(field);
     }
 
@@ -870,11 +841,10 @@ public final class MainActivity extends Activity {
         CheckBox[] boxes = new CheckBox[3];
         for (int index = 0; index < boxes.length; index++) {
             final int bit = 1 << index;
-            CheckBox box = new CheckBox(this);
+            CheckBox box = new ChoiceTile(ui, true);
             box.setText(ModuleTabs.LABELS[index]);
             box.setTextSize(14);
             box.setTextColor(ui.ink);
-            box.setButtonTintList(android.content.res.ColorStateList.valueOf(ui.accent));
             box.setMinHeight(ui.dp(43));
             box.setChecked((moduleTabs.mask() & bit) != 0);
             boxes[index] = box;
@@ -915,37 +885,12 @@ public final class MainActivity extends Activity {
     }
 
     void migrationSettings(View anchor) {
-        LinearLayout content = ui.column();
-        content.addView(ui.text("每个所选模块的源文件和对应记录会一起传输。", 14, ui.secondary, false));
-        ui.spacer(content, 8);
-        CheckBox[] boxes = new CheckBox[3];
-        String[] details = {"书籍、书匣、书签和阅读记录", "CLM、有声书进度和收听记录", "音乐文件、文件夹、播放进度和播放记录"};
-        for (int index = 0; index < boxes.length; index++) {
-            CheckBox item = new CheckBox(this);
-            item.setText(ModuleTabs.LABELS[index] + " · " + details[index]);
-            item.setTextColor(ui.ink);
-            item.setTextSize(14);
-            item.setMinHeight(ui.dp(49));
-            item.setButtonTintList(android.content.res.ColorStateList.valueOf(ui.accent));
-            item.setChecked((moduleTabs.mask() & (1 << index)) != 0);
-            boxes[index] = item;
-            content.addView(item);
-        }
-        content.addView(ui.action("交给 FileDoctorC", () -> {
-            int mask = 0;
-            for (int index = 0; index < boxes.length; index++) if (boxes[index].isChecked()) mask |= 1 << index;
-            if (mask == 0) { toast("请选择模块"); return; }
-            int selected = mask;
-            closePanelThen(() -> prepareTransfer(selected));
-        }));
-        content.addView(ui.action("恢复迁移文件", () -> {
-            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivityForResult(pick, PICK_MIGRATION);
-        }));
-        TextView move = ui.action("移出已导入的音乐", () -> {});
-        move.setOnClickListener(this::musicBatches);
-        content.addView(move);
+        LinearLayout content = TransferPanel.create(this, ui, moduleTabs.mask(),
+                mask -> closePanelThen(() -> prepareTransfer(mask)), () -> {
+                    Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
+                            .addCategory(Intent.CATEGORY_OPENABLE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivityForResult(pick, PICK_MIGRATION);
+                }, this::musicBatches);
         panel("模块迁移", content, anchor, true);
     }
 
@@ -1040,31 +985,7 @@ public final class MainActivity extends Activity {
         job("正在读取所选模块的源文件与记录…", () -> {
             music.flushRecords();
             return new TransferDraft(transfer.pack(mask, podcastTree, musicTree, known));
-        }, draft -> {
-            File bundle = draft.file();
-            migrationDraft = bundle;
-            try {
-                startActivityForResult(transfer.sendingIntent(bundle), HANDOFF_MIGRATION);
-            } catch (ActivityNotFoundException unavailable) {
-                dialog().setTitle("需要新版 FileDoctorC")
-                        .setMessage("可先把迁移文件保存到本机，再用 FileDoctorC 发送。")
-                        .setPositiveButton("保存到本机", (d, which) -> {
-                            Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT).setType(ModuleTransfer.MIME)
-                                    .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE, bundle.getName());
-                            startActivityForResult(save, SAVE_MIGRATION);
-                        }).setNegativeButton("关闭", (d, which) -> discardMigrationDraft())
-                        .setOnCancelListener(d -> discardMigrationDraft()).show();
-            } catch (RuntimeException failure) {
-                discardMigrationDraft();
-                alertError(failure);
-            }
-        });
-    }
-
-    private void discardMigrationDraft() {
-        File candidate = migrationDraft;
-        migrationDraft = null;
-        if (candidate != null) candidate.delete();
+        }, draft -> delivery.offer(transfer, draft.file()));
     }
 
     private static boolean isTransferIntent(Intent intent) {
@@ -1072,34 +993,28 @@ public final class MainActivity extends Activity {
                 && ModuleTransfer.MIME.equals(intent.getType()) && intent.getData() != null;
     }
 
-    private void confirmTransfer(Uri uri) {
-        if (uri == null || !"content".equals(uri.getScheme())) return;
-        dialog().setTitle("恢复 MookDoctorC 模块")
-                .setMessage("将选定的源文件与对应记录导入本机资料库。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("恢复", (d, which) -> job("正在校验并恢复源文件与记录…",
-                        () -> new ModuleTransfer(this, library, files).restore(uri), done -> {
-                            while (!panels.isEmpty()) closePanelNow();
-                            shelfNeedsRefresh = true;
-                            audioShelfPage = historyPage = bookShelfPage = null;
-                            playback.restored();
-                            music.refresh(true);
-                            renderBase();
-                            toast(done.getAlreadyRestored() ? "此迁移文件已恢复" : "已恢复 " + done.getCount() + " 个源文件及记录");
-                        }))
-                .show();
+    private void confirmTransfer(Uri uri) { restoreFlow.start(uri); }
+
+    void afterRestore(MigrationRestore.Outcome done) {
+        while (!panels.isEmpty()) closePanelNow();
+        shelfNeedsRefresh = true;
+        audioShelfPage = historyPage = bookShelfPage = musicShelfPage = null;
+        playback.restored();
+        music.refresh(true);
+        renderBase();
+        toast(done.getAlreadyRestored() ? "此迁移文件已恢复" : "已恢复 " + done.getCount() + " 个源文件及记录");
     }
 
-    private void syncSharedPlayer() {
-        if (sharedMini == null) return;
-        sharedMini.sync();
-        if (reader != null || overlay != null) sharedMini.getView().setVisibility(View.GONE);
+    private void syncNowPlaying() {
+        if (nowPlayingMini == null) return;
+        nowPlayingMini.sync();
+        if (reader != null || overlay != null) nowPlayingMini.getView().setVisibility(View.GONE);
     }
 
-    void showSharedPlayer(View anchor) {
-        if (musicPlayerPanel != null || audioPlayerPanel != null || !panels.isEmpty()) return;
+    void showNowPlaying(View anchor) {
+        if (musicPlayerPanel != null || audioPlayerPanel != null || closingPanel != null) return;
         if (music.isActive() && music.getCurrent() != null) {
-            MusicPage.Player player = new MusicPage.Player(this, ui, music);
+            MusicPlayerView player = new MusicPlayerView(this, ui, music);
             lastPlayerBarColor = usesAudioPalette() ? audioPaper() : ui.paper;
             present("正在播放", player.getView(), anchor, true, () -> {
                 musicPlayerPanel = null;
@@ -1298,6 +1213,7 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
         Uri uri=result==RESULT_OK && data!=null?data.getData():null;
+        if (request == RestoreFlow.PICK_TARGET) { restoreFlow.selected(uri); return; }
         if (request == MOVE_MUSIC) {
             String batch = movingBatch;
             movingBatch = null;
@@ -1305,24 +1221,8 @@ public final class MainActivity extends Activity {
             return;
         }
         if(request==EXPORT_BOOK){finishExport(uri);return;}
-        if (request == HANDOFF_MIGRATION || (request == SAVE_MIGRATION && uri == null)) {
-            discardMigrationDraft();
-            return;
-        }
+        if (delivery.result(request, uri)) return;
         if(uri==null)return;
-        if (request == SAVE_MIGRATION) {
-            File candidate = migrationDraft;
-            migrationDraft = null;
-            if (candidate != null) job("正在保存迁移文件…", () -> {
-                try {
-                    files.export(candidate, uri);
-                    return true;
-                } finally {
-                    candidate.delete();
-                }
-            }, done -> toast("迁移文件已保存"));
-            return;
-        }
         if (request == PICK_MIGRATION) { confirmTransfer(uri); return; }
         if (request == PICK_MUSIC_FOLDER) {
             try {
@@ -1420,8 +1320,8 @@ public final class MainActivity extends Activity {
 
     private void boxMenu(Library.Box box, View anchor) {
         PaperMenu menu = new PaperMenu(ui, "木匣操作", box.name(), library.books(box.id()).size() + " 本书");
-        menu.item(Icon.EDIT, "重命名木匣", "", false, () -> renameBox(box, anchor));
-        menu.item(Icon.SORT, "木匣内排序", box.order().label, false, () -> chooseBoxOrder(box, anchor));
+        menu.destination(Icon.EDIT, "重命名木匣", "", false, row -> renameBox(box, row));
+        menu.destination(Icon.SORT, "木匣内排序", box.order().label, false, row -> chooseBoxOrder(box, row));
         menu.danger("移除木匣", "", () -> confirmRemoval("移除木匣",
                 "将移除这个木匣和其中的书架记录。源文件保留在原位置。", () -> {
                     library.removeBox(box.id());
@@ -1437,10 +1337,18 @@ public final class MainActivity extends Activity {
         menu.body.addView(name);
         ui.spacer(menu.body, 8);
         menu.item(Icon.CHECK, "保存名称", "", true, () -> {
+            // A nested command menu references the old category and must not outlive a reload.
+            if (anchor != null && !panels.isEmpty() && isInside(anchor, panels.peekLast().view)) closePanelNow();
             library.renameBox(box.id(), cleanName(name, box.name()));
             redraw(openBox);
         });
         menu.show(anchor);
+    }
+
+    private static boolean isInside(View view, View root) {
+        while (view != null && view != root)
+            view = view.getParent() instanceof View parent ? parent : null;
+        return view != null;
     }
 
     private void chooseBoxOrder(Library.Box box, View anchor) {
@@ -1448,6 +1356,7 @@ public final class MainActivity extends Activity {
         String[] labels = Arrays.stream(orders).map(order -> order.label).toArray(String[]::new);
         choose("木匣内排序", labels, box.order().ordinal(), anchor, choice -> {
             if (orders[choice] == box.order()) return;
+            if (anchor != null && !panels.isEmpty() && isInside(anchor, panels.peekLast().view)) closePanelNow();
             library.sortBox(box.id(), orders[choice]);
             redraw(openBox);
         });
@@ -1469,20 +1378,13 @@ public final class MainActivity extends Activity {
     }
 
     private void bookMenu(Library.Book selected, View anchor) {
-        if (LanShare.remote(selected.uri())) {
-            PaperMenu menu = new PaperMenu(ui, "共享图书", selected.title(), lan.name(selected.uri()),
-                    ui.coverPreview(selected, null));
-            menu.item(Icon.READ, "阅读", "从共享设备读取章节", true, () -> openReader(selected, anchor));
-            menu.show(anchor);
-            return;
-        }
         Library.Book book = library.book(selected.id());
         if (book == null) return;
         PaperMenu menu = new PaperMenu(ui, book.epub() ? "书籍 · EPUB" : "书籍 · TXT", book.title(),
                 book.author().isBlank() ? "作者未标注" : book.author(), ui.coverPreview(book, library.cover(book)));
-        menu.item(Icon.READ, "阅读", book.readAt() > 0 ? "接续上次阅读位置" : "打开正文", true, () -> openReader(book, anchor));
-        menu.item(Icon.EDIT, "编辑信息", "封面、标题、作者和简介", false, () -> editBookInfo(book, null, anchor));
-        menu.item(Icon.EXPORT, "导出书籍", "原格式或转换格式", false, () -> exportMenu(book, anchor));
+        menu.destination(Icon.READ, "阅读", book.readAt() > 0 ? "接续上次阅读位置" : "打开正文", true, row -> openReader(book, row));
+        menu.destination(Icon.EDIT, "编辑信息", "封面、标题、作者和简介", false, row -> editBookInfo(book, null, row));
+        menu.destination(Icon.EXPORT, "导出书籍", "原格式或转换格式", false, row -> exportMenu(book, row));
         menu.danger("从木匣移除", "", () -> confirmRemoval("从木匣移除", "书架中的这条记录将移除，源文件保留。", () -> {
             library.removeBook(book);
             redraw(openBox);
@@ -1510,9 +1412,8 @@ public final class MainActivity extends Activity {
             if (readerFlight == flight && !readerClosing && !readerGesture) flight.move(1, this::mountReader);
         });
         submit(() -> {
-            boolean remote = LanShare.remote(selected.uri());
-            Library.Book book = remote ? lan.book(selected.id()) : library.book(selected.id());
-            if (book == null) throw new FileNotFoundException(remote ? "共享设备已离线或书籍已移除" : "书籍已从书架移除");
+            Library.Book book = library.book(selected.id());
+            if (book == null) throw new FileNotFoundException("书籍已从书架移除");
             ReaderDocument doc = ReaderDocument.open(this, files, book);
             try {
                 ReaderTypography typography = ReaderTypography.read(preferences);
@@ -1541,7 +1442,11 @@ public final class MainActivity extends Activity {
 
     private void mountReader() {
         ReaderFlight flight = readerFlight;
-        if (flight == null || !flight.hasLanded() || readerGesture || readerClosing || preparedReader == null) return;
+        if (flight == null || readerGesture || readerClosing) return;
+        if (preparedReader == null) {
+            updateClock();
+            return;
+        }
         PreparedReader prepared = preparedReader;
         preparedReader = null;
         preferences.edit().putInt("chapters:" + prepared.book().uri(), prepared.document().chapters.size()).apply();
@@ -1578,7 +1483,7 @@ public final class MainActivity extends Activity {
             root.removeView(flight);
             if (closing != null) closing.dispose();
             reader = null;
-            syncSharedPlayer();
+            syncNowPlaying();
             readerFlight = null;
             readerClosing = false;
             boolean returnToPanel = readerSourcePanel != null;
@@ -1598,15 +1503,15 @@ public final class MainActivity extends Activity {
         work.execute(() -> { try { doc.close(); } catch (IOException ignored) {} });
     }
 
-    void readerMenu(ReadingUi reading) {
+    void readerMenu(ReadingUi reading, View anchor) {
         if (reader != reading || readerClosing || panels.peekLast() != readerSourcePanel) return;
         ReaderOptions options = new ReaderOptions(this, ui, reading);
         options.typography();
         options.group("阅读与书签", rows -> {
             options.paging(rows);
-            if (!LanShare.remote(reading.book.uri())) options.action(rows, "添加书签", () -> addBookmark(reading));
+            options.action(rows, "添加书签", () -> addBookmark(reading));
         });
-        if (!LanShare.remote(reading.book.uri())) options.group("书籍与文件", rows -> {
+        options.group("书籍与文件", rows -> {
             options.action(rows, "编辑内容", () -> prepareEditor(reading));
             options.actionFrom(rows, "替换净化规则", view -> new LibraryPages(this, ui, library).readerRules(reading, view));
             options.actionFrom(rows, "导出书籍", view -> exportMenu(reading.book, view));
@@ -1615,7 +1520,7 @@ public final class MainActivity extends Activity {
                 options.action(rows, "导出修改前备份", () -> beginExport(reading.book, null, true));
             }
         });
-        present("阅读选项", options.view, null, true, () -> {});
+        present("阅读选项", options.view, anchor, true, () -> {});
     }
 
     void showReaderSearch(ReadingUi reading, View anchor) {
@@ -1631,7 +1536,7 @@ public final class MainActivity extends Activity {
                 || top == closingPanel) return;
         hideKeyboard();
         reading.jumpToSearchHit(hit);
-        removePanel(top);
+        closePanel(top, null);
     }
 
     private void addBookmark(ReadingUi reader){
@@ -1795,7 +1700,7 @@ public final class MainActivity extends Activity {
                 bookInfoChangedInReader = true;
                 shelfNeedsRefresh = true;
             } else {
-                redraw(openBox);
+                shelfNeedsRefresh = true;
             }
             closePanel();
             toast("书籍信息已保存");
@@ -1884,37 +1789,20 @@ public final class MainActivity extends Activity {
             enclosure.setClickable(true);
             enclosure.addView(background, full());
             enclosure.addView(shell, full());
-            AudioPanelFlight flight = new AudioPanelFlight(ui, enclosure, full(), null, anchor,
+            PanelFlight flight = new PanelFlight(ui, enclosure, full(), null, anchor,
                     anchored ? () -> panelOrigin(anchor) : null, sourceRadius, 0, audio.paper(), Transitions.PANEL_MS,
                     playerReady == null ? null : this::applyPlayerPalette, playerDeck);
-            openAudioFlight(flight, shell, release, playerReady);
+            openFlight(flight, shell, release, playerReady);
             return;
         }
 
-        float elevation = ui.dp(32 + panels.size() * 2);
-        shell.setAlpha(0);
-        root.addView(shell, full());
-        if (!anchored) {
-            shell.setElevation(elevation);
-            MotionProgress transition = new MotionProgress(Transitions.LOCAL_MS, fraction -> {
-                shell.setAlpha(fraction);
-                shell.setTranslationY(ui.dp(20) * (1 - fraction));
-            });
-            openPanel(new Panel(shell, transition::move, transition::stop, release, null, null), shell);
-            return;
-        }
-        float sourceAlpha = anchor.getAlpha();
-        MorphSurface morph = new MorphSurface(shell, anchorBounds, sourceRadius, 0, Transitions.PANEL_MS, fraction ->
-                paintAnchoredSurface(shell, anchor, sourceAlpha, elevation, fraction));
-        morph.followSource(() -> panelOrigin(anchor));
-        Panel panel = new Panel(shell, morph::move, morph::stop, () -> {
-            anchor.setAlpha(sourceAlpha);
-            release.run();
-        }, morph.motion, null);
-        openPanel(panel, shell);
+        PanelFlight flight = new PanelFlight(ui, shell, full(), null, anchor,
+                anchored ? () -> panelOrigin(anchor) : null, sourceRadius, 0, ui.paper,
+                anchored ? Transitions.PANEL_MS : Transitions.TAB_MS, null, null);
+        openFlight(flight, shell, release, null);
     }
 
-    private void openAudioFlight(AudioPanelFlight flight, View focus, Runnable release, Runnable landed) {
+    private void openFlight(PanelFlight flight, View focus, Runnable release, Runnable landed) {
         flight.setElevation(ui.dp(32 + panels.size() * 2));
         root.addView(flight, full());
         Runnable shown = landed == null ? null : () -> flight.postOnAnimation(() -> {
@@ -1938,7 +1826,7 @@ public final class MainActivity extends Activity {
 
     private static Rect panelOrigin(View anchor) {
         if (anchor instanceof VinylFace vinyl) return vinyl.visibleRecord();
-        return AudioPanelFlight.windowBounds(anchor, null);
+        return PanelFlight.windowBounds(anchor, null);
     }
 
     private FrameLayout foregroundPanelLayer() {
@@ -1958,13 +1846,6 @@ public final class MainActivity extends Activity {
         panel.move.accept(1f, panel.shown);
     }
 
-    private void paintAnchoredSurface(View panel, View anchor, float alpha, float elevation, float fraction) {
-        float reveal = Math.min(1, fraction * 4);
-        panel.setAlpha(reveal);
-        panel.setElevation(elevation * fraction);
-        if (anchor != null) anchor.setAlpha(alpha * (1 - reveal));
-    }
-
     Consumer<Runnable> showPaperMenu(LinearLayout menu, View anchor, Runnable dismissed) {
         return showMenuLayer(menu, anchor, dismissed, false, ui.dp(10), ui.dp(24),
                 ui.dark ? 0x8a000000 : 0x61000000);
@@ -1979,15 +1860,9 @@ public final class MainActivity extends Activity {
                                              boolean nearAnchor, int sourceRadius, int finalRadius, int dimColor) {
         int margin = ui.dp(12);
         View scrim = new View(this);
-        AnchoredMenuLayer local = nearAnchor ? new AnchoredMenuLayer(anchor, scrim, menu, margin) : null;
-        FrameLayout layer = local == null ? new FrameLayout(this) : local;
-        layer.setClickable(true);
-        layer.setOutlineProvider(null);
-        layer.setElevation(ui.dp(32 + panels.size() * 2));
         scrim.setBackgroundColor(dimColor);
         scrim.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         scrim.setOnClickListener(view -> closePanel());
-        layer.addView(scrim, full());
         var screen = getResources().getConfiguration();
         int available = root.getWidth() - root.getPaddingLeft() - root.getPaddingRight() - margin * 2;
         int width = Math.max(1, Math.min(ui.dp(452), available));
@@ -1996,64 +1871,15 @@ public final class MainActivity extends Activity {
                 Gravity.CENTER_HORIZONTAL | (bottom ? Gravity.BOTTOM : Gravity.CENTER_VERTICAL));
         size.setMargins(0, margin, 0, margin);
         menu.setClickable(true);
-        layer.addView(menu, size);
-        root.addView(layer, full());
-        menu.setAlpha(0);
-        scrim.setAlpha(0);
-        float sourceAlpha = anchor.getAlpha();
-        Supplier<Rect> source = local == null ? () -> MorphSurface.visible(anchor) : local::anchorBounds;
+        menu.setElevation(0);
         int duration = nearAnchor ? Transitions.ANCHORED_MENU_MS : Transitions.PANEL_MS;
-        MorphSurface surface = new MorphSurface(menu, source.get(), sourceRadius, finalRadius, duration,
-                fraction -> {
-                    paintAnchoredSurface(menu, anchor, sourceAlpha, ui.dp(8), fraction);
-                    scrim.setAlpha(fraction);
-                });
-        surface.followSource(source);
-        Panel panel = new Panel(layer, (target, after) -> {
-            if (local != null) local.updateAnchor();
-            surface.move(target, after);
-        }, surface::stop, () -> {
-            anchor.setAlpha(sourceAlpha);
-            dismissed.run();
-        }, surface.motion, null);
-        openPanel(panel, menu);
+        PanelFlight layer = new PanelFlight(ui, menu, size, scrim, anchor,
+                anchor == null ? null : () -> panelOrigin(anchor), sourceRadius, finalRadius,
+                ui.paper, duration, null, null);
+        if (nearAnchor) layer.placeNearAnchor(margin);
+        openFlight(layer, menu, dismissed, null);
+        Panel panel = panels.peekLast();
         return after -> closePanel(panel, after);
-    }
-
-    private static final class AnchoredMenuLayer extends FrameLayout {
-        private final View anchor, scrim, menu;
-        private final int margin;
-        private final Rect origin = new Rect();
-        private final int[] window = new int[2];
-
-        AnchoredMenuLayer(View anchor, View scrim, View menu, int margin) {
-            super(anchor.getContext());
-            this.anchor = anchor;
-            this.scrim = scrim;
-            this.menu = menu;
-            this.margin = margin;
-            updateAnchor();
-        }
-
-        void updateAnchor() {
-            Rect current = panelOrigin(anchor);
-            if (!current.isEmpty()) origin.set(current);
-        }
-
-        Rect anchorBounds() { return origin; }
-
-        @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
-            int width = right - left, height = bottom - top;
-            scrim.layout(0, 0, width, height);
-            updateAnchor();
-            getLocationInWindow(window);
-            int centerX = origin.isEmpty() ? width / 2 : origin.centerX() - window[0];
-            int centerY = origin.isEmpty() ? height / 2 : origin.centerY() - window[1];
-            int w = menu.getMeasuredWidth(), h = menu.getMeasuredHeight();
-            int x = Math.max(margin, Math.min(width - margin - w, centerX - w / 2));
-            int y = Math.max(margin, Math.min(height - margin - h, centerY - h / 2));
-            menu.layout(x, y, x + w, y + h);
-        }
     }
 
     private void panelBack(){
@@ -2097,7 +1923,7 @@ public final class MainActivity extends Activity {
         panel.release.run();
         updateLayerAccessibility();
         updateClock();
-        syncSharedPlayer();
+        syncNowPlaying();
         if (panels.isEmpty() && base != null && base.getTag() instanceof HistoryPage history) history.refresh();
         if (!isFinishing() && !isChangingConfigurations() && panels.isEmpty() && readerFlight == null
                 && shelfNeedsRefresh && pageIndex == 0 && overlay == null) renderBase();
@@ -2108,7 +1934,7 @@ public final class MainActivity extends Activity {
                 : !panels.isEmpty() ? panels.getLast().view : overlay;
         for(int i=0;i<root.getChildCount();i++){
             View child=root.getChildAt(i);
-            boolean visible=foremost==null?(child==stage||child==dock||sharedMini!=null&&child==sharedMini.getView()):child==foremost;
+            boolean visible=foremost==null?(child==stage||child==dock||nowPlayingMini!=null&&child==nowPlayingMini.getView()):child==foremost;
             child.setImportantForAccessibility(visible?View.IMPORTANT_FOR_ACCESSIBILITY_AUTO:View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         }
     }
@@ -2154,6 +1980,10 @@ public final class MainActivity extends Activity {
     <T> void io(Callable<T> task, Consumer<T> complete, Consumer<Exception> fail) { submit(task, complete, fail); }
 
     <T> void job(String label, Callable<T> task, Consumer<T> complete) {
+        restoreJob(label, task, complete, () -> {});
+    }
+
+    <T> void restoreJob(String label, Callable<T> task, Consumer<T> complete, Runnable failed) {
         ProgressBar progress = new ProgressBar(this);
         LinearLayout row = ui.row();
         row.setPadding(ui.dp(21), ui.dp(16), ui.dp(21), ui.dp(16));
@@ -2172,6 +2002,7 @@ public final class MainActivity extends Activity {
         }, error -> {
             indicator.dismiss();
             busyDialog = null;
+            failed.run();
             alertError(error);
         });
     }
@@ -2249,7 +2080,7 @@ public final class MainActivity extends Activity {
 
     void toast(String text) { Toast.makeText(this, text, Toast.LENGTH_SHORT).show(); }
 
-    @android.annotation.TargetApi(33)
+    @androidx.annotation.RequiresApi(33)
     private void installBackCallback() {
         if (Build.VERSION.SDK_INT >= 34) {
             backCallback = new android.window.OnBackAnimationCallback() {
@@ -2328,8 +2159,6 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
-        lan.ensureService();
-        lan.refresh();
         playback.setForeground(true);
         music.refresh(false);
         updateClock();
@@ -2339,7 +2168,7 @@ public final class MainActivity extends Activity {
 
     private void updateClock(){
         if(reader==null)return;
-        if (resumed && hasWindowFocus() && readerFlight.isReady() && panels.peekLast() == readerSourcePanel
+        if (resumed && hasWindowFocus() && readerFlight.hasLanded() && readerFlight.isReady() && panels.peekLast() == readerSourcePanel
                 && !readerClosing) reader.startClock();
         else reader.stopClock();
     }
@@ -2356,21 +2185,23 @@ public final class MainActivity extends Activity {
         if (reader != null) reader.persist(false);
         if (readerFlight != null && !readerClosing) state.putLong("book", readerFlight.bookId);
         if (bookInfo != null) state.putBundle("bookInfo", bookInfo.state());
+        restoreFlow.save(state);
         state.putString("movingBatch", movingBatch);
         state.putLong("box", openBox);
         state.putLong("import", importTarget);
         state.putLong("export", exportId);
         state.putBoolean("backup", exportBackup);
-        state.putInt("page",pendingTab >= 0 ? pendingTab : pageIndex);
+        state.putInt("page",pageIndex);
         state.putInt("moduleSchema", 1);
         state.putInt("recordModule", recordModule);
         state.putBoolean("audioPlayer", audioPlayerPanel != null || musicPlayerPanel != null);
-        if (migrationDraft != null) state.putString("migrationDraft", migrationDraft.getName());
+        delivery.save(state);
         if (exportDraft != null) state.putString("draft", exportDraft.getName());
         super.onSaveInstanceState(state);
     }
 
     @Override protected void onDestroy() {
+        if (!isChangingConfigurations() && restoreFlow != null) restoreFlow.cancel();
         playback.removeObserver(audioObserver);
         music.removeObserver(audioObserver);
         root.removeCallbacks(warmPlayer);

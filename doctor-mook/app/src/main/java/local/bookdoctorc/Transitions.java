@@ -3,7 +3,6 @@ package local.bookdoctorc;
 import android.animation.ValueAnimator;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewGroup;
 import android.view.animation.PathInterpolator;
 
 final class Transitions {
@@ -11,11 +10,11 @@ final class Transitions {
     static final PathInterpolator SPRING_OUT = new PathInterpolator(.18f, .92f, .24f, 1.06f);
     static final PathInterpolator DECELERATE = new PathInterpolator(.16f, .86f, .22f, 1f);
 
-    static final int PANEL_MS = 560;
-    static final int TAB_MS = 410;
+    static final int PANEL_MS = 455;
+    static final int TAB_MS = 345;
     static final int LOCAL_MS = 240;
-    static final int ANCHORED_MENU_MS = 380;
-    static final PathInterpolator OPEN_CLOSE = new PathInterpolator(.42f, 0f, .58f, 1f);
+    static final int ANCHORED_MENU_MS = 330;
+    static final PathInterpolator OPEN_CLOSE = new PathInterpolator(.38f, 0f, .48f, 1f);
 
     private Transitions() {}
 
@@ -32,88 +31,88 @@ final class Transitions {
         return (low + high) / 2;
     }
 
-    static void arrive(View view, float displacement) {
-        view.animate().cancel();
-        if (!ValueAnimator.areAnimatorsEnabled()) {
-            view.setAlpha(1);
-            view.setTranslationX(0);
+    /** Keep a visible slice of the outgoing list until its replacement has moved into place. */
+    static void replace(View view, int rise, Runnable rebuild) {
+        android.graphics.Rect visible = new android.graphics.Rect();
+        if (!ValueAnimator.areAnimatorsEnabled() || !view.getLocalVisibleRect(visible)
+                || !(view.getParent() instanceof android.view.ViewGroup parent)) {
+            rebuild.run();
             return;
         }
-        view.setAlpha(0);
-        view.setTranslationX(displacement);
-        view.animate().alpha(1).translationX(0).setDuration(atRate(LOCAL_MS)).setInterpolator(EASE).start();
-    }
-
-    /** Subtle upward settle + fade for fresh content swaps without blocking touches. */
-    static void settle(View view, float risePx) {
-        view.animate().cancel();
-        if (!ValueAnimator.areAnimatorsEnabled()) {
-            view.setAlpha(1);
-            view.setTranslationY(0);
-            return;
-        }
-        view.setAlpha(0f);
-        view.setTranslationY(risePx);
-        view.animate().alpha(1f).translationY(0f)
-                .setDuration(atRate(230)).setInterpolator(DECELERATE).start();
-    }
-
-    /** Spring-like reveal for pairing codes, status badges, and dynamic highlights. */
-    static void pulseReveal(View view) {
-        view.animate().cancel();
-        if (!ValueAnimator.areAnimatorsEnabled()) {
-            view.setAlpha(1f);
-            view.setScaleX(1f);
-            view.setScaleY(1f);
-            return;
-        }
-        view.setAlpha(0f);
-        view.setScaleX(0.94f);
-        view.setScaleY(0.94f);
-        view.animate().alpha(1f).scaleX(1f).scaleY(1f)
-                .setDuration(atRate(260)).setInterpolator(SPRING_OUT).start();
-    }
-
-    /** Gentle staggered entrance for top-level cards or list items. */
-    static void staggerIn(ViewGroup container, float risePx, int maxItems) {
-        if (!ValueAnimator.areAnimatorsEnabled()) return;
-        int count = Math.min(container.getChildCount(), maxItems);
-        int duration = atRate(240);
-        for (int i = 0; i < count; i++) {
-            View child = container.getChildAt(i);
-            if (child.getVisibility() != View.VISIBLE || child.getHeight() == 0 && child.getLayoutParams() != null && child.getLayoutParams().height <= 4) {
-                continue;
+        SurfaceCapture old = new SurfaceCapture(view, visible.width(), visible.height(), canvas -> {
+            canvas.translate(-visible.left, -visible.top);
+            view.draw(canvas);
+        });
+        android.graphics.Rect from = new android.graphics.Rect(visible);
+        from.offset(view.getLeft(), view.getTop() + Math.round(view.getTranslationY()));
+        class Previous extends android.graphics.drawable.Drawable implements View.OnAttachStateChangeListener {
+            final MotionProgress motion = new MotionProgress(LOCAL_MS, OPEN_CLOSE, this::frame);
+            final android.graphics.Rect dst = new android.graphics.Rect();
+            final float alpha = view.getAlpha();
+            void frame(float p) {
+                view.setAlpha(p);
+                view.setTranslationY(rise * (1 - p));
+                dst.set(from);
+                dst.offset(0, -Math.round(rise * p));
+                invalidateSelf();
             }
-            child.animate().cancel();
-            child.setAlpha(0f);
-            child.setTranslationY(risePx);
-            child.animate().alpha(1f).translationY(0f)
-                    .setStartDelay(i * 22L)
-                    .setDuration(duration)
-                    .setInterpolator(DECELERATE)
-                    .start();
+            public void draw(android.graphics.Canvas canvas) {
+                old.draw(canvas, dst, Math.round(255 * alpha * (1 - motion.progress())));
+            }
+            public void setAlpha(int alpha) {}
+            public void setColorFilter(android.graphics.ColorFilter filter) {}
+            public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+            public void onViewAttachedToWindow(View v) {}
+            public void onViewDetachedFromWindow(View v) { finish(); }
+            void finish() {
+                motion.stop();
+                parent.getOverlay().remove(this);
+                view.removeOnAttachStateChangeListener(this);
+                old.release();
+                if (swaps.remove(view) != null) {
+                    view.setAlpha(1);
+                    view.setTranslationY(0);
+                }
+            }
         }
+        Previous previous = new Previous();
+        Runnable cancel = swaps.remove(view);
+        if (cancel != null) cancel.run();
+        rebuild.run();
+        previous.setBounds(0, 0, parent.getWidth(), parent.getHeight());
+        parent.getOverlay().add(previous);
+        view.addOnAttachStateChangeListener(previous);
+        swaps.put(view, previous::finish);
+        previous.motion.move(1, previous::finish);
     }
 
-    /** Non-intrusive tactile press micro-interaction for cards, pills, and icon buttons. */
-    static void attachPress(View view) {
-        attachPress(view, 0.965f);
-    }
+    private static final java.util.Map<View, Runnable> swaps = new java.util.WeakHashMap<>();
 
+    static void attachPress(View view) { attachPress(view, .97f); }
+
+    // Scale is independent of the page animator. Cancelling a press must never freeze an entrance.
     static void attachPress(View view, float pressedScale) {
+        MotionProgress press = new MotionProgress(165, Transitions.OPEN_CLOSE, progress -> {
+            float scale = 1f - (1f - pressedScale) * progress;
+            view.setScaleX(scale);
+            view.setScaleY(scale);
+        });
         view.setOnTouchListener((v, event) -> {
-            if (!v.isEnabled() || !ValueAnimator.areAnimatorsEnabled()) return false;
-            int action = event.getActionMasked();
-            if (action == MotionEvent.ACTION_DOWN) {
-                v.animate().cancel();
-                v.animate().scaleX(pressedScale).scaleY(pressedScale)
-                        .setDuration(90).setInterpolator(EASE).start();
-            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                v.animate().cancel();
-                v.animate().scaleX(1f).scaleY(1f)
-                        .setDuration(210).setInterpolator(SPRING_OUT).start();
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN -> {
+                    if (v.isEnabled() && ValueAnimator.areAnimatorsEnabled()) press.move(1, null);
+                }
+                case MotionEvent.ACTION_MOVE -> {
+                    if (event.getX() < 0 || event.getY() < 0 || event.getX() > v.getWidth() || event.getY() > v.getHeight())
+                        press.move(0, null);
+                }
+                case MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> press.move(0, null);
             }
             return false;
+        });
+        view.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View v) {}
+            @Override public void onViewDetachedFromWindow(View v) { press.stop(); press.set(0); }
         });
     }
 }

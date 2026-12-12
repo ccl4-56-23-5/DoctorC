@@ -1,20 +1,20 @@
 <resources>
     <style name="BookDoctorTheme" parent="android:style/Theme.DeviceDefault.Light.NoActionBar">
         <item name="android:windowLightStatusBar">true</item>
-        <item name="android:colorAccent">#2F5D8C</item>
-        <item name="android:windowBackground">#EFF4F9</item>
+        <item name="android:colorAccent">#106452</item>
+        <item name="android:windowBackground">#F7F8F4</item>
         <item name="android:fontFamily">sans-serif</item>
     </style>
     <style name="BookDialogDay" parent="android:style/Theme.DeviceDefault.Light.Dialog.Alert">
         <item name="android:windowBackground">@drawable/dialog_day</item>
-        <item name="android:colorAccent">#2F5D8C</item>
-        <item name="android:colorBackgroundFloating">#FAFCFF</item>
+        <item name="android:colorAccent">#106452</item>
+        <item name="android:colorBackgroundFloating">#FBFCF9</item>
         <item name="android:fontFamily">sans-serif</item>
     </style>
     <style name="BookDialogNight" parent="android:style/Theme.DeviceDefault.Dialog.Alert">
         <item name="android:windowBackground">@drawable/dialog_night</item>
-        <item name="android:colorAccent">#93C5FD</item>
-        <item name="android:colorBackgroundFloating">#1B2736</item>
+        <item name="android:colorAccent">#95DDC5</item>
+        <item name="android:colorBackgroundFloating">#1D2D2A</item>
         <item name="android:fontFamily">sans-serif</item>
     </style>
     <style name="BookMenuMotion">

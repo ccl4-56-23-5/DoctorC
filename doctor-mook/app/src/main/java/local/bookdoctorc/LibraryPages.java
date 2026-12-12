@@ -19,15 +19,8 @@ final class LibraryPages {
     void settings(LinearLayout page){
         page.setClipChildren(false);
         page.setClipToPadding(false);
-        TextView brand = ui.text("MOOK", 11, ui.accent, true);
-        brand.setLetterSpacing(.18f);
-        page.addView(brand);
-        TextView heading = ui.text("我的", TabletLayout.wide(ui) ? 34 : 31, ui.ink, true);
-        if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
-        page.addView(heading);
-        ui.spacer(page, 4);
-        page.addView(ui.text("资料库、局域网共享与个人偏好", 13, ui.secondary, false));
-        ui.spacer(page, 18);
+        page.addView(DesignHome.heading(ui, DesignHome.books(ui.dark), "PREFERENCES", "我的"));
+        ui.spacer(page, 16);
         LinearLayout sourceColumn = page, readingColumn = page;
         if (TabletLayout.wide(ui)) {
             LinearLayout columns = ui.row();
@@ -48,11 +41,8 @@ final class LibraryPages {
         settingsRow(sources, R.drawable.setting_import, "导入图书", "TXT、EPUB", activity::pickBooksFromSettings);
         settingsRow(sources, R.drawable.setting_podcast_folder, "播客文件夹", activity.selectedDirectory(false), v -> activity.pickAudioFolder());
         settingsRow(sources, R.drawable.setting_music_folder, "音乐文件夹", activity.selectedDirectory(true), v -> activity.pickMusicFolder());
-        settingsRow(sources, R.drawable.setting_transfer, "用 FileDoctorC 迁移", "选择要迁移的模块及其源文件和记录", activity::migrationSettings);
+        settingsRow(sources, R.drawable.setting_transfer, "用 FileDoctorC 迁移", "传输文件与记录，按原目录恢复", activity::migrationSettings);
         ui.spacer(sourceColumn, 12);
-        LinearLayout sharing = card(sourceColumn, "设备");
-        settingsRow(sharing, R.drawable.setting_transfer, "局域网共享", "绑定设备与授权共享资源", activity::lanSettings);
-        if (sourceColumn == readingColumn) ui.spacer(readingColumn, 12);
         LinearLayout reading=card(readingColumn,"阅读");
         settingsRow(reading, R.drawable.setting_theme,
                 "主题模式", activity.themeLabel(), activity::chooseMode);
@@ -98,7 +88,7 @@ final class LibraryPages {
         Transitions.attachPress(item, 0.975f);
         ImageView icon = new ImageView(activity);
         icon.setImageResource(asset);
-        icon.setBackground(ui.pillSurface(ui.dark ? 0xff24364c : 0xffeef4fb, ui.dark ? 0xff324863 : 0xffdce7f4, 12));
+        icon.setBackground(ui.rounded(DesignHome.books(ui.dark).canvas(), 12));
         int inset = ui.dp(4);
         icon.setPadding(inset, inset, inset, inset);
         icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -132,11 +122,11 @@ final class LibraryPages {
         ui.spacer(page,13);
         LinearLayout choices=card(page,"标题格式");
         for(TxtContents.Kind kind:TxtContents.Kind.values()){
-            CheckBox check=new CheckBox(activity);
+            CheckBox check=new ChoiceTile(ui, false);
             check.setText(kind.label+(kind.volume?"　·　卷":""));
             check.setTextSize(16);
             check.setTextColor(ui.ink);
-            check.setButtonTintList(ColorStateList.valueOf(ui.accent));
+
             check.setMinHeight(ui.dp(49));
             check.setChecked((TxtContents.mask(activity)&kind.bit())!=0);
             check.setOnCheckedChangeListener((view,enabled)->{

@@ -65,14 +65,12 @@ final class BoxMotion {
     void paint(float progress){
         if(tray.getWidth()<=0)return;
         if(source!=null && !hidden){source.setAlpha(0);hidden=true;}
-        header.setAlpha(Math.max(0,Math.min(1,(progress-.18f)*3.1f)));
-        if (tray.getBackground() instanceof Surface surface) {
-            surface.setProgress(progress);
-        }
-        float reveal = source == null ? 1 : Math.max(0, Math.min(1, (progress - .24f) * 2.7f));
-        for (View cover : covers.values()) cover.setAlpha(reveal);
-        float settled = Math.max(0, Math.min(1, (progress - .91f) / .09f));
-        for (MovingBook book : moving) book.cover.setAlpha(book.alpha * settled);
+        float reveal = MotionGeometry.content(progress);
+        header.setAlpha(reveal);
+        if (tray.getBackground() instanceof Surface surface) surface.setProgress(progress);
+        for (View cover : covers.values()) cover.setAlpha(source == null ? 1 : reveal);
+        // Only the travelling copy owns each spine until its geometry exactly matches the cover.
+        for (MovingBook book : moving) book.cover.setAlpha(progress >= 1 ? book.alpha : 0);
         layer.progress = progress;
         layer.setBounds(0, 0, tray.getWidth(), tray.getHeight());
         layer.invalidateSelf();
@@ -97,7 +95,7 @@ final class BoxMotion {
         private SurfaceCapture bay;
         Surface(View host,OakFrame wood){this.host=host;this.wood=wood;}
         void setProgress(float progress) {
-            paint.setAlpha(Math.round(255 * (1 - Math.min(1, progress * 2.9f))));
+            paint.setAlpha(Math.round(255 * (1 - MotionGeometry.content(progress))));
         }
         @Override public void draw(Canvas canvas){
             Rect mask=host.getClipBounds();
@@ -152,7 +150,7 @@ final class BoxMotion {
                 canvas.concat(perspective);
                 canvas.scale(width / cover.getWidth(), height / cover.getHeight());
                 if (p > 0) cover.draw(canvas);
-                paint.setAlpha(Math.round(255 * (1 - Math.min(1, p * 2.7f))));
+                paint.setAlpha(Math.round(255 * (1 - MotionGeometry.content(p))));
                 if (paint.getAlpha() > 0) {
                     target.set(0, 0, cover.getWidth(), cover.getHeight());
                     book.spine.draw(canvas, target, paint.getAlpha());

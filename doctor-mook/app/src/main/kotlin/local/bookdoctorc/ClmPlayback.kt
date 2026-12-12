@@ -163,7 +163,8 @@ class ClmPlayback private constructor(context: Context) {
         scanIo.execute {
             val result = runCatching {
                 val imported = ModuleTransfer.podcasts(library.readableDatabase)
-                imported + if (uri == null) emptyList() else LibraryScanner.scan(app, uri, cancellation)
+                (imported + if (uri == null) emptyList() else LibraryScanner.scan(app, uri, cancellation))
+                    .distinctBy { LibraryStorage.identity(app, it.uri) }
             }
             main.post {
                 if (scanRequest !== cancellation) return@post

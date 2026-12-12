@@ -25,7 +25,7 @@ final class VinylFace extends View {
 
     Rect visibleRecord() {
         Point origin = new Point();
-        Rect visible = AudioPanelFlight.windowBounds(this, origin);
+        Rect visible = PanelFlight.windowBounds(this, origin);
         if (visible.isEmpty()) return visible;
         int x = origin.x + getWidth() / 2, y = origin.y + getHeight() / 2;
         int radius = Math.round(Math.min(getWidth(), getHeight()) * .475f);

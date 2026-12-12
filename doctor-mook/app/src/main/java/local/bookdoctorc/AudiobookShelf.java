@@ -52,7 +52,7 @@ final class AudiobookShelf {
         boolean wide = TabletLayout.wide(ui);
         DesignHome.header(activity, ui, colors, root, "播客", false, "搜索播客", this::search);
 
-        FrameLayout spotlight = DesignHome.hero(ui, R.drawable.mook_podcast_hero, wide ? 220 : 238, .65f, 0xee271726, 20);
+        FrameLayout spotlight = DesignHome.hero(ui, R.drawable.mook_podcast_hero, wide ? 198 : 204, .65f, 0xed301f18, 20);
         LinearLayout copy = DesignHome.heroText(ui, spotlight, wide ? 38 : 20);
         title = ui.text("暂无播放记录", wide ? 41 : 28, 0xfffff1e9, true);
         title.setMaxLines(2);
@@ -206,8 +206,7 @@ final class AudiobookShelf {
                 selected = group;
                 visibleEpisodes = PAGE_SIZE;
                 activity.settings().edit().putString("home_podcast_series", group.id()).apply();
-                drawLists();
-                Transitions.settle(episodes, ui.dp(8));
+                Transitions.replace(episodes, ui.dp(8), this::drawLists);
                 if (!wide) stations.getChildAt(series.indexOf(group)).requestFocus();
             });
             LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(wide ? ShelfUi.MATCH : ui.dp(112), ShelfUi.WRAP);
