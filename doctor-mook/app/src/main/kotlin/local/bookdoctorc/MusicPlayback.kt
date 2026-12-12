@@ -519,6 +519,8 @@ internal class MusicPlayback private constructor(context: Context) {
 
     fun currentList(): List<MusicStore.Song> = catalog.byFolder[current?.folderId]?.songs.orEmpty()
     private fun listPosition(): Int = catalog.queue.positions[current?.key]?.second ?: -1
+    fun currentInLibrary(): MusicStore.Song? = find(current?.key)
+
     private fun find(key: String?): MusicStore.Song? = catalog.byUri[key]
     private fun chooseNext(commit: Boolean): MusicStore.Song? {
         val id = current?.key ?: return null

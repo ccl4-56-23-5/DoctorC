@@ -97,6 +97,7 @@ final class LibraryPages {
 
         LinearLayout words = ui.column();
         words.addView(ui.text(title, 15, ui.ink, true));
+        item.setTag(R.id.motion_heading, words.getChildAt(0));
         TextView detail = ui.text(subtitle, 12, ui.secondary, false);
         detail.setPadding(0, ui.dp(2), 0, 0);
         words.addView(detail);

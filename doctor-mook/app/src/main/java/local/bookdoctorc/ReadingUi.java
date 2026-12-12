@@ -80,9 +80,10 @@ final class ReadingUi {
         view=ui.column();
         view.setBackgroundColor(ui.paper);
         title=ui.text(book.title(),17,ui.ink,true);
+        view.setTag(R.id.motion_heading, title);
         view.addView(header(ui, title, activity::closeReader, anchor -> activity.showReaderSearch(this, anchor)));
         view.addView(ui.divider());
-        web=new WebView(activity);
+        web=activity.takeReaderView();
         web.setBackgroundColor(ui.paper);
         web.setOverScrollMode(View.OVER_SCROLL_NEVER);
         web.setHorizontalScrollBarEnabled(false);

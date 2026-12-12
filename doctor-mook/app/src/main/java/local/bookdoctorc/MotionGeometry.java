@@ -4,9 +4,13 @@ package local.bookdoctorc;
 final class MotionGeometry {
     private MotionGeometry() {}
 
-    static int travelTime(int full, float distance, int width) {
-        float part = Math.min(1, Math.abs(distance) / Math.max(1, width));
-        return Math.max(1, Math.round(full * (float) Math.sqrt(part)));
+    static float pageEnd(int layerIndex, int selected, float visible) {
+        return layerIndex == selected ? 1 : layerIndex > selected ? 0 : visible;
+    }
+
+    static int centeredScroll(int rowTop, int rowHeight, int viewport, int reserved, int maxScroll) {
+        int usable = Math.max(rowHeight, viewport - Math.max(0, reserved));
+        return Math.max(0, Math.min(maxScroll, rowTop - (usable - rowHeight) / 2));
     }
 
     static float mix(float start, float end, float p) {
@@ -24,11 +28,4 @@ final class MotionGeometry {
     static float bottomInset(float distance, float bend, float p) {
         return Math.max(0, distance * p - bend * .85f);
     }
-
-    // On a third tap, all partially visible siblings must clear the destination at the same instant.
-    static int pageX(float from, float targetStart, int width, boolean selected, float p) {
-        float end = selected ? 0 : from <= targetStart ? -width : width;
-        return Math.round(mix(from, end, p));
-    }
-
 }

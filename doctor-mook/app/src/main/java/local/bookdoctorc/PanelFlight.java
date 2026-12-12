@@ -1,7 +1,6 @@
 package local.bookdoctorc;
 
 import android.graphics.*;
-import android.os.Build;
 import android.view.MotionEvent;
 import android.view.View;
 import android.widget.FrameLayout;
@@ -16,10 +15,8 @@ final class PanelFlight extends FrameLayout {
     private final float sourceAlpha, sourceRadius, targetRadius;
     private final int fallbackColor;
     private final Consumer<Float> onFrame;
-    private final RenderNode recording;
-    private final Bitmap bitmap;
+    private final ContentMorph shared;
     private final Rect origin;
-    private final int captureWidth, captureHeight;
     private final RectF moving = new RectF();
     private final RectF discDestination = new RectF(), discFrame = new RectF();
     private final int[] deckWindow = new int[2];
@@ -69,35 +66,11 @@ final class PanelFlight extends FrameLayout {
         origin = sourceBounds == null ? new Rect() : new Rect(sourceBounds.get());
         source = origin.isEmpty() ? null : anchor;
         deck = source instanceof VinylFace ? playerDeck : null;
-        captureWidth = origin.width();
-        captureHeight = origin.height();
         sourceAlpha = source == null ? 1 : source.getAlpha();
         player = source != null && source.getTag(R.id.track_parts) instanceof PlayerMorph.Row row
                 && panel.getTag(R.id.player_parts) instanceof PlayerMorph.Player parts
                 ? new PlayerMorph(row, parts) : null;
-        if (source == null || deck != null || player != null) {
-            recording = null;
-            bitmap = null;
-        } else {
-            Point position = new Point();
-            windowBounds(source, position);
-            if (Build.VERSION.SDK_INT >= 29 && source.isHardwareAccelerated()) {
-                recording = new RenderNode("Panel source");
-                recording.setPosition(0, 0, origin.width(), origin.height());
-                Canvas canvas = recording.beginRecording();
-                canvas.translate(position.x - origin.left, position.y - origin.top);
-                source.draw(canvas);
-                recording.endRecording();
-                bitmap = null;
-            } else {
-                recording = null;
-                bitmap = Bitmap.createBitmap(origin.width(), origin.height(), Bitmap.Config.ARGB_8888);
-                Canvas canvas = new Canvas(bitmap);
-                canvas.translate(position.x - origin.left, position.y - origin.top);
-                source.draw(canvas);
-                bitmap.prepareToDraw();
-            }
-        }
+        shared = source != null && deck == null && player == null ? new ContentMorph(source, panel) : null;
         motion = new MotionProgress(duration, Transitions.OPEN_CLOSE, this::frame);
     }
 
@@ -125,6 +98,7 @@ final class PanelFlight extends FrameLayout {
             if (fraction < 1) refreshOrigin();
             source.setAlpha(fraction > 0 ? 0 : sourceAlpha);
         }
+        if (shared != null) shared.travelling(fraction > 0 && fraction < 1);
         if (deck != null) deck.flightProgress(fraction);
         if (dim != null) dim.setAlpha(fraction);
         if (onFrame != null) onFrame.accept(fraction);
@@ -138,13 +112,6 @@ final class PanelFlight extends FrameLayout {
         if (dim != null) drawChild(canvas, dim, time);
         if (fraction >= 1 && targetRadius == 0) {
             drawChild(canvas, panel, time);
-            return;
-        }
-        if (source == null && targetRadius == 0) {
-            int saved = canvas.save();
-            canvas.translate(getWidth() * (1 - fraction), 0);
-            drawChild(canvas, panel, time);
-            canvas.restoreToCount(saved);
             return;
         }
         getLocationInWindow(window);
@@ -175,6 +142,11 @@ final class PanelFlight extends FrameLayout {
             canvas.restoreToCount(saved);
             return;
         }
+        if (shared != null && fraction < 1) {
+            shared.draw(canvas, moving, window, fraction);
+            canvas.restoreToCount(saved);
+            return;
+        }
         int content = canvas.save();
         if (deck != null) {
             // The growing panel and its single visible disc share the same transform.
@@ -187,14 +159,12 @@ final class PanelFlight extends FrameLayout {
                 canvas.scale(scaleX, scaleY);
             }
         } else {
-            // Layout stays legible while the panel unrolls from its measured top edge.
-            float fold = source == null ? 0 : captureHeight * (1 - fraction);
-            canvas.clipRect(moving.left, moving.top + fold, moving.right, moving.bottom);
-            canvas.translate(moving.centerX() - (left + panel.getWidth() * .5f), moving.top + fold - top);
+            canvas.translate(moving.centerX(), moving.centerY());
+            canvas.scale(fraction, fraction);
+            canvas.translate(-left - panel.getWidth() * .5f, -top - panel.getHeight() * .5f);
         }
         drawChild(canvas, panel, time);
         canvas.restoreToCount(content);
-        if (source != null && deck == null && fraction < 1) drawSource(canvas, moving, fraction);
         canvas.restoreToCount(saved);
     }
 
@@ -206,22 +176,6 @@ final class PanelFlight extends FrameLayout {
                 mix(origin.top - window[1], discDestination.top, fraction),
                 mix(origin.right - window[0], discDestination.right, fraction),
                 mix(origin.bottom - window[1], discDestination.bottom, fraction));
-    }
-
-    private void drawSource(Canvas canvas, RectF frame, float p) {
-        // Fold the control into the top edge. The exposed area underneath is fully opaque.
-        int saved = canvas.save();
-        float scale = Math.min(1f, frame.width() / captureWidth);
-        canvas.translate(frame.centerX() - captureWidth * scale / 2, frame.top);
-        canvas.clipRect(0, 0, frame.width(), captureHeight * (1 - p));
-        canvas.scale(scale, scale);
-        if (Build.VERSION.SDK_INT >= 29 && recording != null && canvas.isHardwareAccelerated()) {
-            canvas.drawRenderNode(recording);
-        } else if (bitmap != null) {
-            paint.setColor(Color.WHITE);
-            canvas.drawBitmap(bitmap, 0, 0, paint);
-        }
-        canvas.restoreToCount(saved);
     }
 
     /** Keeps the clipped rectangle and drawing origin in the same coordinate space. */
@@ -254,6 +208,6 @@ final class PanelFlight extends FrameLayout {
         stop();
         if (source != null) source.setAlpha(sourceAlpha);
         if (deck != null) deck.flightProgress(1);
-        if (Build.VERSION.SDK_INT >= 29 && recording != null) recording.discardDisplayList();
+        if (shared != null) shared.travelling(false);
     }
 }

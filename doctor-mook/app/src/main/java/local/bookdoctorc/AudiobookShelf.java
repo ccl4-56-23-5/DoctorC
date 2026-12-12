@@ -206,7 +206,7 @@ final class AudiobookShelf {
                 selected = group;
                 visibleEpisodes = PAGE_SIZE;
                 activity.settings().edit().putString("home_podcast_series", group.id()).apply();
-                Transitions.replace(episodes, ui.dp(8), this::drawLists);
+                Transitions.replace(episodes, v, this::drawLists);
                 if (!wide) stations.getChildAt(series.indexOf(group)).requestFocus();
             });
             LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(wide ? ShelfUi.MATCH : ui.dp(112), ShelfUi.WRAP);
@@ -267,6 +267,8 @@ final class AudiobookShelf {
         setProgress(badge, playback.listenedPercent(item));
         row.addView(badge);
         if (observe) badges.put(item, badge);
+        row.setTag(R.id.motion_heading, name);
+        row.setTag(R.id.motion_key, item.getUri().toString());
         row.setOnClickListener(v -> activity.openAudioItem(item, v, ui.dp(9)));
         parent.addView(row);
         DesignHome.divider(ui, colors, parent);

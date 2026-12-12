@@ -47,6 +47,7 @@ final class FolderBrowser {
         view=ui.column();
         LinearLayout heading=ui.row();
         heading.addView(ui.text(mode.title,24,ui.ink,true),new LinearLayout.LayoutParams(0,ShelfUi.WRAP,1));
+        view.setTag(R.id.motion_heading, heading.getChildAt(0));
         heading.addView(ui.action("授权目录",activity::requestFolder));
         view.addView(heading);
         view.addView(ui.text(mode.detail,13,ui.secondary,false));

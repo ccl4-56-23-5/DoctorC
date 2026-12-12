@@ -1,12 +1,12 @@
 # MookDoctorC
 
-MookDoctorC是Android TXT／EPUB阅读器、CLM 2播客和音乐播放器，通过FileDoctorC迁移本地资料。包名为`local.bookdoctorc`，当前版本为1.1.6+44，版本码为44，支持Android 8.0（API 26）及以上。
+MookDoctorC是Android TXT／EPUB阅读器、CLM 2播客和音乐播放器，通过FileDoctorC迁移本地资料。包名为`local.bookdoctorc`，当前版本为1.1.7+45，版本码为45，支持Android 8.0（API 26）及以上。
 
 [维护文档](维护文档.md) · [设定记录](设定记录.md) · [FileDoctorC 迁移接口](FileDoctorC迁移接口.md)
 
 ## 安装与升级
 
-Android使用`MookDoctorC-1.1.6+44.apk`安装。Windows的CLM Studio 0.2.1+5可从上一正式发行获取。从旧版MookDoctorC或兼容的BookDoctorC升级时，直接打开APK并确认覆盖安装。新版沿用原包名和签名，保留应用数据。若文件授权失效，从「我的」重新授权原目录。换机请使用模块迁移。
+Android使用`MookDoctorC-1.1.7+45.apk`安装。Windows的CLM Studio 0.2.1+5可从上一正式发行获取。从旧版MookDoctorC或兼容的BookDoctorC升级时，直接打开APK并确认覆盖安装。新版沿用原包名和签名，保留应用数据。若文件授权失效，从「我的」重新授权原目录。换机请使用模块迁移。
 
 书架、播客、音乐、记录和设置沿用统一导航，支持浅色与深色主题。底栏按RikkaHub的Haze零深度路径保留背景细节和边缘折射。长按底栏可以拖动选区。连续换页时，选区和页面一起跟随最新选择。点击曲目，原封面随行框放大，歌名和作者移到播放器中的对应位置。返回时收回原行。打开书籍菜单后可从所选行继续阅读、编辑或导出，返回时回到菜单。
 
@@ -39,6 +39,8 @@ Android使用`MookDoctorC-1.1.6+44.apk`安装。Windows的CLM Studio 0.2.1+5可�
 
 ## 音乐和模块迁移
 
+点曲目列表右下方的圆形定位按钮，可以滚到当前曲目并短暂标出该行，不影响播放。音乐首页、歌单、搜索结果、播放队列和音乐记录共用这一操作。没有当前曲目，或当前曲目不在所选歌单、筛选结果中时，按钮隐藏。
+
 音乐播放器点封面原位查看无边框歌词。点带时间的歌词跳播，点空白处返回封面。点标题旁的倍速选择全局或单曲，支持0.5至2倍。单曲设置优先，选择「本曲跟随全局」即可取消。播放模式通过图标循环切换。音乐记录按实际播放时间绘制月度热力图，可点日期查看当天曲目。支持 3008×1880 平板横屏布局。
 
 - 在「我的 → 音乐文件夹」授权。每个直接包含音频的文件夹形成歌单，打开应用会在后台检查新增文件。首页曲目随机分批展示，歌单内提供文件名和添加时间两种排序。
@@ -62,7 +64,7 @@ Android 文档 URI 是书籍入口。TXT 读取源流，EPUB 通过可定位的�
 
 ## 构建
 
-在工作区PowerShell中运行`& .\build-local.ps1`。指定`-SignedApk <绝对路径>`使用公用PKCS#12的`bookdoctorc`别名签名。Gradle Wrapper 9.5.0、AGP 9.2.1、JDK 17、SDK Platform 37和Build Tools 37.0.0。缓存写入`.cache/MookDoctorC-build-1.1.6+44`。
+在工作区PowerShell中运行`& .\build-local.ps1`。指定`-SignedApk <绝对路径>`使用公用PKCS#12的`bookdoctorc`别名签名。Gradle Wrapper 9.5.0、AGP 9.2.1、JDK 17、SDK Platform 37和Build Tools 37.0.0。缓存写入`.cache/MookDoctorC-build-1.1.7+45`。
 
 独立克隆后设置JDK 17和Android SDK Platform 37，在仓库根目录运行`gradlew.bat :app:assembleRelease`可构建通用包。兼容现有CLM的发行包通过本机受控的`build-local.ps1`注入加密读取材料，可选用`-ClmPlaybackKeyFile <本地路径>`指定受控输入。覆盖安装需要原发行签名。
 

@@ -31,7 +31,7 @@ internal fun ShelfUi.px(value: Int) = dp(value.toFloat())
 
 internal class MusicPage(
     private val activity: MainActivity, private val ui: ShelfUi, private val content: LinearLayout,
-    private val viewport: ScrollView, private val music: MusicPlayback
+    private val viewport: TrackViewport, private val music: MusicPlayback, host: FrameLayout
 ) {
     internal val colors = colors(ui)
     private val featured = FrameLayout(activity)
@@ -40,6 +40,7 @@ internal class MusicPage(
     private val cue = ui.text("", 12, colors.muted(), false)
     private val more = button(ui, colors, "继续浏览曲目 ↓", ::append)
     private val visibleRows = ArrayList<Row>()
+    private var highlighted: View? = null
     private var generation = -1
     private var bag: List<MusicStore.Song> = emptyList()
     private var index = 0
@@ -52,6 +53,18 @@ internal class MusicPage(
     private var feature: Feature? = null
     private val playlistArt = ArrayList<ArtBinding>()
     private val listener = Runnable { render() }
+    private val locator = TrackLocator(ui, music, host, viewport, songs, ui.px(GlassDock.trayHeight(ui) + 77)) { song ->
+        // Bring the actual track forward in this shuffle, even after the 240-row window has advanced.
+        val remaining = bag.drop(index).filterNot { it.key == song.key }
+        bag = listOf(song) + remaining
+        index = 0
+        append()
+    }.apply {
+        onTarget = { row ->
+            highlighted = row
+            refreshArtwork()
+        }
+    }
 
     init {
         DesignHome.header(activity, ui, DesignHome.books(ui.dark), content, "音乐", false, "搜索曲目") { search(it) }
@@ -85,13 +98,13 @@ internal class MusicPage(
 
     fun scrolled() {
         refreshArtwork()
-        if (pendingAppend || viewport.scrollY <= 0 || music.tracks.size < 2) return
+        if (locator.busy || pendingAppend || viewport.scrollY <= 0 || music.tracks.size < 2) return
         val remaining = content.height - viewport.height - viewport.scrollY
         if (remaining < ui.px(180)) {
             pendingAppend = true
             content.post {
                 pendingAppend = false
-                if (content.isAttachedToWindow) append()
+                if (content.isAttachedToWindow && !locator.busy) append()
             }
         }
     }
@@ -110,6 +123,8 @@ internal class MusicPage(
                 tile.addView(cover, LinearLayout.LayoutParams(width, (width * .8f).roundToInt()))
                 val title = label(ui, playlist.title, 13, colors.ink(), true)
                 title.setPadding(0, ui.px(6), 0, 0)
+                tile.setTag(R.id.motion_heading, title)
+                tile.setTag(R.id.motion_art, cover)
                 tile.addView(title)
                 tile.addView(ui.text(playlist.songs.size.toString() + " 首", 11, colors.muted(), false))
                 Transitions.attachPress(tile, 0.96f)
@@ -160,7 +175,11 @@ internal class MusicPage(
     private fun refreshArtwork() {
         feature?.art?.refresh(music)
         playlistArt.forEach { it.refresh(music) }
-        visibleRows.forEach { it.refresh(music) }
+        val key = music.current?.key
+        if (highlighted?.parent !== songs || highlighted?.getTag(R.id.track_key) != key) {
+            highlighted = visibleRows.firstOrNull { it.song.key == key }?.view
+        }
+        visibleRows.forEach { it.refresh(music, it.view === highlighted) }
     }
 
     private fun showFeature(playlist: MusicStore.Playlist?, caption: String) {
@@ -189,12 +208,19 @@ internal class MusicPage(
         featured.addView(ui.text("→", 23, Color.WHITE, true).apply {
             gravity = Gravity.CENTER
         }, FrameLayout.LayoutParams(ui.px(48), ui.px(47), Gravity.BOTTOM or Gravity.END))
+        featured.setTag(R.id.motion_heading, title)
+        featured.setTag(R.id.motion_art, art)
+        featured.setTag(R.id.motion_panel, veil.background)
         featured.setContentDescription("打开歌单 " + playlist.title)
         featured.setOnClickListener { openPlaylist(playlist.id, it) }
         feature = Feature(playlist.id, ArtBinding(playlist.songs.first(), art, large = true), category, title, count)
     }
 
-    private fun songRow(song: MusicStore.Song) = Row(ui, colors, song) { item, origin -> playSong(activity, music, item, origin) }
+    private fun songRow(song: MusicStore.Song) = Row(ui, colors, song) { item, origin ->
+        highlighted = origin
+        playSong(activity, music, item, origin)
+        refreshArtwork()
+    }
 
     private fun addRow(row: Row) {
         visibleRows.add(row)
@@ -238,7 +264,7 @@ internal class MusicPage(
             }
             viewport.scrollTo(0, (before - height).coerceAtLeast(0))
         }
-        visibleRows.takeLast(added).forEach { it.refresh(music) }
+        refreshArtwork()
     }
 
     private fun openPlaylist(id: String, anchor: View) {
@@ -259,6 +285,11 @@ internal class MusicPage(
         val cover = image(ui, 13)
         val art = ArtBinding(list.songs.first(), cover, large = true)
         body.addView(cover, LinearLayout.LayoutParams(ShelfUi.MATCH, ui.px(177)))
+        val heading = label(ui, list.title, 22, colors.ink(), true)
+        heading.setPadding(0, ui.px(10), 0, 0)
+        body.addView(heading)
+        body.setTag(R.id.motion_heading, heading)
+        body.setTag(R.id.motion_art, cover)
         val controls = ui.row()
         controls.gravity = Gravity.CENTER_VERTICAL
         controls.addView(ui.text("${list.songs.size} 首", 12, ui.secondary, false),
@@ -270,6 +301,7 @@ internal class MusicPage(
         body.addView(controls)
         val rows = ui.column()
         body.addView(rows)
+        body.setTag(R.id.track_list, rows)
         var ordering: List<MusicStore.Song> = emptyList()
         var entries: List<Row> = emptyList()
         fun redraw() {
@@ -294,17 +326,17 @@ internal class MusicPage(
         order.setOnClickListener { music.setSort(music.byAdded, !music.descending) }
         observe(body, music, Runnable(::redraw))
         redraw()
-        activity.musicSurface(list.title, body, anchor, true, null, null)
+        activity.musicSurface("歌单", body, anchor, true, null, null)
     }
 
     private fun search(anchor: View) {
         val page = ui.column()
         val field = activity.input("曲目、文件名或歌单", "")
         page.addView(field)
-        val scroll = ScrollView(activity)
+        val scroll = TrackViewport(activity)
         val rows = ui.column()
         scroll.addView(rows)
-        page.addView(scroll, LinearLayout.LayoutParams(ShelfUi.MATCH, 0, 1f))
+        page.addView(TrackLocator.wrap(ui, music, scroll, rows), LinearLayout.LayoutParams(ShelfUi.MATCH, 0, 1f))
         fun matches(text: String) {
             rows.removeAllViews()
             val term = text.trim()
@@ -312,7 +344,7 @@ internal class MusicPage(
                 val tags = music.cachedPreview(song)
                 term.isEmpty() || sequenceOf(song.name, song.folder, tags?.title.orEmpty(), tags?.artist.orEmpty())
                     .any { it.contains(term, true) }
-            }.take(150).toList()
+            }.withCurrent(150, music.current?.key)
             if (matching.isEmpty()) rows.addView(ui.text("没有找到曲目", 13, colors.muted(), false))
             for (song in matching) {
                 val row = Row(ui, colors, song) { selected, origin ->
@@ -393,16 +425,17 @@ internal class MusicPage(
             words.addView(artist)
             view.addView(words, LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1f).apply { marginStart = ui.px(12) })
             view.addView(length)
+            view.setTag(R.id.track_key, song.key)
             view.setTag(R.id.track_parts, PlayerMorph.Row(cover, title, artist, length, ui.dp(11f), false))
             view.setOnClickListener { click(song, view) }
         }
-        fun refresh(model: MusicPlayback) {
+        fun refresh(model: MusicPlayback, chosen: Boolean = true) {
             artwork.refresh(model)
             val tags = artwork.tags
             update(title, tags?.title ?: song.displayName)
             update(artist, tags?.artist ?: song.folder.substringAfterLast('/'))
             update(length, (listened ?: tags?.duration)?.takeIf { it > 0 }?.let(::timestamp).orEmpty())
-            val active = model.current?.key == song.key
+            val active = chosen && model.current?.key == song.key
             if (view.isSelected != active) {
                 view.isSelected = active
                 view.background = if (active) activeRow else null
@@ -436,6 +469,7 @@ internal class MusicPage(
             text.addView(source)
             target.addView(text, LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1f).apply { marginStart = ui.px(10) })
             view.addView(target, LinearLayout.LayoutParams(0, ShelfUi.MATCH, 1f))
+            view.setTag(R.id.motion_heading, title)
             view.setTag(R.id.track_parts, PlayerMorph.Row(artworkView, title, source, play, ui.dp(8f), true))
             target.setContentDescription("展开播放器")
             target.setOnClickListener { activity.showNowPlaying(view) }
@@ -471,6 +505,14 @@ internal class MusicPage(
     }
 
     companion object {
+        private fun Sequence<MusicStore.Song>.withCurrent(limit: Int, key: String?): List<MusicStore.Song> {
+            val result = take(limit).toMutableList()
+            if (key != null && result.size == limit && result.none { it.key == key }) {
+                firstOrNull { it.key == key }?.let(result::add)
+            }
+            return result
+        }
+
         internal val MODE_ICONS = intArrayOf(R.drawable.music_mode_sequence, R.drawable.music_mode_repeat,
             R.drawable.music_mode_local, R.drawable.music_mode_all)
         private val FALLBACK = intArrayOf(R.drawable.mook_music_0, R.drawable.mook_music_1, R.drawable.mook_music_2, R.drawable.mook_music_3)
@@ -482,7 +524,7 @@ internal class MusicPage(
                                songs: List<MusicStore.Song>, times: Map<String, Long>) {
             val colors = colors(ui)
             if (songs.isEmpty()) target.addView(ui.text("暂无音乐记录", 15, colors.muted(), false))
-            for (song in songs.take(100)) {
+            for (song in songs.asSequence().withCurrent(100, music.current?.key)) {
                 val row = Row(ui, colors, song) { item, origin -> playSong(activity, music, item, origin) }
                 row.listened = times[song.key]
                 target.addView(row.view)

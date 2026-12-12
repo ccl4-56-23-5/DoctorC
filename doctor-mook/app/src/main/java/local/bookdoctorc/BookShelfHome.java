@@ -110,7 +110,7 @@ final class BookShelfHome {
                         selected = box;
                         limit = PAGE_SIZE;
                         activity.settings().edit().putLong("home_category", box.id()).apply();
-                        Transitions.replace(contents, ui.dp(8), this::draw);
+                        Transitions.replace(contents, v, this::draw);
                     });
             chip.setSelected(current);
             chip.setOnLongClickListener(view -> { activity.homeCategoryMenu(box, view); return true; });
@@ -163,6 +163,7 @@ final class BookShelfHome {
         View cover = ui.bookCover(book, library.cover(book), v -> activity.readHomeBook(book, v),
                 v -> activity.homeBookMenu(book, v));
         size.addView(cover, new FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH));
+        size.setTag(R.id.motion_key, "cover/" + book.id());
         size.setElevation(ui.dp(3));
         card.addView(size, new LinearLayout.LayoutParams(row ? ui.dp(42) : ShelfUi.MATCH, ShelfUi.WRAP));
         LinearLayout words = ui.column();
@@ -171,6 +172,7 @@ final class BookShelfHome {
         card.addView(words, row ? new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1)
                 : new LinearLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP));
         TextView title = ui.text(book.title(), 14, colors.ink(), true);
+        title.setTag(R.id.motion_key, "title/" + book.id());
         DesignHome.truncate(title);
         words.addView(title);
         LinearLayout meta = ui.row();
@@ -187,6 +189,7 @@ final class BookShelfHome {
             progress.addView(DesignHome.percentage(ui, colors, result, "已读"));
         });
         progress.addView(DesignHome.percentage(ui, colors, percent, "已读"));
+        meta.setTag(R.id.motion_key, "meta/" + book.id());
         words.addView(meta);
         card.setOnClickListener(v -> activity.readHomeBook(book, cover));
         card.setOnLongClickListener(v -> { activity.homeBookMenu(book, cover); return true; });
@@ -224,7 +227,7 @@ final class BookShelfHome {
             TextView button = (TextView) v;
             button.setText(list ? "▤" : "⊞");
             button.setContentDescription(list ? "切换封面网格" : "切换列表");
-            Transitions.replace(contents, ui.dp(8), BookShelfHome.this::draw);
+            Transitions.replace(contents, v, BookShelfHome.this::draw);
         });
 
         ImageToggle() {

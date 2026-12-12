@@ -97,6 +97,8 @@ final class PaperMenu {
         heading.setMaxLines(2);
         heading.setEllipsize(TextUtils.TruncateAt.END);
         if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
+        panel.setTag(R.id.motion_heading, heading);
+        panel.setTag(R.id.motion_art, cover);
         words.addView(heading);
         if (!detail.isEmpty()) {
             TextView caption = ui.text(detail, 13, ui.secondary, false);

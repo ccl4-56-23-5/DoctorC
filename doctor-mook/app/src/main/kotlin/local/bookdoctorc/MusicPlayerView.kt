@@ -331,11 +331,11 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
         header.gravity = Gravity.CENTER_VERTICAL
         header.addView(ui.text("播放队列", 18, colors.ink(), true), LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1f))
         shell.addView(header)
-        val queueScroll = ScrollView(activity)
+        val queueScroll = TrackViewport(activity)
         val body = ui.column()
         queueScroll.addView(body)
         val height = minOf(activity.resources.configuration.screenHeightDp / 2, 368)
-        shell.addView(queueScroll, LinearLayout.LayoutParams(ShelfUi.MATCH, ui.px(height)))
+        shell.addView(TrackLocator.wrap(ui, music, queueScroll, body), LinearLayout.LayoutParams(ShelfUi.MATCH, ui.px(height)))
         val close = activity.showSettingsMenu(shell, anchor, Runnable {})
         header.addView(button(ui, colors, "关闭", { close.accept(null) }))
         var rows = emptyList<Row>()

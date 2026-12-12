@@ -1,4 +1,12 @@
 <resources>
     <item name="track_parts" type="id"/>
     <item name="player_parts" type="id"/>
+    <item name="motion_heading" type="id"/>
+    <item name="motion_art" type="id"/>
+    <item name="motion_key" type="id"/>
+    <item name="motion_panel" type="id"/>
+    <item name="track_key" type="id"/>
+    <item name="track_list" type="id"/>
+    <item name="track_locator" type="id"/>
+    <item name="list_reflow" type="id"/>
 </resources>

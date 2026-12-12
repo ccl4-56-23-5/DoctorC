@@ -58,6 +58,10 @@ final class ReaderOptions {
                 size.height = Math.round(rows.getMeasuredHeight() * p);
             } else size.height = ShelfUi.WRAP;
             rows.setLayoutParams(size);
+            rows.setPivotX(header.getWidth() * .5f);
+            rows.setPivotY(0);
+            rows.setScaleX(.85f + .15f * p);
+            rows.setScaleY(.85f + .15f * p);
             arrow.setRotation(180 * p);
             if (p == 0) rows.setVisibility(View.GONE);
         });

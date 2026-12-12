@@ -74,6 +74,7 @@ final class AudiobookPage {
         album.setTypeface(Typeface.create("serif", Typeface.BOLD));
         album.setLetterSpacing(-.018f);
         if (Build.VERSION.SDK_INT >= 28) album.setAccessibilityHeading(true);
+        view.setTag(R.id.motion_heading, album);
         metadata.addView(album);
         track = metadataText(15, PHOTO_MUTED, false);
         track.setPadding(0, ui.dp(6), 0, 0);

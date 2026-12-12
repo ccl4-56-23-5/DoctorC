@@ -71,11 +71,13 @@ final class ChoiceTile extends CheckBox {
         tick.lineTo(x-r*.1f,y+r*.35f);
         tick.lineTo(x+r*.51f,y-r*.36f);
         paint.setColor(ui.paper);
-        paint.setAlpha(Math.round(255*amount));
+        int saved = canvas.save();
+        canvas.scale(amount, amount, x, y);
         paint.setStrokeCap(Paint.Cap.ROUND);
         paint.setStrokeJoin(Paint.Join.ROUND);
         paint.setStrokeWidth(ui.dp(1.8f));
         canvas.drawPath(tick,paint);
+        canvas.restoreToCount(saved);
         super.onDraw(canvas);
     }
 

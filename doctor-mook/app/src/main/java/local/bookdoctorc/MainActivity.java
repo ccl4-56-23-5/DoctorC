@@ -43,13 +43,36 @@ public final class MainActivity extends Activity {
     private TurntableDeck.Artwork deckArtwork;
     private boolean deckRequested;
     private final Runnable warmPlayer = this::warmPlayerView;
+    private android.webkit.WebView preparedWeb;
+    private boolean readerEngineStarted;
+    private final Runnable warmReader = this::warmReaderView;
+    private void warmReaderView() {
+        if (!isDestroyed() && !isFinishing() && !readerEngineStarted && pageIndex == ModuleTabs.BOOKS
+                && readerFlight == null && tabMotion == null && panels.isEmpty() && library.bookCount() > 0) {
+            preparedWeb = new android.webkit.WebView(this);
+            readerEngineStarted = true;
+        }
+    }
+
+    private void scheduleReaderWarmup() {
+        root.removeCallbacks(warmReader);
+        if (pageIndex == ModuleTabs.BOOKS && !readerEngineStarted) root.postDelayed(warmReader, 500);
+    }
+
+    android.webkit.WebView takeReaderView() {
+        android.webkit.WebView view = preparedWeb;
+        preparedWeb = null;
+        readerEngineStarted = true;
+        return view != null ? view : new android.webkit.WebView(this);
+    }
     private int lastPlayerBarColor;
     private final ArgbEvaluator playerBars = new ArgbEvaluator();
     private SourceFiles files;
     private SharedPreferences preferences;
     private ShelfUi ui;
     private Bitmap coverAtlas;
-    private FrameLayout root, stage, base, overlay;
+    private FrameLayout root, base, overlay;
+    private PageMorph stage;
     private View shade, tray;
     private ImageView boxBlur;
     private GlassDock dock;
@@ -57,7 +80,7 @@ public final class MainActivity extends Activity {
     private ReaderFlight readerFlight;
     private MotionProgress tabMotion;
     private final Map<Integer, FrameLayout> mountedTabs = new HashMap<>();
-    private int pageIndex, outgoingTab;
+    private int pageIndex;
     private android.window.OnBackInvokedCallback backCallback;
     private boolean readerClosing, readerGesture;
     private boolean folding, resumed;
@@ -118,7 +141,7 @@ public final class MainActivity extends Activity {
             }
             return insets;
         });
-        stage = new FrameLayout(this) {
+        stage = new PageMorph(this) {
             @Override public void onDescendantInvalidated(View child, View target) {
                 super.onDescendantInvalidated(child, target);
                 if (dock != null) dock.backdropChanged();
@@ -227,6 +250,7 @@ public final class MainActivity extends Activity {
             if (tabMotion != null) tabMotion.stop();
             tabMotion = null;
             mountedTabs.clear();
+            stage.settle();
             stage.removeAllViews();
         }
         if (slide && mountedTabs.containsKey(pageIndex)) {
@@ -252,7 +276,6 @@ public final class MainActivity extends Activity {
             createBasePage(scroll);
         }
         mountedTabs.put(pageIndex, base);
-        if (slide) base.setTranslationX((pageIndex > outgoingTab ? 1 : -1) * stage.getWidth());
         bindBasePage(slide, audioColors);
     }
 
@@ -265,7 +288,7 @@ public final class MainActivity extends Activity {
         LinearLayout page = ui.column();
         base.addView(page, full());
         int widthLimit = ui.dp(TabletLayout.wide(ui) ? 1200 : 720);
-        ScrollView scroller = pageViewport(widthLimit);
+        TrackViewport scroller = pageViewport(widthLimit);
         scroller.setVerticalScrollBarEnabled(false);
         scroller.setClipToPadding(false);
         scroller.setPadding(0, 0, 0, ui.dp(136));
@@ -286,7 +309,7 @@ public final class MainActivity extends Activity {
         if (pageIndex == ModuleTabs.PROFILE) {
             new LibraryPages(this,ui,library).settings(content);
         } else if (pageIndex == ModuleTabs.MUSIC) {
-            base.setTag(new MusicPage(this, ui, content, scroller, music));
+            base.setTag(new MusicPage(this, ui, content, scroller, music, base));
             musicShelfPage = base;
         } else if (pageIndex == ModuleTabs.HISTORY) {
             FrameLayout recordsPage = base;
@@ -304,6 +327,7 @@ public final class MainActivity extends Activity {
                         if (book != null) openReader(book, face);
                     }, (source, face) -> openAudioItem(source, face, face.getWidth() * .475f));
             recordsPage.setTag(history);
+            history.bindLocator(recordsPage, scroller, ui.dp(GlassDock.trayHeight(ui) + 77));
         } else if (pageIndex == 1) {
             base.setTag(new AudiobookShelf(this, ui, content, playback));
             audioShelfPage = base;
@@ -338,28 +362,22 @@ public final class MainActivity extends Activity {
         syncNowPlaying();
         applyPagePalette(audioColors);
         updateLayerAccessibility();
-        if (!slide) return;
-        // Preserve every visible slice when interrupted, then settle all siblings together.
-        View[] pages = mountedTabs.values().toArray(new View[0]);
-        float[] positions = new float[pages.length];
-        for (int i = 0; i < pages.length; i++) {
-            positions[i] = pages[i].getTranslationX();
-            pages[i].setImportantForAccessibility(pages[i] == base ? View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        if (!slide) { scheduleReaderWarmup(); return; }
+        for (View page : mountedTabs.values()) {
+            page.setImportantForAccessibility(page == base ? View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
                     : View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         }
-        float shift = base.getTranslationX();
         float start = dock.position();
-        int duration = MotionGeometry.travelTime(Transitions.TAB_MS, shift, stage.getWidth());
-        tabMotion = new MotionProgress(duration, Transitions.OPEN_CLOSE, p -> {
-            for (int i = 0; i < pages.length; i++)
-                pages[i].setTranslationX(MotionGeometry.pageX(positions[i], shift, stage.getWidth(), pages[i] == base, p));
+        stage.prepare(base, dock.getChildAt(pageIndex), audioColors ? audioPaper() : ui.paper);
+        tabMotion = new MotionProgress(Transitions.PANEL_MS, Transitions.OPEN_CLOSE, p -> {
+            stage.frame(p);
             dock.followPage(start, p);
         });
         tabMotion.move(1, this::finishTab);
     }
 
-    private ScrollView pageViewport(int maxWidth) {
-        return new ScrollView(this) {
+    private TrackViewport pageViewport(int maxWidth) {
+        return new TrackViewport(this) {
             @Override protected void onMeasure(int widthSpec, int heightSpec) {
                 View content = getChildAt(0);
                 if (content != null && maxWidth > 0 && MeasureSpec.getMode(widthSpec) != MeasureSpec.UNSPECIFIED) {
@@ -378,21 +396,14 @@ public final class MainActivity extends Activity {
             if (tabMotion == null) dock.select(index, true);
             return;
         }
-        if (tabMotion != null) {
-            tabMotion.stop();
-            // Only fully off-screen pages can be detached without changing the current frame.
-            mountedTabs.values().removeIf(page -> {
-                if (Math.abs(page.getTranslationX()) < stage.getWidth()) return false;
-                stage.removeView(page);
-                return true;
-            });
-        }
-        outgoingTab = pageIndex;
+        if (tabMotion != null) tabMotion.stop();
         pageIndex = index;
         renderBase(true);
     }
 
     private void finishTab() {
+        stage.settle();
+        scheduleReaderWarmup();
         for (FrameLayout page : mountedTabs.values()) if (page != base) stage.removeView(page);
         mountedTabs.clear();
         mountedTabs.put(pageIndex, base);
@@ -449,6 +460,7 @@ public final class MainActivity extends Activity {
         LinearLayout heading = ui.row();
         TextView name = ui.text(title, 21, colors.ink(), true);
         androidx.core.view.ViewCompat.setAccessibilityHeading(name, true);
+        menu.setTag(R.id.motion_heading, name);
         heading.addView(name, new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
         TextView close = DesignHome.action(ui, "×", colors.accent(), colors.selected(), 10, v -> closePanel());
         close.setContentDescription("关闭" + title);
@@ -891,7 +903,7 @@ public final class MainActivity extends Activity {
                             .addCategory(Intent.CATEGORY_OPENABLE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     startActivityForResult(pick, PICK_MIGRATION);
                 }, this::musicBatches);
-        panel("模块迁移", content, anchor, true);
+        panel("用 FileDoctorC 迁移", content, anchor, true);
     }
 
     private void musicBatches(View anchor) {
@@ -1760,10 +1772,12 @@ public final class MainActivity extends Activity {
                 name.setSingleLine(true);
                 name.setEllipsize(TextUtils.TruncateAt.END);
                 name.setGravity(Gravity.CENTER_VERTICAL);
+                shell.setTag(R.id.motion_heading, name);
                 header.addView(name,new LinearLayout.LayoutParams(0,ui.dp(48),1));
             }
             if (headerAction != null) header.addView(headerAction);
         }
+        if (body.getTag(R.id.motion_heading) != null) shell.setTag(R.id.motion_heading, body.getTag(R.id.motion_heading));
         shell.addView(header);
         if (!musicPlayer) {
             View divider = ui.divider();
@@ -1774,10 +1788,12 @@ public final class MainActivity extends Activity {
         int bodyWidth = headerAction != null || audio != null
                 ? TabletLayout.contentWidth(ui, 624, scroll ? 1040 : 960) : ShelfUi.MATCH;
         if (scroll) {
-            ScrollView content = pageViewport(bodyWidth);
+            TrackViewport content = pageViewport(bodyWidth);
             content.setVerticalScrollBarEnabled(false);
             content.addView(body, new ScrollView.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP, Gravity.CENTER_HORIZONTAL));
-            shell.addView(content, new LinearLayout.LayoutParams(ShelfUi.MATCH, 0, 1));
+            View scrollHost = body.getTag(R.id.track_list) instanceof ViewGroup rows
+                    ? TrackLocator.wrap(ui, music, content, rows) : content;
+            shell.addView(scrollHost, new LinearLayout.LayoutParams(ShelfUi.MATCH, 0, 1));
         } else {
             LinearLayout.LayoutParams bodySize = new LinearLayout.LayoutParams(bodyWidth, 0, 1);
             bodySize.gravity = Gravity.CENTER_HORIZONTAL;
@@ -1792,6 +1808,10 @@ public final class MainActivity extends Activity {
                 parts.header = header;
                 enclosure.setTag(R.id.player_parts, parts);
             }
+            enclosure.setTag(R.id.motion_panel, background);
+            enclosure.setTag(R.id.motion_heading, body.getTag(R.id.motion_heading) != null
+                    ? body.getTag(R.id.motion_heading) : shell.getTag(R.id.motion_heading));
+            enclosure.setTag(R.id.motion_art, body.getTag(R.id.motion_art));
             enclosure.addView(background, full());
             enclosure.addView(shell, full());
             // Never flash a second copy of a just-tapped song below its expanding row.
@@ -2227,6 +2247,8 @@ public final class MainActivity extends Activity {
         playback.removeObserver(audioObserver);
         music.removeObserver(audioObserver);
         root.removeCallbacks(warmPlayer);
+        root.removeCallbacks(warmReader);
+        if (preparedWeb != null) preparedWeb.destroy();
         if (busyDialog != null) busyDialog.dismiss();
         if (paperDialog != null) paperDialog.dismiss();
         while(!panels.isEmpty())closePanelNow();

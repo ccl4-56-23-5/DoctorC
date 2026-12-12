@@ -121,8 +121,9 @@ final class CdCrateMotion extends FrameLayout {
         material.setBounds(target);
         material.draw(canvas);
         int content = canvas.save();
-        // Match MorphSurface: a fixed-size interior follows the growing boundary.
-        canvas.translate(moving.left-panel.getLeft(), moving.top-panel.getTop());
+        canvas.translate(moving.centerX(), moving.centerY());
+        canvas.scale(p, p);
+        canvas.translate(-panel.getLeft() - panel.getWidth() / 2f, -panel.getTop() - panel.getHeight() / 2f);
         drawChild(canvas, panel, getDrawingTime());
         canvas.restoreToCount(content);
         if (p < 1) {

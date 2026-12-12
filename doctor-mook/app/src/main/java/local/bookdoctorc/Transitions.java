@@ -31,68 +31,17 @@ final class Transitions {
         return (low + high) / 2;
     }
 
-    /** Keep a visible slice of the outgoing list until its replacement has moved into place. */
-    static void replace(View view, int rise, Runnable rebuild) {
-        android.graphics.Rect visible = new android.graphics.Rect();
-        if (!ValueAnimator.areAnimatorsEnabled() || !view.getLocalVisibleRect(visible)
-                || !(view.getParent() instanceof android.view.ViewGroup parent)) {
+    static void replace(View list, View anchor, Runnable rebuild) {
+        if (!ValueAnimator.areAnimatorsEnabled() || !list.isLaidOut() || !list.isAttachedToWindow()
+                || !(list.getParent() instanceof android.view.ViewGroup host)) {
             rebuild.run();
             return;
         }
-        SurfaceCapture old = new SurfaceCapture(view, visible.width(), visible.height(), canvas -> {
-            canvas.translate(-visible.left, -visible.top);
-            view.draw(canvas);
-        });
-        android.graphics.Rect from = new android.graphics.Rect(visible);
-        from.offset(view.getLeft(), view.getTop() + Math.round(view.getTranslationY()));
-        class Previous extends android.graphics.drawable.Drawable implements View.OnAttachStateChangeListener {
-            final MotionProgress motion = new MotionProgress(LOCAL_MS, OPEN_CLOSE, this::frame);
-            final android.graphics.Rect dst = new android.graphics.Rect();
-            final android.graphics.Rect region = new android.graphics.Rect();
-            void frame(float p) {
-                int cut = Math.round(visible.height() * p);
-                region.set(visible.left, visible.top,
-                        visible.right, visible.top + cut);
-                if (p >= 1) view.setClipBounds(null);
-                else view.setClipBounds(region);
-                dst.set(from);
-                dst.offset(0, -Math.round(rise * p));
-                invalidateSelf();
-            }
-            public void draw(android.graphics.Canvas canvas) {
-                int save = canvas.save();
-                int seam = from.top + Math.round(from.height() * motion.progress());
-                canvas.clipRect(from.left, seam, from.right, from.bottom);
-                old.draw(canvas, dst, 255);
-                canvas.restoreToCount(save);
-            }
-            public void setAlpha(int alpha) {}
-            public void setColorFilter(android.graphics.ColorFilter filter) {}
-            public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
-            public void onViewAttachedToWindow(View v) {}
-            public void onViewDetachedFromWindow(View v) { finish(); }
-            void finish() {
-                motion.stop();
-                parent.getOverlay().remove(this);
-                view.removeOnAttachStateChangeListener(this);
-                old.release();
-                if (swaps.remove(view) != null) {
-                    view.setClipBounds(null);
-                }
-            }
-        }
-        Previous previous = new Previous();
-        Runnable cancel = swaps.remove(view);
-        if (cancel != null) cancel.run();
+        ListMorph morph = new ListMorph(list, host, anchor, (ListMorph) list.getTag(R.id.list_reflow));
         rebuild.run();
-        previous.setBounds(0, 0, parent.getWidth(), parent.getHeight());
-        parent.getOverlay().add(previous);
-        view.addOnAttachStateChangeListener(previous);
-        swaps.put(view, previous::finish);
-        previous.motion.move(1, previous::finish);
+        list.setTag(R.id.list_reflow, morph);
+        morph.begin();
     }
-
-    private static final java.util.Map<View, Runnable> swaps = new java.util.WeakHashMap<>();
 
     static void attachPress(View view) { attachPress(view, .97f); }
 

@@ -32,7 +32,7 @@ final class HistoryPage {
 
     private final Library library;
     private final ShelfUi ui;
-    private final FrameLayout area;
+    private final PageMorph area;
     private final Face readingFace, cdFace, musicFace;
     private final TextView pageTitle;
     private final ImageButton change;
@@ -96,7 +96,7 @@ final class HistoryPage {
         header.addView(change, new LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)));
         root.addView(header);
         ui.spacer(root, 13);
-        area = new FrameLayout(ui.context);
+        area = new PageMorph(ui.context, true);
         area.setClipChildren(false);
         root.addView(area);
         mount(false);
@@ -112,6 +112,16 @@ final class HistoryPage {
                 finishChange();
             }
         });
+    }
+
+    private TrackLocator locator;
+    void bindLocator(FrameLayout host, TrackViewport viewport, int inset) {
+        locator = new TrackLocator(ui, music, host, viewport, musicFace.books, inset, null);
+        updateLocator();
+    }
+
+    private void updateLocator() {
+        if (locator != null) locator.refresh(true);
     }
 
     private void cycle() {
@@ -130,7 +140,6 @@ final class HistoryPage {
         if (changeMotion != null) changeMotion.stop();
         boolean returning = activeFace.getParent() == area;
         if (!returning) area.addView(activeFace, new FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP));
-        activeFace.bringToFront();
         activeFace.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
         if (outgoing != null) outgoing.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         pageTitle.setText(ModuleTabs.LABELS[module] + "记录");
@@ -143,32 +152,20 @@ final class HistoryPage {
             finishChange();
             return;
         }
-        int width = Math.max(1, area.getWidth());
-        if (!returning) activeFace.setTranslationX(width);
-        float target = activeFace.getTranslationX();
-        View[] pages = new View[area.getChildCount()];
-        float[] x = new float[pages.length];
-        for (int i = 0; i < pages.length; i++) {
-            pages[i] = area.getChildAt(i);
-            x[i] = pages[i].getTranslationX();
-        }
-        changeMotion = new MotionProgress(Transitions.LOCAL_MS, Transitions.OPEN_CLOSE, p -> {
-            for (int i = 0; i < pages.length; i++) {
-                View page = pages[i];
-                boolean incoming = page == activeFace;
-                page.setTranslationX(MotionGeometry.pageX(x[i], target, width, incoming, p));
-            }
-        });
+        area.prepare(activeFace, change, module == ModuleTabs.BOOKS ? ui.paper : face.palette().paper());
+        changeMotion = new MotionProgress(Transitions.ANCHORED_MENU_MS, Transitions.OPEN_CLOSE, area::frame);
         changeMotion.move(1, this::finishChange);
     }
 
     private void finishChange() {
         if (changeMotion != null) changeMotion.stop();
         changeMotion = null;
+        area.settle();
         for (int i = area.getChildCount() - 1; i >= 0; i--)
             if (area.getChildAt(i) != activeFace) area.removeViewAt(i);
         activeFace.setTranslationX(0);
         activeFace.setAlpha(1);
+        updateLocator();
     }
 
     private Face currentFace() {
@@ -216,6 +213,7 @@ final class HistoryPage {
                 .sorted(java.util.Comparator.comparingLong((MusicStore.Song song) -> daily.get(song.getKey())).reversed())
                 .toList();
         MusicPage.history(activity, ui, music, body, songs, daily);
+        updateLocator();
     }
 
     private void refreshListeningCovers() {

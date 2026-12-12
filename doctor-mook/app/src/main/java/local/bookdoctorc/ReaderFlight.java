@@ -8,8 +8,6 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RectF;
-import android.graphics.RenderNode;
-import android.os.Build;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -36,9 +34,7 @@ final class ReaderFlight extends FrameLayout {
     private final Camera camera = new Camera();
     private final Matrix perspective = new Matrix();
     private final boolean hinged;
-    private final Bitmap snapshot;
-    private final RenderNode card;
-    private final int cardWidth, cardHeight;
+    private ContentMorph shared;
     private View readerPage;
     private boolean landed;
 
@@ -54,30 +50,11 @@ final class ReaderFlight extends FrameLayout {
         sourceRadius = ui.dp(cover ? 3 : 10);
         hinged = cover;
         camera.setLocation(0, 0, -20f * getResources().getDisplayMetrics().density);
-        cardWidth = source == null ? 0 : source.getWidth();
-        cardHeight = source == null ? 0 : source.getHeight();
-        if (source == null) {
-            card = null;
-            snapshot = null;
-        } else if (Build.VERSION.SDK_INT >= 29 && source.isHardwareAccelerated()) {
-            card = new RenderNode("Book card");
-            card.setPosition(0, 0, cardWidth, cardHeight);
-            Canvas recording = card.beginRecording();
-            source.draw(recording);
-            card.endRecording();
-            snapshot = null;
-        } else {
-            card = null;
-            float scale = Math.min(1, 512f / Math.max(cardWidth, cardHeight));
-            snapshot = Bitmap.createBitmap(Math.max(1, Math.round(cardWidth * scale)),
-                    Math.max(1, Math.round(cardHeight * scale)), Bitmap.Config.ARGB_8888);
-            Canvas capture = new Canvas(snapshot);
-            capture.scale(scale, scale);
-            source.draw(capture);
-        }
         loading = ui.column();
         loading.setBackgroundColor(ui.paper);
         TextView title = ui.text(book.title(), 17, ui.ink, true);
+        loading.setTag(R.id.motion_heading, title);
+        if (!hinged && source != null) shared = new ContentMorph(source, loading);
         loading.addView(ReadingUi.header(ui, title, activity::closeReader));
         loading.addView(ui.divider());
         TextView status = ui.text("正在打开…", 15, ui.secondary, false);
@@ -121,11 +98,16 @@ final class ReaderFlight extends FrameLayout {
 
     void ready() {
         // The page is prepared inside the moving surface; never wait for a second entrance.
+        if (shared != null) {
+            shared.travelling(false);
+            shared = new ContentMorph(source, readerPage);
+        }
         removeView(loading);
         readerPage.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_AUTO);
     }
 
     private void frame(float fraction) {
+        if (shared != null) shared.travelling(fraction > 0 && fraction < 1);
         if (source != null) source.setAlpha(fraction == 0 ? sourceAlpha : 0);
         invalidate();
     }
@@ -151,7 +133,7 @@ final class ReaderFlight extends FrameLayout {
         if (fraction <= 0 || getWidth() <= 0) return;
         if (source == null) {
             int saved = canvas.save();
-            canvas.translate(getWidth() * (1 - fraction), 0);
+            canvas.scale(fraction, fraction, getWidth() * .5f, getHeight() * .5f);
             super.dispatchDraw(canvas);
             canvas.restoreToCount(saved);
             return;
@@ -167,41 +149,28 @@ final class ReaderFlight extends FrameLayout {
         outline.addRoundRect(bounds, radius, radius, Path.Direction.CW);
         int clip = canvas.save();
         canvas.clipPath(outline);
-        int page = canvas.save();
-        float fold = hinged ? 0 : origin.height() * (1 - fraction);
-        canvas.translate(bounds.centerX() - getWidth() * .5f, bounds.top + fold);
         canvas.drawColor(ui.paper);
-        super.dispatchDraw(canvas);
-        canvas.restoreToCount(page);
-        drawCard(canvas, fraction);
-        canvas.restoreToCount(clip);
-    }
-
-    private void drawCard(Canvas canvas, float fraction) {
-        int saved = canvas.save();
-        canvas.translate(bounds.left, bounds.top);
-        if (hinged) {
-            // The same front cover opens around the spine, exposing the page underneath.
-            canvas.clipRect(0, 0, bounds.width() * (1 - fraction), bounds.height());
+        if (shared != null) {
+            shared.draw(canvas, bounds, hostLocation, fraction);
+        } else {
+            // The page and hinged cover grow together around the same spine.
+            int page = canvas.save();
+            float scale = Math.min(bounds.width() / getWidth(), bounds.height() / getHeight());
+            canvas.translate(bounds.centerX() - getWidth() * scale / 2, bounds.top);
+            canvas.scale(scale, scale);
+            super.dispatchDraw(canvas);
+            canvas.restoreToCount(page);
+            canvas.translate(bounds.left, bounds.top);
             camera.save();
             camera.rotateY(-90f * fraction);
             camera.getMatrix(perspective);
             camera.restore();
             canvas.concat(perspective);
-            float scale = Math.max(bounds.width() / origin.width(), bounds.height() / origin.height());
-            canvas.scale(scale, scale);
-        } else {
-            canvas.clipRect(0, 0, bounds.width(), origin.height() * (1 - fraction));
-            canvas.translate((bounds.width() - origin.width()) * .5f, 0);
+            canvas.scale(bounds.width() / origin.width(), bounds.height() / origin.height());
+            canvas.translate(-visible.left, -visible.top);
+            source.draw(canvas);
         }
-        canvas.translate(-visible.left, -visible.top);
-        if (Build.VERSION.SDK_INT >= 29 && card != null && canvas.isHardwareAccelerated()) {
-            canvas.drawRenderNode(card);
-        } else if (snapshot != null) {
-            canvas.scale((float) cardWidth / snapshot.getWidth(), (float) cardHeight / snapshot.getHeight());
-            canvas.drawBitmap(snapshot, 0, 0, paint);
-        }
-        canvas.restoreToCount(saved);
+        canvas.restoreToCount(clip);
     }
 
     private static float mix(float start, float end, float fraction) {
@@ -226,7 +195,7 @@ final class ReaderFlight extends FrameLayout {
 
     void release() {
         motion.stop();
-        if (Build.VERSION.SDK_INT >= 29 && card != null) card.discardDisplayList();
+        if (shared != null) shared.travelling(false);
         if (source != null) source.setAlpha(sourceAlpha);
     }
 }

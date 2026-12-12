@@ -50,26 +50,34 @@ class ContinuousMotionTest {
         }
     }
 
-    @Test fun adjacentPagesNeverExposeWallOrOverlap() {
-        for (direction in listOf(-1,1)) for (step in 0..100) {
-            val p = step / 100f
-            val to = 721f * direction
-            val a = MotionGeometry.pageX(0f, to, 721, false, p)
-            val b = MotionGeometry.pageX(to, to, 721, true, p)
-            assertEquals(721 * direction, b - a)
+    @Test fun selectingAnEarlierLayerRetracesEveryPartlyOpenedSheet() {
+        for (step in 0..1000) {
+            val p = step / 1000f
+            assertEquals(0f, MotionGeometry.pageEnd(2, 1, p))
+            assertEquals(1f, MotionGeometry.pageEnd(1, 1, p))
+            assertEquals(p, MotionGeometry.pageEnd(0, 1, p))
+            assertEquals(MotionGeometry.mix(p, 0f, .45f), MotionGeometry.mix(0f, p, .55f), .00001f)
         }
     }
 
-    @Test fun retargetKeepsVisibleSlicesAndClearsAllSiblings() {
-        val width = 720
-        for (selected in listOf(-420f, 168f, 300f)) {
-            for (x in listOf(-420f, 168f, 300f)) {
-                assertEquals(x.toInt(), MotionGeometry.pageX(x, selected, width, x == selected, 0f))
-                val end = MotionGeometry.pageX(x, selected, width, x == selected, 1f)
-                assertEquals(if (x == selected) 0 else width, kotlin.math.abs(end))
-            }
+    @Test fun leadingIconAndSubtitleStayOutsideTheMovingHeading() {
+        for (step in 0..1000) {
+            val p = step / 1000f
+            val left = MotionGeometry.mix(180f, 64f, p)
+            val iconRight = MotionGeometry.mix(80f, 64f, p) + 76f * (1 - p)
+            val subtitleTop = MotionGeometry.mix(714f, 541f, p)
+            val titleBottom = MotionGeometry.mix(710f, 541f, p)
+            assertTrue(iconRight <= left + .001f)
+            assertTrue(subtitleTop + .001f >= titleBottom)
         }
-        assertTrue(MotionGeometry.travelTime(345, 32f, width) < MotionGeometry.travelTime(345, 719f, width))
+    }
+
+    @Test fun locateClampsAtEdgesAndCentersWithoutTheDockOrMiniPlayer() {
+        assertEquals(0, MotionGeometry.centeredScroll(0, 122, 1424, 400, 2000))
+        assertEquals(549, MotionGeometry.centeredScroll(1000, 122, 1424, 400, 2000))
+        assertEquals(2000, MotionGeometry.centeredScroll(2888, 122, 1424, 400, 2000))
+        assertEquals(0, MotionGeometry.centeredScroll(80, 122, 1424, 400, -80))
+        assertEquals(500, MotionGeometry.centeredScroll(500, 122, 100, 120, 600))
     }
 
     @Test fun measuredSelectionTracksIrregularSlotsInBothDirections() {
