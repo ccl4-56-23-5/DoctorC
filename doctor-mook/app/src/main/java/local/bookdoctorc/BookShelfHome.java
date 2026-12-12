@@ -46,6 +46,7 @@ final class BookShelfHome {
                 .orElse(boxes.isEmpty() ? null : boxes.get(0));
         list = activity.settings().getBoolean("home_book_list", false);
         DesignHome.header(activity, ui, colors, root, "我的书架", true, "搜索图书", activity::searchHomeBooks);
+        ui.sharedResourcesToggle(root, lan, LanShare.Resources.BOOKS);
 
         boolean wide = TabletLayout.wide(ui);
         FrameLayout hero = DesignHome.hero(ui, R.drawable.mook_books_hero, wide ? 166 : 200, .66f, 0xe4132033, 20);

@@ -1,10 +1,14 @@
 package local.bookdoctorc;
 
+import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
+import android.provider.Settings;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.view.Gravity;
@@ -23,7 +27,7 @@ final class LanSettings {
     private final Runnable observer = this::render;
     private final Runnable ticker = this::tickCountdown;
     private final LinearLayout devices, warningBox, codeCard;
-    private final TextView statusTitle, statusSub, warningText, codeValue, codeTimer, generate;
+    private final TextView statusTitle, statusSub, warningText, codeValue, codeTimer, generate, batterySettings;
     private final View statusDot;
     private final Switch enabled;
     private boolean updating, joining, closed;
@@ -71,16 +75,14 @@ final class LanSettings {
 
         ui.spacer(view, 12);
 
-        // 2. Display & export permissions card
-        LinearLayout permCard = sectionCard(view, "共享与显示");
-        permCard.addView(switchRow("显示共享资源", "在书架、音乐库与搜索中展示已绑定设备资源",
-                share.visible(), share::setVisible));
-        addRowDivider(permCard);
+        LinearLayout permCard = sectionCard(view, "共享权限");
         permCard.addView(switchRow("共享本机小说", "允许已绑定设备在线阅读本机已导入图书",
                 share.shareBooks(), value -> share.setExport(false, value)));
         addRowDivider(permCard);
         permCard.addView(switchRow("共享本机音乐", "允许已绑定设备串流播放本机音乐曲目",
                 share.shareMusic(), value -> share.setExport(true, value)));
+        batterySettings = ui.action("锁屏共享的系统设置", this::openBatterySettings);
+        permCard.addView(batterySettings, new LinearLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP));
 
         ui.spacer(view, 12);
 
@@ -125,8 +127,7 @@ final class LanSettings {
     private LinearLayout sectionCard(LinearLayout parent, String title) {
         LinearLayout card = ui.column();
         card.setPadding(ui.dp(15), ui.dp(13), ui.dp(15), ui.dp(13));
-        card.setBackground(ui.cardSurface(20));
-        card.setElevation(ui.dark ? 0 : ui.dp(2));
+        ui.settingsCardSurface(parent, card);
         if (!title.isEmpty()) {
             TextView heading = ui.text(title, 12, ui.accent, true);
             heading.setLetterSpacing(.08f);
@@ -186,9 +187,12 @@ final class LanSettings {
                 : (share.enabled() && permitted ? 0xfff59e0b : ui.secondary);
         statusDot.setBackground(ui.rounded(dotColor, 9));
         statusTitle.setText(running ? "本机 · " + share.ownName() : "启用局域网共享");
-        statusSub.setText(running ? "正在同一局域网内广播并等待连接"
+        int clients = share.playbackClients();
+        statusSub.setText(clients > 0 ? "正在向" + clients + "台设备共享音频 · 后台驻留中"
+                : running ? "正在同一局域网内广播并等待连接"
                 : share.enabled() && permitted ? "正在启动安全通道与局域网发现…"
                 : "开启后可在同一 Wi-Fi 或热点下互访小说与音乐");
+        batterySettings.setVisibility(share.shareMusic() ? View.VISIBLE : View.GONE);
 
         warningBox.setVisibility(warn == null ? View.GONE : View.VISIBLE);
         if (warn != null) warningText.setText(warn);
@@ -294,6 +298,19 @@ final class LanSettings {
                 row.setOnClickListener(v -> pair(endpoint));
                 nearbyCard.addView(row);
             }
+        }
+    }
+
+    private void openBatterySettings() {
+        PowerManager power = activity.getSystemService(PowerManager.class);
+        String app = activity.getPackageName();
+        Intent intent = power != null && !power.isIgnoringBatteryOptimizations(app)
+                ? new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.fromParts("package", app, null))
+                : new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
+        try {
+            activity.startActivity(intent);
+        } catch (android.content.ActivityNotFoundException unavailable) {
+            activity.toast("请在系统的应用电池设置中允许后台使用");
         }
     }
 

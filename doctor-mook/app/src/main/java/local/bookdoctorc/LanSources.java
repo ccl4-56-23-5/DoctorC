@@ -3,7 +3,11 @@ package local.bookdoctorc;
 import android.content.Context;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
+import android.os.Build;
 import android.os.SystemClock;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.FileInputStream;
@@ -41,13 +45,14 @@ final class LanSources implements AutoCloseable {
         }
     }
 
-    private record Local(Entry entry, Uri uri, Library.Book book) {}
+    private record Local(Entry entry, Uri uri, Library.Book book, MusicStore.Song song) {}
     private record Cached(ReaderDocument document, long opened) {}
 
     private final Context app;
     private final LanShare sharing;
     private final Library library;
     private final SourceFiles files;
+    private final MusicMetadataStore musicMetadata;
     private final Map<String, Cached> documents = new LinkedHashMap<>(4, .75f, true);
     private Map<String, Local> indexed = Map.of();
     private long indexedAt = -INDEX_AGE;
@@ -57,6 +62,7 @@ final class LanSources implements AutoCloseable {
         this.sharing = sharing;
         library = Library.get(app);
         files = new SourceFiles(app);
+        musicMetadata = MusicMetadataStore.get(app);
     }
 
     synchronized void invalidate() { indexedAt = -INDEX_AGE; }
@@ -81,7 +87,7 @@ final class LanSources implements AutoCloseable {
                 String id = LanWire.id("book:" + book.uri());
                 Entry item = new Entry(id, false, shortLabel(book.name()), shortLabel(book.title()),
                         shortLabel(book.author()), "", "", book.epub(), -1, 0, 0);
-                result.putIfAbsent(id, new Local(item, book.uri(), book));
+                result.putIfAbsent(id, new Local(item, book.uri(), book, null));
             }
         }
         if (sharing.shareMusic()) {
@@ -92,7 +98,7 @@ final class LanSources implements AutoCloseable {
                 Entry item = new Entry(id, true, shortLabel(song.getName()), shortLabel(song.getDisplayName()), "",
                         shortLabel(song.getFolder()), LanWire.id(song.getFolderId()), false, song.getBytes(),
                         song.getModified(), song.getAdded());
-                result.putIfAbsent(id, new Local(item, song.getUri(), null));
+                result.putIfAbsent(id, new Local(item, song.getUri(), null, song));
             }
         }
         indexed = result;
@@ -114,13 +120,28 @@ final class LanSources implements AutoCloseable {
         return local;
     }
 
-    void audio(String id, long offset, long wanted, DataOutputStream out, java.util.function.BooleanSupplier trusted) throws IOException {
+    byte[] musicMetadata(String id, boolean detailed) throws IOException {
+        MusicStore.Song song = source(id, true).song();
+        var info = MusicMetadata.INSTANCE.read(app, song, musicMetadata);
+        return LanMusicMetadata.encode(info, detailed);
+    }
+
+    void requireAudio(String id) throws IOException {
+        source(id, true);
+    }
+
+    void audio(String id, long offset, long wanted, String expected, DataOutputStream out,
+               java.util.function.BooleanSupplier trusted, Runnable keepAwake) throws IOException {
         if (offset < 0 || wanted < -1) throw new LanWire.RemoteError(LanWire.BAD_RANGE);
         Local local = source(id, true);
+        keepAwake.run();
         ParcelFileDescriptor descriptor = files.descriptor(local.uri());
         try (FileInputStream in = new ParcelFileDescriptor.AutoCloseInputStream(descriptor)) {
             long size = descriptor.getStatSize();
             if (size < 0 && local.entry().bytes() > 0) size = local.entry().bytes();
+            String revision = expected == null ? null : audioRevision(descriptor);
+            if (expected != null && !expected.isEmpty() && !expected.equals(revision))
+                throw new LanWire.RemoteError(LanWire.CHANGED);
             if (size >= 0 && offset > size) throw new LanWire.RemoteError(LanWire.BAD_RANGE);
             if (offset > 0) {
                 try {
@@ -138,16 +159,35 @@ final class LanSources implements AutoCloseable {
             long length = size < 0 ? wanted : wanted < 0 ? size - offset : Math.min(wanted, size - offset);
             out.writeByte(LanWire.OK);
             out.writeLong(length);
+            if (revision != null) out.writeUTF(revision);
             out.flush();
             byte[] buffer = new byte[32 * 1024];
             long remaining = length;
+            long renewAt = SystemClock.elapsedRealtime() + 5_000;
             while (remaining != 0 && sharing.shareMusic() && trusted.getAsBoolean()) {
                 int read = in.read(buffer, 0, remaining < 0 ? buffer.length : (int) Math.min(buffer.length, remaining));
                 if (read < 0) return;
                 out.write(buffer, 0, read);
+                long now = SystemClock.elapsedRealtime();
+                if (now >= renewAt) {
+                    keepAwake.run();
+                    renewAt = now + 5_000;
+                }
                 if (remaining > 0) remaining -= read;
             }
             out.flush();
+        }
+    }
+
+    private static String audioRevision(ParcelFileDescriptor descriptor) {
+        try {
+            var stat = Os.fstat(descriptor.getFileDescriptor());
+            if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_ino == 0) return "";
+            String exactTimes = Build.VERSION.SDK_INT >= 27 ? ":" + stat.st_mtim.tv_nsec + ":" + stat.st_ctim.tv_nsec : "";
+            return LanWire.id(stat.st_dev + ":" + stat.st_ino + ":" + stat.st_size + ":" + stat.st_mtime
+                    + ":" + stat.st_ctime + exactTimes);
+        } catch (ErrnoException unavailable) {
+            return "";
         }
     }
 

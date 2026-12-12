@@ -17,6 +17,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.function.IntConsumer;
 import javax.net.ssl.SSLServerSocket;
 import javax.net.ssl.SSLSocket;
 
@@ -25,20 +26,24 @@ final class LanHost implements AutoCloseable {
     private final LanShare sharing;
     private final LanIdentity identity;
     private final LanSources sources;
+    private final LanPlaybackResidency playback;
     private final SSLServerSocket listener;
     private final Set<Socket> sockets = ConcurrentHashMap.newKeySet();
     private final ThreadPoolExecutor requests = new ThreadPoolExecutor(0, 16, 25, TimeUnit.SECONDS,
             new java.util.concurrent.SynchronousQueue<>());
 
-    LanHost(Context app, LanShare sharing) throws IOException, GeneralSecurityException {
+    LanHost(Context app, LanShare sharing, IntConsumer playbackChanged) throws IOException, GeneralSecurityException {
         this.app = app;
         this.sharing = sharing;
         identity = sharing.identity();
         sources = new LanSources(app, sharing);
+        playback = new LanPlaybackResidency(app, sharing, playbackChanged);
         listener = identity.listen();
     }
 
     int port() { return listener.getLocalPort(); }
+
+    void sharingChanged() { playback.refresh(); }
 
     void start() {
         new Thread(this::accept, "mook-lan-listener").start();
@@ -142,11 +147,27 @@ final class LanHost implements AutoCloseable {
         }
         String item = in.readUTF();
         if (!LanWire.isId(item)) throw new LanWire.RemoteError(LanWire.MISSING);
-        if (mode == LanWire.AUDIO) {
+        if (mode == LanWire.AUDIO || mode == LanWire.AUDIO_CHECKED) {
             long offset = in.readLong();
             long length = in.readLong();
+            String expected = mode == LanWire.AUDIO_CHECKED ? in.readUTF() : null;
+            if (expected != null && !expected.isEmpty() && !LanWire.isId(expected))
+                throw new LanWire.RemoteError(LanWire.CHANGED);
             if (!sharing.trusted(peer)) throw new LanWire.RemoteError(LanWire.AUTH);
-            streamAudio(item, offset, length, peer, out);
+            streamAudio(item, offset, length, expected, peer, out);
+        } else if (mode == LanWire.MUSIC_METADATA) {
+            byte[] metadata = sources.musicMetadata(item, in.readBoolean());
+            if (!sharing.shareMusic()) throw new LanWire.RemoteError(LanWire.MISSING);
+            if (!sharing.trusted(peer)) throw new LanWire.RemoteError(LanWire.AUTH);
+            out.writeByte(LanWire.OK);
+            LanWire.bytes(out, metadata, LanMusicMetadata.FRAME_LIMIT);
+        } else if (mode == LanWire.MUSIC_PLAYBACK) {
+            long session = in.readLong();
+            boolean active = in.readBoolean();
+            if (active) sources.requireAudio(item);
+            if (!sharing.trusted(peer)) throw new LanWire.RemoteError(LanWire.AUTH);
+            playback.receive(peer, session, active);
+            out.writeByte(LanWire.OK);
         } else if (mode == LanWire.BOOK_INDEX) {
             sources.bookIndex(item, out);
         } else if (mode == LanWire.BOOK_PAGE) {
@@ -166,20 +187,23 @@ final class LanHost implements AutoCloseable {
         }
     }
 
-    private void streamAudio(String item, long offset, long length, LanShare.Peer peer,
+    private void streamAudio(String item, long offset, long length, String expected, LanShare.Peer peer,
                              DataOutputStream out) throws IOException {
         PowerManager power = app.getSystemService(PowerManager.class);
         PowerManager.WakeLock wake = power == null ? null : power.newWakeLock(
                 PowerManager.PARTIAL_WAKE_LOCK, "MookDoctorC:lanAudio");
+        if (wake != null) wake.setReferenceCounted(false);
         try {
-            if (wake != null) wake.acquire(TimeUnit.HOURS.toMillis(2));
-            sources.audio(item, offset, length, out, () -> sharing.trusted(peer));
+            sources.audio(item, offset, length, expected, out, () -> sharing.trusted(peer), () -> {
+                if (wake != null) wake.acquire(20_000);
+            });
         } finally {
             if (wake != null && wake.isHeld()) wake.release();
         }
     }
 
     @Override public void close() {
+        playback.close();
         try { listener.close(); }
         catch (IOException ignored) { }
         sockets.forEach(LanHost::closeSocket);

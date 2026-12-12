@@ -16,7 +16,8 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import java.io.File
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import java.util.concurrent.Executors
 import java.time.Instant
 import java.time.ZoneId
@@ -36,18 +37,26 @@ internal class MusicPlayback private constructor(context: Context) {
         else Random.nextLong().also { prefs.edit().putLong("browse_seed", it).apply() }
     private val db = Library.get(app)
     private val lan = LanShare.get(app)
+    private val sharePlayback = LanPlaybackSession(lan) { uri, error ->
+        if (current?.uri == uri) {
+            pause()
+            problem = error.message
+            changed()
+        }
+    }
     private val main = Handler(Looper.getMainLooper())
     private val scanWork = Executors.newSingleThreadExecutor()
     private val statsWork = Executors.newSingleThreadExecutor()
     private val metadataWork = Executors.newFixedThreadPool(2)
     private val playlistWork = Executors.newSingleThreadExecutor()
-    private val metadataDisk = MusicMetadataStore(File(app.filesDir, "music-metadata"))
+    private val metadataDisk = MusicMetadataStore.get(app)
     private val queue = MusicQueue()
     private val observers = LinkedHashSet<Runnable>()
     private val pending = HashSet<MusicStore.Revision>()
     private val pendingPreviews = HashSet<MusicStore.Revision>()
     private val pendingArtwork = HashSet<MusicStore.Revision>()
     private val artworkUnavailable = LruCache<MusicStore.Revision, Boolean>(256)
+    private val sharedMetadataRetry = LruCache<MusicStore.Revision, Long>(256)
     private val previews = object : LruCache<MusicStore.Revision, MusicMetadata.Preview>(24 * 1024 * 1024) {
         override fun sizeOf(key: MusicStore.Revision, value: MusicMetadata.Preview): Int =
             512 + (value.thumbnail?.allocationByteCount ?: 0) + 2 * (value.title.length + value.artist.length)
@@ -78,6 +87,10 @@ internal class MusicPlayback private constructor(context: Context) {
     private var restoredInitial = false
     private var restoreIndexedSongs = true
     private val tick = Runnable { pulse() }
+    private val retryShared = Runnable { retrySharedPlayback() }
+    private val expireSharedRecovery = Runnable { finishSharedRecovery() }
+    private var recoveryExpires = 0L
+    private var recoveryAttempts = 0
     private var engine: ExoPlayer? = null
     private var localTracks: List<MusicStore.Song> = emptyList()
     private var sharedTracks: List<MusicStore.Song> = emptyList()
@@ -114,8 +127,11 @@ internal class MusicPlayback private constructor(context: Context) {
     val tree: Uri? get() = source
     val isActive: Boolean get() = prefs.getBoolean("active", false)
     val playing: Boolean get() = engine?.isPlaying == true
-    val wantsPlayback: Boolean get() = engine?.let { it.playWhenReady && it.playbackState != Player.STATE_ENDED && it.playbackState != Player.STATE_IDLE } == true
-    val busy: Boolean get() = engine?.playbackState == Player.STATE_BUFFERING
+    val wantsPlayback: Boolean get() = engine?.let {
+        it.playWhenReady && it.playbackState != Player.STATE_ENDED &&
+            (it.playbackState != Player.STATE_IDLE || recoveryExpires != 0L)
+    } == true
+    val busy: Boolean get() = engine?.playbackState == Player.STATE_BUFFERING || recoveryExpires != 0L
     val duration: Long get() = engine?.duration?.takeIf { it > 0 } ?: current?.let { cachedPreview(it)?.duration } ?: 0
     val position: Long get() = engine?.currentPosition ?: current?.let { stats[it.key]?.position ?: it.position } ?: 0
     val cover: Bitmap? get() = current?.let { cachedArtwork(it) ?: cachedPreview(it)?.thumbnail }
@@ -151,7 +167,33 @@ internal class MusicPlayback private constructor(context: Context) {
         refresh(true)
     }
 
+    private var moving = false
+
+    fun beginMove(): Boolean {
+        if (moving) return false
+        moving = true
+        scan?.cancel()
+        scan = null
+        pause()
+        current = null
+        pendingStart = null
+        engine?.release()
+        engine = null
+        return true
+    }
+
+    fun finishMove() {
+        moving = false
+        previous.clear()
+        stats.clear()
+        initialSongs = emptyList()
+        restoredInitial = false
+        restoreIndexedSongs = true
+        refresh(true)
+    }
+
     fun refresh(force: Boolean = false) {
+        if (moving) return
         if (scan != null && !force) return
         scan?.cancel()
         val signal = CancellationSignal()
@@ -232,12 +274,20 @@ internal class MusicPlayback private constructor(context: Context) {
     }
 
     private fun sharedChanged() {
+        val playing = current
+        if (playing != null && LanShare.remote(playing.uri) && wantsPlayback && !lan.audioAllowed(playing.uri)) {
+            pause()
+            problem = "局域网共享已关闭，或设备已解除绑定"
+            changed()
+        }
         val shared = lan.songs()
         if (shared.map { it.revision } == sharedTracks.map { it.revision }) return
+        sharedMetadataRetry.evictAll()
         sharedTracks = shared
         tracks = localTracks + sharedTracks
         rebuildLists()
-        if (current == null) current = find(prefs.getString("last", null))
+        val key = current?.key ?: prefs.getString("last", null)
+        find(key)?.let { current = it }
         current?.let(::request)
         changed()
     }
@@ -289,7 +339,7 @@ internal class MusicPlayback private constructor(context: Context) {
     fun cachedArtwork(song: MusicStore.Song): Bitmap? = artwork.get(song.revision) ?: cached(song)?.art
 
     fun preparePlaylistPreviews(songs: List<MusicStore.Song>, ready: () -> Unit) {
-        val missing = songs.asSequence().take(16).filter { !LanShare.remote(it.uri) && cachedPreview(it) == null }.toList()
+        val missing = songs.asSequence().take(16).filter { cachedPreview(it) == null }.toList()
         if (missing.isEmpty()) {
             ready()
             return
@@ -308,29 +358,31 @@ internal class MusicPlayback private constructor(context: Context) {
     }
 
     fun requestPreview(song: MusicStore.Song) {
-        if (LanShare.remote(song.uri)) {
-            if (cachedPreview(song) == null) request(song)
-            return
-        }
         val key = song.revision
-        if (cachedPreview(song) != null || key in pending || pendingPreviews.size >= 18 || !pendingPreviews.add(key)) return
+        if (cachedPreview(song) != null || sharedMetadataUnavailable(song) || key in pending ||
+            pendingPreviews.size >= 18 || !pendingPreviews.add(key)) return
+        val shared = LanShare.remote(song.uri)
         metadataWork.execute {
             val saved = runCatching { metadataDisk.readPreview(song) }.getOrNull()
-            val extracted = if (saved == null) runCatching { MusicMetadata.read(app, song, metadataDisk) }.getOrNull() else null
-            val preview = saved ?: extracted?.preview ?:
-                MusicMetadata.Preview(song.displayName, song.folder.substringAfterLast('/'), 0, null)
+            val extracted = if (saved != null) null else runCatching {
+                if (shared) lan.musicMetadata(song.uri, false) else MusicMetadata.read(app, song, metadataDisk)
+            }.getOrNull()
+            val preview = saved ?: extracted?.preview ?: if (shared) null else fallbackMetadata(song).preview
             main.post {
-                previews.put(key, preview)
                 pendingPreviews.remove(key)
-                if (extracted != null && current?.revision == key) rememberInfo(key, extracted)
-                if (current?.revision == key) request(song)
+                if (preview != null) previews.put(key, preview) else delaySharedMetadata(key)
+                if (!shared && extracted != null && current?.revision == key) rememberInfo(key, extracted)
+                if (preview != null && current?.revision == key) request(song)
                 changed()
             }
         }
     }
 
     fun requestArtwork(song: MusicStore.Song) {
-        if (LanShare.remote(song.uri)) return
+        if (LanShare.remote(song.uri)) {
+            if (cachedArtwork(song) == null) request(song)
+            return
+        }
         val key = song.revision
         if (cachedArtwork(song) != null || key in pending || artworkUnavailable.get(key) != null ||
             pendingArtwork.size >= 8 || !pendingArtwork.add(key)) return
@@ -351,24 +403,39 @@ internal class MusicPlayback private constructor(context: Context) {
             selectedKey = key
             selectedInfo = info.get(key)
         }
-        if (cached(song) != null || key in pendingPreviews || !pending.add(key)) return
-        if (LanShare.remote(song.uri)) {
-            rememberInfo(key, MusicMetadata.Info(song.displayName, song.folder, null, 0, emptyList()))
-            pending.remove(key)
-            main.post(::changed)
-            return
-        }
+        val shared = LanShare.remote(song.uri)
+        val previous = cached(song)
+        if ((previous != null && (!shared || previous.lyricsComplete)) || sharedMetadataUnavailable(song) ||
+            key in pendingPreviews || !pending.add(key)) return
         metadataWork.execute {
-            val data = runCatching { MusicMetadata.read(app, song, metadataDisk) }.getOrElse {
-                MusicMetadata.Info(song.displayName, song.folder.substringAfterLast('/'), null, 0, emptyList())
-            }
+            val data = runCatching { readFullMetadata(song, shared) }.getOrNull()
             main.post {
-                rememberInfo(key, data)
                 pending.remove(key)
+                if (data != null) rememberInfo(key, data)
+                else if (!shared) rememberInfo(key, fallbackMetadata(song))
+                if (shared && data?.lyricsComplete != true) delaySharedMetadata(key)
                 changed()
             }
         }
     }
+
+    fun sharedMetadataUnavailable(song: MusicStore.Song): Boolean = LanShare.remote(song.uri) &&
+        (!lan.online(song.uri.host.orEmpty()) || (sharedMetadataRetry.get(song.revision) ?: 0) > SystemClock.elapsedRealtime())
+
+    private fun delaySharedMetadata(key: MusicStore.Revision) {
+        sharedMetadataRetry.put(key, SystemClock.elapsedRealtime() + 5_000)
+    }
+
+    private fun readFullMetadata(song: MusicStore.Song, shared: Boolean): MusicMetadata.Info {
+        if (!shared) return MusicMetadata.read(app, song, metadataDisk)
+        metadataDisk.read(song)?.takeIf { it.lyricsComplete }?.let { return it }
+        return lan.musicMetadata(song.uri, true).also { data ->
+            if (data.lyricsComplete) runCatching { metadataDisk.write(song, data) }
+        }
+    }
+
+    private fun fallbackMetadata(song: MusicStore.Song) =
+        MusicMetadata.Info(song.displayName, song.folder.substringAfterLast('/'), null, 0, emptyList())
 
     private fun rememberInfo(key: MusicStore.Revision, data: MusicMetadata.Info) {
         if (current?.revision == key) {
@@ -381,7 +448,15 @@ internal class MusicPlayback private constructor(context: Context) {
     }
 
     private fun buildPlayer(): ExoPlayer = ExoPlayer.Builder(app)
-        .setMediaSourceFactory(DefaultMediaSourceFactory(LanAudioDataSource.factory(app)))
+        .setMediaSourceFactory(DefaultMediaSourceFactory(LanAudioDataSource.factory(app, sharePlayback::active))
+            .setLoadErrorHandlingPolicy(object : DefaultLoadErrorHandlingPolicy() {
+                override fun getRetryDelayMsFor(info: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+                    val uri = info.loadEventInfo.uri
+                    if (LanShare.remote(uri) && (!sharePlayback.active(uri) || !LanWire.retryAudio(info.exception)))
+                        return C.TIME_UNSET
+                    return super.getRetryDelayMsFor(info)
+                }
+            }))
         .build().apply {
         val player = this
         setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
@@ -389,6 +464,12 @@ internal class MusicPlayback private constructor(context: Context) {
         setHandleAudioBecomingNoisy(true)
         setWakeMode(C.WAKE_MODE_LOCAL)
         addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                val streaming = isActive && isSelectedMedia(player) && wantsPlayback &&
+                    player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
+                sharePlayback.update(current?.uri?.takeIf { streaming && LanShare.remote(it) })
+            }
+
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
                     current?.let {
@@ -412,6 +493,7 @@ internal class MusicPlayback private constructor(context: Context) {
             override fun onPlaybackStateChanged(state: Int) {
                 if (state != player.playbackState || !isSelectedMedia(player)) return
                 if (state == Player.STATE_READY) {
+                    clearSharedRecovery()
                     val saved = pendingStart
                     pendingStart = null
                     if (saved != null && player.isCurrentMediaItemSeekable) {
@@ -426,19 +508,77 @@ internal class MusicPlayback private constructor(context: Context) {
                 changed()
             }
 
-            override fun onPlayWhenReadyChanged(value: Boolean, reason: Int) { changed() }
+            override fun onPlayWhenReadyChanged(value: Boolean, reason: Int) {
+                if (!value) clearSharedRecovery()
+                changed()
+            }
             override fun onPlayerError(error: PlaybackException) {
-                problem = if (current?.let { LanShare.remote(it.uri) } == true)
-                    "无法播放共享曲目，请确认源设备在线且仍在共享"
-                else "无法播放这首曲目"
+                val song = current
+                val shared = song != null && LanShare.remote(song.uri)
+                if (shared && isActive && isSelectedMedia(player) && player.playWhenReady &&
+                    player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
+                    lan.audioAllowed(song.uri) && LanWire.retryAudio(error)) {
+                    val now = SystemClock.elapsedRealtime()
+                    if (recoveryExpires == 0L) {
+                        recoveryExpires = now + 60_000
+                        main.postDelayed(expireSharedRecovery, 60_000)
+                        android.util.Log.i("MookLan", "Shared player temporarily disconnected: ${error.errorCode}")
+                    }
+                    if (now < recoveryExpires) {
+                        recoveryAttempts++
+                        problem = "正在重新连接共享设备…"
+                        main.removeCallbacks(retryShared)
+                        main.postDelayed(retryShared, minOf(1_000L * recoveryAttempts, 5_000, recoveryExpires - now))
+                        changed()
+                        return
+                    }
+                }
+                clearSharedRecovery()
+                problem = if (shared) LanWire.remoteError(error)?.message ?: "共享连接中断，请确认发送设备在线"
+                    else "无法播放这首曲目"
                 changed()
             }
         })
     }
 
+    private fun retrySharedPlayback() {
+        val player = engine
+        val song = current
+        if (recoveryExpires > SystemClock.elapsedRealtime() && player != null && song != null &&
+            isActive && isSelectedMedia(player) && player.playWhenReady &&
+            player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE && lan.audioAllowed(song.uri)) {
+            player.prepare()
+        } else {
+            finishSharedRecovery()
+            return
+        }
+        changed()
+    }
+
+    private fun finishSharedRecovery() {
+        if (recoveryExpires == 0L) return
+        clearSharedRecovery()
+        sharePlayback.update(null)
+        save()
+        engine?.pause()
+        engine?.stop()
+        problem = "共享连接中断，请确认发送设备在线"
+        changed()
+    }
+
+    private fun clearSharedRecovery() {
+        if (recoveryExpires == 0L) return
+        recoveryExpires = 0L
+        recoveryAttempts = 0
+        main.removeCallbacks(retryShared)
+        main.removeCallbacks(expireSharedRecovery)
+        problem = null
+    }
+
     private fun pulse() {
         if (!playing) return
         if (android.os.SystemClock.elapsedRealtime() - statsAt > 5_000) save()
+        current?.takeIf { LanShare.remote(it.uri) }?.let(::request)
         changed()
         main.postDelayed(tick, 250)
     }
@@ -453,11 +593,14 @@ internal class MusicPlayback private constructor(context: Context) {
         current?.let { player.currentMediaItem?.mediaId == it.key } == true
 
     private fun select(song: MusicStore.Song, resume: Boolean, push: Boolean) {
+        if (moving) return
         activate()
         val player = engine ?: buildPlayer().also { engine = it }
         val old = current
         if (old?.key != song.key && push && old != null) previous.addLast(old.key)
         save()
+        clearSharedRecovery()
+        sharePlayback.update(null)
         player.pause()
         pendingStart = null
         current = song
@@ -486,11 +629,18 @@ internal class MusicPlayback private constructor(context: Context) {
         changed()
     }
 
-    fun pause() { engine?.pause(); save() }
+    fun pause() {
+        clearSharedRecovery()
+        sharePlayback.update(null)
+        engine?.pause()
+        save()
+        changed()
+    }
     fun resume() {
+        if (moving) return
         val song = current ?: return
-        if (LanShare.remote(song.uri) && !lan.online(song.uri.host.orEmpty())) {
-            problem = "共享设备已离线"
+        if (LanShare.remote(song.uri) && !lan.audioAllowed(song.uri)) {
+            problem = "局域网共享已关闭，或设备已解除绑定"
             changed()
             return
         }
@@ -507,6 +657,7 @@ internal class MusicPlayback private constructor(context: Context) {
 
     fun toggle() { if (wantsPlayback) pause() else resume() }
     fun seekTo(position: Long) {
+        if (moving) return
         val song = current ?: return
         if (engine == null) select(song, resume = false, push = false)
         pendingStart = null

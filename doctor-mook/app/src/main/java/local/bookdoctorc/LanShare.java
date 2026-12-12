@@ -43,12 +43,27 @@ final class LanShare {
     static final String PERMISSION = Manifest.permission.ACCESS_LOCAL_NETWORK;
     static final long CODE_DURATION = 120_000;
 
-    record Endpoint(String instance, String id, String name, List<InetSocketAddress> addresses) {}
+    record Endpoint(String instance, String id, String name, List<InetSocketAddress> addresses,
+                    boolean playbackUpdates, boolean checkedAudio) {}
     record Peer(String id, String name, byte[] token) {}
     record Target(String peer, String id) {}
     record Code(String value, long expires) {}
     private record Catalog(Endpoint endpoint, List<LanSources.Entry> entries) {}
+    private record RecentAudio(Peer peer, Endpoint endpoint, LanDiscovery.DirectLink link, long expires) {}
+    enum Resources {
+        BOOKS("visible_books", false), MUSIC("visible_music", true);
+
+        final String visibilityKey;
+        final boolean songs;
+
+        Resources(String visibilityKey, boolean songs) {
+            this.visibilityKey = visibilityKey;
+            this.songs = songs;
+        }
+    }
     private static final int PAIR_TRIES = 6, MAX_PEERS = 32;
+    private static final long AUDIO_ROUTE_LIFETIME_MS = 90_000;
+    private static final int AUDIO_DIAL_MS = 3_000, CONTROL_READ_MS = 3_500, AUDIO_READ_MS = 9_000;
     private static LanShare instance;
 
     static synchronized LanShare get(Context context) {
@@ -64,6 +79,7 @@ final class LanShare {
     private final Map<String, Endpoint> nearby = new ConcurrentHashMap<>();
     private final Map<String, Peer> peers = new ConcurrentHashMap<>();
     private final Map<String, Catalog> catalogs = new ConcurrentHashMap<>();
+    private final Map<String, RecentAudio> audioRoutes = new ConcurrentHashMap<>();
     private final Set<String> loading = new HashSet<>();
     private final SecureRandom random = new SecureRandom();
     private final Runnable poll = this::poll;
@@ -73,6 +89,7 @@ final class LanShare {
     private volatile String warning;
     private Code code;
     private int failedCodes;
+    private int playbackClients;
 
     private LanShare(Context app) {
         this.app = app;
@@ -98,9 +115,12 @@ final class LanShare {
 
     boolean enabled() { return options.getBoolean("enabled", false); }
     boolean running() { return running; }
-    boolean visible() { return options.getBoolean("visible", true); }
+    boolean visible(Resources resources) {
+        return options.getBoolean(resources.visibilityKey, options.getBoolean("visible", true));
+    }
     boolean shareMusic() { return options.getBoolean("music", false); }
     boolean shareBooks() { return options.getBoolean("books", false); }
+    int playbackClients() { return playbackClients; }
     String warning() { return warning; }
     String deviceId() { return identity == null ? "" : identity.id; }
 
@@ -152,10 +172,16 @@ final class LanShare {
         }
     }
 
-    void setVisible(boolean value) {
-        options.edit().putBoolean("visible", value).apply();
+    void setVisible(Resources resources, boolean value) {
+        if (visible(resources) == value) return;
+        options.edit().putBoolean(resources.visibilityKey, value).apply();
         changed();
-        if (value) refresh();
+    }
+
+    void setPlaybackClients(int count) {
+        if (playbackClients == count) return;
+        playbackClients = count;
+        changed();
     }
 
     void setExport(boolean songs, boolean value) {
@@ -171,14 +197,16 @@ final class LanShare {
         changed();
     }
 
-    void stopped(String reason) {
+    synchronized void stopped(String reason) {
         running = false;
+        playbackClients = 0;
         warning = reason;
         synchronized (this) { code = null; }
         main.removeCallbacks(poll);
         main.removeCallbacks(expire);
         nearby.clear();
         catalogs.clear();
+        audioRoutes.clear();
         loading.clear();
         changed();
     }
@@ -255,6 +283,11 @@ final class LanShare {
 
     boolean online(String id) { return nearby.containsKey(id); }
 
+    boolean audioAllowed(Uri uri) {
+        String id = uri == null ? null : uri.getHost();
+        return running && id != null && peers.containsKey(id);
+    }
+
     List<Endpoint> invitations() {
         return nearby.values().stream().filter(endpoint -> !peers.containsKey(endpoint.id()))
                 .sorted(Comparator.comparing(Endpoint::name).thenComparing(Endpoint::id))
@@ -269,11 +302,12 @@ final class LanShare {
     }
 
     void lost(String service) {
-        nearby.values().removeIf(endpoint -> {
+        boolean lost = nearby.values().removeIf(endpoint -> {
             if (!endpoint.instance().equals(service)) return false;
             catalogs.remove(endpoint.id());
             return true;
         });
+        if (lost) android.util.Log.i("MookLan", "Discovery endpoint lost; active audio can reuse its verified route");
         changed();
     }
 
@@ -341,6 +375,7 @@ final class LanShare {
         if (!saved.edit().remove(peer.id()).commit()) throw new IOException("无法解除绑定");
         peers.remove(peer.id());
         catalogs.remove(peer.id());
+        audioRoutes.remove(peer.id());
         changed();
     }
 
@@ -352,12 +387,12 @@ final class LanShare {
     }
 
     void refresh() {
-        if (running && visible()) nearby.values().forEach(this::refresh);
+        if (running) nearby.values().forEach(this::refresh);
     }
 
     private void refresh(Endpoint endpoint) {
         Peer peer = peers.get(endpoint.id());
-        if (!visible() || peer == null || !loading.add(endpoint.id())) return;
+        if (peer == null || !loading.add(endpoint.id())) return;
         work.execute(() -> {
             Catalog catalog = null;
             try (Connection connection = request(endpoint, peer, LanWire.CATALOG)) {
@@ -366,6 +401,7 @@ final class LanShare {
                 int count = LanWire.count(connection.in);
                 List<LanSources.Entry> items = new ArrayList<>(count);
                 for (int i = 0; i < count; i++) items.add(LanSources.Entry.read(connection.in));
+                rememberAudio(peer, endpoint, connection);
                 catalog = new Catalog(endpoint, List.copyOf(items));
             } catch (IOException unavailable) {
                 android.util.Log.d("MookLan", "Shared catalog temporarily unavailable", unavailable);
@@ -398,8 +434,22 @@ final class LanShare {
         return -1L - Long.parseLong(LanWire.id(uri.toString()).substring(0, 15), 16);
     }
 
+    boolean hasResources(Resources resources) {
+        if (!running) return false;
+        for (Catalog catalog : catalogs.values()) {
+            for (LanSources.Entry entry : catalog.entries()) {
+                if (entry.song() == resources.songs) return true;
+            }
+        }
+        return false;
+    }
+
     List<Library.Book> books() {
-        if (!running || !visible()) return List.of();
+        return visible(Resources.BOOKS) ? availableBooks() : List.of();
+    }
+
+    private List<Library.Book> availableBooks() {
+        if (!running) return List.of();
         List<Library.Book> result = new ArrayList<>();
         for (Catalog catalog : catalogs.values()) {
             for (LanSources.Entry item : catalog.entries()) {
@@ -418,12 +468,12 @@ final class LanShare {
     }
 
     Library.Book book(long id) {
-        for (Library.Book book : books()) if (book.id() == id) return book;
+        for (Library.Book book : availableBooks()) if (book.id() == id) return book;
         return null;
     }
 
     List<MusicStore.Song> songs() {
-        if (!running || !visible()) return List.of();
+        if (!running || !visible(Resources.MUSIC)) return List.of();
         List<MusicStore.Song> result = new ArrayList<>();
         for (Catalog catalog : catalogs.values()) {
             Peer peer = peers.get(catalog.endpoint().id());
@@ -455,6 +505,131 @@ final class LanShare {
     String name(Uri uri) {
         Peer peer = peers.get(uri.getHost());
         return peer == null ? "共享设备" : peer.name();
+    }
+
+    MusicMetadata.Info musicMetadata(Uri uri, boolean detailed) throws IOException {
+        try (Connection connection = open(uri, LanWire.MUSIC_METADATA)) {
+            connection.out.writeBoolean(detailed);
+            connection.out.flush();
+            LanWire.requireOk(connection.in);
+            byte[] frame = LanWire.readBytes(connection.in, LanMusicMetadata.FRAME_LIMIT);
+            return LanMusicMetadata.decode(frame, detailed);
+        }
+    }
+
+    void audioPlayback(Uri uri, long session, boolean active) throws IOException {
+        Target target = target(uri);
+        try (Connection connection = connectAudio(target, true)) {
+            if (connection == null) return; // Old senders support audio without playback leases.
+            connection.socket.setSoTimeout(CONTROL_READ_MS);
+            audioHeader(connection, target, LanWire.MUSIC_PLAYBACK);
+            connection.out.writeLong(session);
+            connection.out.writeBoolean(active);
+            connection.out.flush();
+            LanWire.requireOk(connection.in);
+            rememberAudio(connection.audioPeer, connection.audioEndpoint, connection);
+        }
+    }
+
+    LanAudioTransfer.Range audioRange(Uri uri, long position, long length, String expected) throws IOException {
+        Target target = target(uri);
+        Connection connection = connectAudio(target, false);
+        try {
+            boolean checked = connection.audioEndpoint.checkedAudio();
+            if (!checked && !expected.isEmpty()) throw new LanWire.RemoteError(LanWire.CHANGED);
+            audioHeader(connection, target, checked ? LanWire.AUDIO_CHECKED : LanWire.AUDIO);
+            connection.out.writeLong(position);
+            connection.out.writeLong(length);
+            if (checked) connection.out.writeUTF(expected);
+            connection.out.flush();
+            LanWire.requireOk(connection.in);
+            long available = connection.in.readLong();
+            String revision = checked ? connection.in.readUTF() : "";
+            if (available < -1 || length >= 0 && available > length)
+                throw new LanWire.RemoteError(LanWire.BAD_RANGE);
+            if ((!revision.isEmpty() && !LanWire.isId(revision)) || (!expected.isEmpty() && !expected.equals(revision)))
+                throw new LanWire.RemoteError(LanWire.CHANGED);
+            rememberAudio(connection.audioPeer, connection.audioEndpoint, connection);
+            if (!expected.isEmpty()) android.util.Log.i("MookLan", "Verified audio range at byte " + position);
+            return new LanAudioTransfer.Range(connection.in, connection, available, revision);
+        } catch (IOException failure) {
+            try { connection.close(); }
+            catch (IOException close) { failure.addSuppressed(close); }
+            throw failure;
+        }
+    }
+
+    private void audioHeader(Connection connection, Target target, int mode) throws IOException {
+        if (!trusted(connection.audioPeer)) throw new LanWire.RemoteError(LanWire.AUTH);
+        connection.header(mode, deviceId());
+        connection.out.write(connection.audioPeer.token());
+        connection.out.writeUTF(target.id());
+    }
+
+    private synchronized void rememberAudio(Peer peer, Endpoint endpoint, Connection connection) {
+        if (!trusted(peer)) return;
+        InetSocketAddress server = (InetSocketAddress) connection.socket.getRemoteSocketAddress();
+        var link = LanDiscovery.directLink(app, server.getAddress(), connection.socket.getLocalAddress());
+        if (link == null) return;
+        Endpoint verified = new Endpoint(endpoint.instance(), endpoint.id(), endpoint.name(), List.of(server),
+                endpoint.playbackUpdates(), endpoint.checkedAudio());
+        audioRoutes.put(peer.id(), new RecentAudio(peer, verified, link, SystemClock.elapsedRealtime() + AUDIO_ROUTE_LIFETIME_MS));
+    }
+
+    private Connection connectAudio(Target target, boolean control) throws IOException {
+        if (!running) throw new LanWire.RemoteError(LanWire.MISSING);
+        Peer peer = peers.get(target.peer());
+        if (peer == null) throw new LanWire.RemoteError(LanWire.AUTH);
+        Endpoint live = nearby.get(peer.id());
+        RecentAudio recent = recentAudio(peer);
+        long now = SystemClock.elapsedRealtime();
+        long deadline = now + 2 * AUDIO_DIAL_MS;
+        IOException failure = new LanWire.AudioOffline();
+        if (live != null) {
+            if (control && !live.playbackUpdates()) return null;
+            try { return dialAudio(peer, live, null, recent == null ? deadline : now + AUDIO_DIAL_MS); }
+            catch (IOException unavailable) { failure = unavailable; }
+        }
+        if (recent != null && (live == null || !live.addresses().contains(recent.endpoint().addresses().get(0)))) {
+            if (control && !recent.endpoint().playbackUpdates()) return null;
+            return dialAudio(peer, recent.endpoint(), recent.link(), deadline);
+        }
+        throw failure;
+    }
+
+    private RecentAudio recentAudio(Peer peer) {
+        RecentAudio recent = audioRoutes.get(peer.id());
+        if (recent == null) return null;
+        var address = recent.endpoint().addresses().get(0).getAddress();
+        if (recent.peer() == peer && recent.expires() > SystemClock.elapsedRealtime()
+                && recent.link().equals(LanDiscovery.directLink(app, address, recent.link().local()))) return recent;
+        audioRoutes.remove(peer.id(), recent);
+        return null;
+    }
+
+    private Connection dialAudio(Peer peer, Endpoint endpoint, LanDiscovery.DirectLink retained, long deadline)
+            throws IOException {
+        IOException failure = new LanWire.AudioOffline();
+        for (InetSocketAddress address : endpoint.addresses()) {
+            var link = LanDiscovery.directLink(app, address.getAddress(), retained == null ? null : retained.local());
+            if (link == null || retained != null && !retained.equals(link)) continue;
+            long left = deadline - SystemClock.elapsedRealtime();
+            if (left <= 0) break;
+            try {
+                var socket = LanIdentity.connect(address, endpoint.id(), (int)Math.min(left, AUDIO_DIAL_MS), link);
+                var connection = new Connection(socket, peer, endpoint);
+                try {
+                    socket.setSoTimeout(AUDIO_READ_MS);
+                    return connection;
+                } catch (IOException unavailable) {
+                    connection.close();
+                    throw unavailable;
+                }
+            } catch (IOException unavailable) {
+                failure = unavailable;
+            }
+        }
+        throw failure;
     }
 
     Connection open(Uri uri, int mode) throws IOException {
@@ -499,9 +674,17 @@ final class LanShare {
         final SSLSocket socket;
         final DataInputStream in;
         final DataOutputStream out;
+        final Peer audioPeer;
+        final Endpoint audioEndpoint;
 
         Connection(SSLSocket socket) throws IOException {
+            this(socket, null, null);
+        }
+
+        Connection(SSLSocket socket, Peer audioPeer, Endpoint audioEndpoint) throws IOException {
             this.socket = socket;
+            this.audioPeer = audioPeer;
+            this.audioEndpoint = audioEndpoint;
             try {
                 in = new DataInputStream(new BufferedInputStream(socket.getInputStream()));
                 out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream()));

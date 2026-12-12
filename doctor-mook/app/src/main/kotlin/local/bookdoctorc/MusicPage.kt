@@ -67,6 +67,7 @@ internal class MusicPage(
         Transitions.attachPress(searchBtn, 0.93f)
         header.addView(searchBtn, LinearLayout.LayoutParams(ui.px(42), ui.px(42)))
         content.addView(header)
+        ui.sharedResourcesToggle(content, LanShare.get(activity), LanShare.Resources.MUSIC)
         ui.spacer(content, 14)
         val wide = TabletLayout.wide(ui)
         val library = if (wide) ui.column() else content
@@ -370,11 +371,10 @@ internal class MusicPage(
                     view.setImageBitmap(it)
                 }
             }
-            if (tags == null) {
-                model.cachedPreview(song)?.let {
-                    tags = it
-                    if (largeCover == null) artwork(view, it.thumbnail, song.folderId)
-                }
+            val latest = model.cachedPreview(song)
+            if (latest != null && tags !== latest) {
+                tags = latest
+                if (largeCover == null) artwork(view, latest.thumbnail, song.folderId)
             }
             val preview = tags
             if (preview != null && (!large || largeCover != null || preview.thumbnail == null)) return
@@ -421,7 +421,7 @@ internal class MusicPage(
                private val podcast: ClmPlayback) {
         val view = ui.row()
         val artworkView = image(ui, 8)
-        private val shared: TextView
+        private val shared: View
         private val title = label(ui, "", 14, 0xfffcf4eb.toInt(), true)
         private val source = label(ui, "", 11, 0xffcfdae7.toInt(), false)
         private val play = ui.action("▶", null)
@@ -494,7 +494,7 @@ internal class MusicPage(
         private val mode = iconButton(ui, colors.ink())
         private val artStage = FrameLayout(activity)
         private val coverFace = FrameLayout(activity)
-        private val shared: TextView
+        private val shared: View
         private val lyrics = LyricViewport(ui, ::tapLyric) { down ->
             touching = down
             if (!down) manualUntil = SystemClock.uptimeMillis() + 3200
@@ -709,7 +709,14 @@ internal class MusicPage(
         private fun bindLyrics(reveal: Boolean = false) {
             val song = music.current
             val key = song?.let { "${it.key}|${it.modified}|${it.bytes}" }
-            val lines = song?.let { music.cached(it)?.lyrics }
+            val metadata = song?.let(music::cached)
+            val lines = metadata?.lyrics
+            val message = when {
+                song == null || metadata?.lyricsComplete == true -> "这首曲目没有内嵌歌词"
+                music.sharedMetadataUnavailable(song) -> "暂时无法读取共享歌词"
+                metadata == null || LanShare.remote(song.uri) -> "正在读取内嵌歌词…"
+                else -> "这首曲目没有内嵌歌词"
+            }
             if (key != lyricsKey || lines !== renderedLyrics || words.childCount == 0) {
                 lyricsKey = key
                 renderedLyrics = lines
@@ -718,7 +725,6 @@ internal class MusicPage(
                 activeLine = null
                 if (lines.isNullOrEmpty()) {
                     lyricRows = emptyList()
-                    val message = if (lines == null && song != null) "正在读取内嵌歌词…" else "这首曲目没有内嵌歌词"
                     words.addView(ui.text(message, 14, colors.muted(), false).apply {
                         gravity = Gravity.CENTER
                         minHeight = ui.px(44)
@@ -741,6 +747,8 @@ internal class MusicPage(
                     }
                 }
                 padLyrics()
+            } else if (lines.isNullOrEmpty()) {
+                update(words.getChildAt(0) as TextView, message)
             }
             val active = lyricRows.lastOrNull { it.at != null && it.at <= music.position }?.text
             val changed = activeLine !== active

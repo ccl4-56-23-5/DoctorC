@@ -144,6 +144,11 @@ final class LanIdentity {
     }
 
     static SSLSocket connect(InetSocketAddress address, String id, int timeout) throws IOException {
+        return connect(address, id, timeout, null);
+    }
+
+    static SSLSocket connect(InetSocketAddress address, String id, int timeout, LanDiscovery.DirectLink link)
+            throws IOException {
         SSLSocket secured = null;
         Socket raw = new Socket();
         try {
@@ -159,7 +164,11 @@ final class LanIdentity {
                 }
                 @Override public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
             }}, null);
-            raw.connect(address, 3_000);
+            if (link != null) {
+                if (link.network() != null) link.network().bindSocket(raw);
+                raw.bind(new InetSocketAddress(link.local(), 0));
+            }
+            raw.connect(address, Math.min(timeout, 3_000));
             secured = (SSLSocket) client.getSocketFactory()
                     .createSocket(raw, address.getAddress().getHostAddress(), address.getPort(), true);
             secured.setEnabledProtocols(modern(secured.getSupportedProtocols()));

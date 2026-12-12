@@ -24,7 +24,8 @@ import java.util.function.IntConsumer;
 import java.util.function.Supplier;
 
 public final class MainActivity extends Activity {
-    private static final int PICK_FOLDER = 41, EXPORT_BOOK = 42, CREATE_BACKUP = 43, PICK_READER_FONT = 44, PICK_AUDIO_FOLDER = 45, PICK_MUSIC_FOLDER = 46, PICK_MIGRATION = 47, SAVE_MIGRATION = 48, HANDOFF_MIGRATION = 49;
+    private static final int PICK_FOLDER = 41, EXPORT_BOOK = 42, CREATE_BACKUP = 43, PICK_READER_FONT = 44, PICK_AUDIO_FOLDER = 45, PICK_MUSIC_FOLDER = 46, PICK_MIGRATION = 47, SAVE_MIGRATION = 48, HANDOFF_MIGRATION = 49, MOVE_MUSIC = 50;
+    private String movingBatch;
     private static final int FLAGS = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
     private final ExecutorService work = Executors.newSingleThreadExecutor();
     private Library library;
@@ -91,6 +92,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        if (state != null) movingBatch = state.getString("movingBatch");
         if (Build.VERSION.SDK_INT >= 29) bookNavigationContrast = getWindow().isNavigationBarContrastEnforced();
         library = Library.get(this);
         lan = LanShare.get(this);
@@ -652,17 +654,13 @@ public final class MainActivity extends Activity {
             for (Library.Book book : candidates) {
                 if (!book.title().toLowerCase(Locale.ROOT).contains(needle)
                         && !book.author().toLowerCase(Locale.ROOT).contains(needle)) continue;
-                View result = PaperMenu.option(ui, Icon.READ, book.title(), () -> {});
+                View shared = LanShare.remote(book.uri()) ? ui.sharedListLabel() : null;
+                View result = PaperMenu.option(ui, Icon.READ, book.title(), shared, () -> {});
                 result.setOnClickListener(face -> {
                     hideKeyboard();
                     openReader(book, face);
                 });
-                if (LanShare.remote(book.uri())) {
-                    FrameLayout tagged = new FrameLayout(this);
-                    tagged.addView(result, new FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP));
-                    ui.sharedBadge(tagged);
-                    results.addView(tagged);
-                } else results.addView(result);
+                results.addView(result);
             }
             if (results.getChildCount() == 0) {
                 ui.spacer(results, 14);
@@ -945,7 +943,86 @@ public final class MainActivity extends Activity {
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivityForResult(pick, PICK_MIGRATION);
         }));
+        TextView move = ui.action("移出已导入的音乐", () -> {});
+        move.setOnClickListener(this::musicBatches);
+        content.addView(move);
         panel("模块迁移", content, anchor, true);
+    }
+
+    private void musicBatches(View anchor) {
+        job("正在查找已导入的音乐…", () -> new MusicMove(getApplicationContext()).batches(), batches -> {
+            LinearLayout content = ui.column();
+            content.addView(ui.text(batches.isEmpty() ? "没有待移出的音乐。这里只列出通过模块迁移恢复到应用内部的歌曲。"
+                    : "最近导入的排在前面。选择一批，再选择手机里的目标文件夹。", 14, ui.secondary, false));
+            for (MusicMove.Batch batch : batches) {
+                String date = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+                        .format(new Date(batch.getDate()));
+                String size = android.text.format.Formatter.formatFileSize(this, batch.getBytes());
+                ui.spacer(content, 18);
+                content.addView(ui.text(date + "  ·  " + batch.getId().substring(0, 8), 14, ui.secondary, false));
+                content.addView(ui.text(batch.getExample(), 15, ui.ink, true));
+                content.addView(ui.action("移出 " + batch.getCount() + " 首  ·  " + size, () -> {
+                    movingBatch = batch.getId();
+                    Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(FLAGS
+                            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+                    startActivityForResult(pick, MOVE_MUSIC);
+                }));
+            }
+            panel("移出已导入的音乐", content, anchor, true);
+        });
+    }
+
+    private void confirmMusicMove(String id, Uri tree) {
+        if (!"com.android.externalstorage.documents".equals(tree.getAuthority())) {
+            toast("请选择手机内部存储或存储卡中的文件夹");
+            return;
+        }
+        String path = android.provider.DocumentsContract.getTreeDocumentId(tree) + "/Mook-" + id.substring(0, 8);
+        dialog().setTitle("移出这批音乐？").setMessage("保存到 " + path
+                + "\n\n将暂停音乐。每首歌写入并校验成功后才删除内部副本，保留歌单和播放记录。同名文件不会被覆盖。"
+                + "\n\n请保留目标文件夹的授权。原迁移包不受影响。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("开始移出", (d, w) -> moveMusic(id, tree)).show();
+    }
+
+    private void moveMusic(String id, Uri tree) {
+        try { getContentResolver().takePersistableUriPermission(tree, FLAGS); }
+        catch (SecurityException denied) { toast("需要文件夹读写权限，请重新选择"); return; }
+        if (!music.beginMove()) { toast("已有音乐正在移出"); return; }
+        while (!panels.isEmpty()) closePanelNow();
+        var stop = new java.util.concurrent.atomic.AtomicBoolean();
+        AlertDialog indicator = dialog().setTitle("正在移出音乐").setMessage("正在准备…")
+                .setCancelable(false).setNegativeButton("停止", null).create();
+        busyDialog = indicator;
+        indicator.show();
+        indicator.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        indicator.getButton(DialogInterface.BUTTON_NEGATIVE).setOnClickListener(v -> {
+            stop.set(true);
+            v.setEnabled(false);
+            indicator.setMessage("当前歌曲完成后停止…");
+        });
+        submit(() -> {
+            try {
+                music.flushRecords();
+                return new MusicMove(getApplicationContext()).move(id, tree, (index, count, name) -> {
+                    runOnUiThread(() -> {
+                        if (indicator.isShowing() && !stop.get()) indicator.setMessage(index + " / " + count + "\n" + name);
+                    });
+                    return !stop.get();
+                });
+            } finally {
+                runOnUiThread(music::finishMove);
+            }
+        }, result -> {
+            indicator.dismiss();
+            busyDialog = null;
+            renderBase();
+            dialog().setTitle("移出音乐").setMessage(result).setPositiveButton("确定", null).show();
+        }, error -> {
+            indicator.dismiss();
+            busyDialog = null;
+            alertError(error);
+        });
     }
 
     private record TransferDraft(File file) implements Closeable {
@@ -1221,6 +1298,12 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
         Uri uri=result==RESULT_OK && data!=null?data.getData():null;
+        if (request == MOVE_MUSIC) {
+            String batch = movingBatch;
+            movingBatch = null;
+            if (uri != null && batch != null) confirmMusicMove(batch, uri);
+            return;
+        }
         if(request==EXPORT_BOOK){finishExport(uri);return;}
         if (request == HANDOFF_MIGRATION || (request == SAVE_MIGRATION && uri == null)) {
             discardMigrationDraft();
@@ -2273,6 +2356,7 @@ public final class MainActivity extends Activity {
         if (reader != null) reader.persist(false);
         if (readerFlight != null && !readerClosing) state.putLong("book", readerFlight.bookId);
         if (bookInfo != null) state.putBundle("bookInfo", bookInfo.state());
+        state.putString("movingBatch", movingBatch);
         state.putLong("box", openBox);
         state.putLong("import", importTarget);
         state.putLong("export", exportId);

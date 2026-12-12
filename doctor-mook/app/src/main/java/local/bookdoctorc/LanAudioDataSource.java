@@ -9,46 +9,47 @@ import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DataSpec;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.TransferListener;
-import java.io.EOFException;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 
 @UnstableApi
 final class LanAudioDataSource extends BaseDataSource {
     private final LanShare share;
-    private LanShare.Connection connection;
+    private final Predicate<Uri> retryAllowed;
+    private LanAudioTransfer transfer;
     private Uri uri;
-    private long remaining;
+    private Uri pinnedUri;
+    private String pinnedRevision = "";
     private boolean started;
 
-    private LanAudioDataSource(LanShare share) {
+    private LanAudioDataSource(LanShare share, Predicate<Uri> retryAllowed) {
         super(true);
         this.share = share;
+        this.retryAllowed = retryAllowed;
     }
 
-    static DataSource.Factory factory(Context context) {
+    static DataSource.Factory factory(Context context, Predicate<Uri> retryAllowed) {
         Context app = context.getApplicationContext();
         LanShare share = LanShare.get(app);
-        return () -> new Route(app, share);
+        return () -> new Route(app, share, retryAllowed);
     }
 
     @Override public long open(DataSpec spec) throws IOException {
         transferInitializing(spec);
         uri = spec.uri;
+        if (!uri.equals(pinnedUri)) pinnedRevision = "";
+        pinnedUri = uri;
         try {
-            connection = share.open(uri, LanWire.AUDIO);
-            connection.out.writeLong(spec.position);
-            connection.out.writeLong(spec.length);
-            connection.out.flush();
-            LanWire.requireOk(connection.in);
-            remaining = connection.in.readLong();
-            if (remaining < C.LENGTH_UNSET || spec.length != C.LENGTH_UNSET && remaining > spec.length)
-                throw new IOException("共享音频范围无效");
+            transfer = new LanAudioTransfer(
+                    (position, length, revision) -> share.audioRange(spec.uri, position, length, revision),
+                    () -> retryAllowed.test(spec.uri), spec.position, spec.length, pinnedRevision);
+            pinnedRevision = transfer.revision();
             started = true;
             transferStarted(spec);
-            return remaining;
+            return transfer.length();
         } catch (LanWire.RemoteError failure) {
             close();
             if (failure.status == LanWire.BAD_RANGE)
@@ -64,25 +65,19 @@ final class LanAudioDataSource extends BaseDataSource {
 
     @Override public int read(byte[] data, int offset, int length) throws IOException {
         if (length == 0) return 0;
-        if (remaining == 0) return C.RESULT_END_OF_INPUT;
-        if (!share.running()) throw new IOException("局域网共享已关闭");
-        int read = connection.in.read(data, offset, remaining < 0 ? length : (int) Math.min(length, remaining));
-        if (read < 0) {
-            if (remaining > 0) throw new EOFException("共享音频连接中断");
-            return C.RESULT_END_OF_INPUT;
-        }
-        if (remaining > 0) remaining -= read;
-        bytesTransferred(read);
-        return read;
+        if (!share.audioAllowed(uri)) throw new LanWire.RemoteError(LanWire.AUTH);
+        int read = transfer.read(data, offset, length);
+        if (read > 0) bytesTransferred(read);
+        return read < 0 ? C.RESULT_END_OF_INPUT : read;
     }
 
     @Override public Uri getUri() { return uri; }
 
     @Override public void close() throws IOException {
         uri = null;
-        try { if (connection != null) connection.close(); }
+        try { if (transfer != null) transfer.close(); }
         finally {
-            connection = null;
+            transfer = null;
             if (started) {
                 started = false;
                 transferEnded();
@@ -92,13 +87,13 @@ final class LanAudioDataSource extends BaseDataSource {
 
     private static final class Route implements DataSource {
         private final Context app;
-        private final LanShare share;
+        private final LanAudioDataSource remote;
         private final List<TransferListener> listeners = new ArrayList<>();
         private DataSource source;
 
-        Route(Context app, LanShare share) {
+        Route(Context app, LanShare share, Predicate<Uri> retryAllowed) {
             this.app = app;
-            this.share = share;
+            remote = new LanAudioDataSource(share, retryAllowed);
         }
 
         @Override public void addTransferListener(TransferListener listener) {
@@ -107,7 +102,7 @@ final class LanAudioDataSource extends BaseDataSource {
         }
 
         @Override public long open(DataSpec spec) throws IOException {
-            source = LanShare.remote(spec.uri) ? new LanAudioDataSource(share) : new DefaultDataSource(app, false);
+            source = LanShare.remote(spec.uri) ? remote : new DefaultDataSource(app, false);
             listeners.forEach(source::addTransferListener);
             return source.open(spec);
         }

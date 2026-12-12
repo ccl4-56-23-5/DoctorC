@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 
 final class LanDiscovery implements AutoCloseable {
+    record DirectLink(Network network, String interfaceName, InetAddress local, int prefix) {}
     private static final String TAG = "MookLan";
     private static final String TYPE = "_mookdoctor._tcp.";
     private final Context app;
@@ -59,6 +60,8 @@ final class LanDiscovery implements AutoCloseable {
         info.setPort(port);
         info.setAttribute("id", id);
         info.setAttribute("name", name);
+        info.setAttribute("audio", "1");
+        info.setAttribute("range", "1");
         try {
             nsd.registerService(info, NsdManager.PROTOCOL_DNS_SD, registration);
             advertising = true;
@@ -201,6 +204,10 @@ final class LanDiscovery implements AutoCloseable {
         if (!LanWire.isId(id) || id.equals(share.deviceId()) || service.getPort() <= 0) return;
         byte[] rawName = service.getAttributes().get("name");
         String name = rawName == null ? "" : new String(rawName, StandardCharsets.UTF_8);
+        byte[] audio = service.getAttributes().get("audio");
+        boolean playbackUpdates = audio != null && audio.length == 1 && audio[0] == '1';
+        byte[] range = service.getAttributes().get("range");
+        boolean checkedAudio = range != null && range.length == 1 && range[0] == '1';
         List<InetAddress> addresses = Build.VERSION.SDK_INT >= 34 ? service.getHostAddresses()
                 : Collections.singletonList(service.getHost());
         List<InetSocketAddress> routes = new ArrayList<>();
@@ -209,7 +216,7 @@ final class LanDiscovery implements AutoCloseable {
         }
         if (!routes.isEmpty()) {
             share.found(new LanShare.Endpoint(service.getServiceName(), id,
-                    LanShare.cleanName(name), List.copyOf(routes)));
+                    LanShare.cleanName(name), List.copyOf(routes), playbackUpdates, checkedAudio));
         }
     }
 
@@ -219,7 +226,11 @@ final class LanDiscovery implements AutoCloseable {
     }
 
     static boolean isDirect(Context context, InetAddress peer, InetAddress localBind) {
-        if (!LanSubnet.isEligiblePeer(peer)) return false;
+        return directLink(context, peer, localBind) != null;
+    }
+
+    static DirectLink directLink(Context context, InetAddress peer, InetAddress localBind) {
+        if (!LanSubnet.isEligiblePeer(peer)) return null;
         ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
         if (cm != null) {
             for (Network network : cm.getAllNetworks()) {
@@ -228,21 +239,22 @@ final class LanDiscovery implements AutoCloseable {
                         || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) continue;
                 LinkProperties link = cm.getLinkProperties(network);
                 if (link == null) continue;
-                if (link.getLinkAddresses().stream().anyMatch(address ->
-                        (localBind == null || localBind.equals(address.getAddress()))
-                                && LanSubnet.contains(address.getAddress(), address.getPrefixLength(), peer))) {
-                    return true;
+                for (var address : link.getLinkAddresses()) {
+                    InetAddress local = address.getAddress();
+                    int prefix = address.getPrefixLength();
+                    if ((localBind == null || localBind.equals(local)) && LanSubnet.contains(local, prefix, peer))
+                        return new DirectLink(network, link.getInterfaceName(), local, prefix);
                 }
             }
         }
         // Fallback for local hotspot / AP / tethering interfaces not exposed in ConnectivityManager.getAllNetworks().
-        return matchesLocalLanInterface(peer, localBind);
+        return localInterfaceLink(peer, localBind);
     }
 
-    static boolean matchesLocalLanInterface(InetAddress peer, InetAddress localBind) {
+    private static DirectLink localInterfaceLink(InetAddress peer, InetAddress localBind) {
         try {
             Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
-            if (interfaces == null) return false;
+            if (interfaces == null) return null;
             while (interfaces.hasMoreElements()) {
                 NetworkInterface iface = interfaces.nextElement();
                 if (!iface.isUp() || iface.isLoopback() || iface.isPointToPoint() || iface.isVirtual()) continue;
@@ -252,13 +264,14 @@ final class LanDiscovery implements AutoCloseable {
                     short prefix = addr.getNetworkPrefixLength();
                     if (local == null || prefix <= 0) continue;
                     if (localBind != null && !localBind.equals(local)) continue;
-                    if (LanSubnet.contains(local, prefix, peer)) return true;
+                    if (LanSubnet.contains(local, prefix, peer))
+                        return new DirectLink(null, iface.getName(), local, prefix);
                 }
             }
         } catch (SocketException ignored) {
-            return false;
+            return null;
         }
-        return false;
+        return null;
     }
 
     private void stopAdvertising() {

@@ -17,6 +17,8 @@ final class LibraryPages {
     }
 
     void settings(LinearLayout page){
+        page.setClipChildren(false);
+        page.setClipToPadding(false);
         TextView brand = ui.text("MOOK", 11, ui.accent, true);
         brand.setLetterSpacing(.18f);
         page.addView(brand);
@@ -30,6 +32,7 @@ final class LibraryPages {
         if (TabletLayout.wide(ui)) {
             LinearLayout columns = ui.row();
             columns.setGravity(Gravity.TOP);
+            columns.setClipChildren(false);
             sourceColumn = ui.column();
             readingColumn = ui.column();
             var left = new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1);
@@ -48,7 +51,7 @@ final class LibraryPages {
         settingsRow(sources, R.drawable.setting_transfer, "用 FileDoctorC 迁移", "选择要迁移的模块及其源文件和记录", activity::migrationSettings);
         ui.spacer(sourceColumn, 12);
         LinearLayout sharing = card(sourceColumn, "设备");
-        settingsRow(sharing, R.drawable.setting_transfer, "局域网共享", "绑定设备与显示共享资源", activity::lanSettings);
+        settingsRow(sharing, R.drawable.setting_transfer, "局域网共享", "绑定设备与授权共享资源", activity::lanSettings);
         if (sourceColumn == readingColumn) ui.spacer(readingColumn, 12);
         LinearLayout reading=card(readingColumn,"阅读");
         settingsRow(reading, R.drawable.setting_theme,
@@ -68,8 +71,7 @@ final class LibraryPages {
     private LinearLayout card(LinearLayout parent,String label){
         LinearLayout box=ui.column();
         box.setPadding(ui.dp(14),ui.dp(12),ui.dp(14),ui.dp(8));
-        box.setBackground(ui.cardSurface(20));
-        box.setElevation(ui.dark ? 0 : ui.dp(2));
+        ui.settingsCardSurface(parent, box);
         if(!label.isEmpty()) {
             TextView title = ui.text(label,12,ui.accent,true);
             title.setLetterSpacing(.08f);

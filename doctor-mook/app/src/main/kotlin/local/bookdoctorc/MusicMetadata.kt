@@ -106,7 +106,10 @@ internal object MusicMetadata {
     private fun id3(header: ByteArray, input: DataInputStream): List<Line> {
         val length = header.drop(6).fold(0) { size, value -> (size shl 7) or (value.toInt() and 127) }
         if (length !in 1..TAG_LIMIT) return emptyList()
-        val data = header + bytes(input, length)
+        return id3Lyrics(header + bytes(input, length))
+    }
+
+    internal fun id3Lyrics(data: ByteArray): List<Line> {
         val metadata = Id3Decoder().decode(data, data.size) ?: return emptyList()
         var fallback = emptyList<Line>()
         for (index in 0 until metadata.length()) {
@@ -114,9 +117,9 @@ internal object MusicMetadata {
             val found = when (frame) {
                 is BinaryFrame -> if (frame.id == "SYLT" || frame.id == "SLT") synchronized(frame.data)
                     else if (frame.id == "USLT" || frame.id == "ULT") unsynchronized(frame.data) else emptyList()
-                is TextInformationFrame -> if (frame.description?.contains("LYRICS", true) == true)
+                is TextInformationFrame -> if (id3LyricLabel(frame.description))
                     frame.values.flatMap(::text) else emptyList()
-                is InternalFrame -> if (frame.description.contains("LYRICS", true)) text(frame.text) else emptyList()
+                is InternalFrame -> if (id3LyricLabel(frame.description)) text(frame.text) else emptyList()
                 else -> emptyList()
             }
             if (found.any { it.millis != null }) return found
@@ -124,6 +127,9 @@ internal object MusicMetadata {
         }
         return fallback
     }
+
+    private fun id3LyricLabel(description: String?): Boolean =
+        description.equals("USLT", ignoreCase = true) || description?.contains("LYRICS", ignoreCase = true) == true
 
     private fun bytes(input: DataInputStream, size: Int) = ByteArray(size).also { input.readFully(it) }
     private fun string(data: ByteArray, start: Int, end: Int, encoding: Int) =

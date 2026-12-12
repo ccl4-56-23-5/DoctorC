@@ -122,11 +122,11 @@ final class PaperMenu {
     }
 
     void item(Icon icon, String label, String detail, boolean primary, Runnable action) {
-        add(row(ui, icon, label, detail, primary, false, false, () -> select(action)));
+        add(row(ui, icon, label, detail, primary, false, false, null, () -> select(action)));
     }
 
     void choice(String label, String detail, boolean selected, Runnable action) {
-        View row = row(ui, null, label, detail, selected, false, selected, () -> select(action));
+        View row = row(ui, null, label, detail, selected, false, selected, null, () -> select(action));
         row.setSelected(selected);
         if (selected && Build.VERSION.SDK_INT >= 30) row.setStateDescription("当前选项");
         add(row);
@@ -164,7 +164,7 @@ final class PaperMenu {
         ui.spacer(body, 5);
         body.addView(ui.divider());
         ui.spacer(body, 6);
-        add(row(ui, Icon.REMOVE, label, detail, false, true, false, () -> select(action)));
+        add(row(ui, Icon.REMOVE, label, detail, false, true, false, null, () -> select(action)));
     }
 
     private void add(View item) {
@@ -225,7 +225,11 @@ final class PaperMenu {
     }
 
     static View option(ShelfUi ui, Icon icon, String label, Runnable action) {
-        return row(ui, icon, label, "", true, false, false, action);
+        return option(ui, icon, label, null, action);
+    }
+
+    static View option(ShelfUi ui, Icon icon, String label, View trailingLabel, Runnable action) {
+        return row(ui, icon, label, "", true, false, false, trailingLabel, action);
     }
 
     static View searchButton(ShelfUi ui, String label, View.OnClickListener action) {
@@ -239,7 +243,7 @@ final class PaperMenu {
     }
 
     private static View row(ShelfUi ui, Icon icon, String label, String detail, boolean primary,
-                            boolean danger, boolean checked, Runnable action) {
+                            boolean danger, boolean checked, View trailingLabel, Runnable action) {
         LinearLayout line = ui.row();
         line.setMinimumHeight(ui.dp(detail.isEmpty() ? 50 : 60));
         line.setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8));
@@ -260,6 +264,11 @@ final class PaperMenu {
         words.addView(name);
         if (!detail.isEmpty()) words.addView(ui.text(detail, 12, ui.secondary, false));
         line.addView(words, new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
+        if (trailingLabel != null) {
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(ShelfUi.WRAP, ShelfUi.WRAP);
+            params.setMarginStart(ui.dp(8));
+            line.addView(trailingLabel, params);
+        }
         View end = glyph(ui, checked ? Icon.CHECK : Icon.NEXT, color, 16);
         line.addView(end, new LinearLayout.LayoutParams(ui.dp(22), ui.dp(25)));
         line.setOnClickListener(v -> action.run());

@@ -54,7 +54,7 @@ internal object MusicStore {
     private val extensions = setOf("mp3", "m4a", "aac", "flac", "ogg", "opus", "wav", "amr", "mp4", "webm", "mka")
     fun isMusic(name: String) = name.substringAfterLast('.', "").lowercase(Locale.ROOT) in extensions
 
-    fun scan(context: Context, db: SQLiteDatabase, directory: Uri, signal: CancellationSignal): List<Song> {
+    @Synchronized fun scan(context: Context, db: SQLiteDatabase, directory: Uri, signal: CancellationSignal): List<Song> {
         val files = LibraryScanner.scan(context, directory, signal, ::isMusic)
         signal.throwIfCanceled()
         val added = System.currentTimeMillis()
@@ -65,7 +65,13 @@ internal object MusicStore {
         db.beginTransaction()
         try {
             db.execSQL("UPDATE music_items SET active=0 WHERE imported=0 AND active=1")
+            // The same SAF document can have distinct URIs through a parent and a child grant.
+            val moved = HashSet<String>()
+            db.rawQuery("SELECT uri FROM music_items WHERE imported=1", null).use { cursor ->
+                while (cursor.moveToNext()) moved.add(LibraryScanner.sourceId(Uri.parse(cursor.getString(0))))
+            }
             for (file in files) {
+                if (LibraryScanner.sourceId(file.uri) in moved) continue
                 signal.throwIfCanceled()
                 val uri = file.uri.toString()
                 val values = ContentValues().apply {

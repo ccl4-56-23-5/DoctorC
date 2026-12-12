@@ -1,5 +1,6 @@
 package local.bookdoctorc
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
 import android.util.AtomicFile
@@ -14,7 +15,7 @@ import java.io.IOException
 import java.security.MessageDigest
 
 /** App-private cache for the tags and display-sized artwork of each source revision. */
-internal class MusicMetadataStore(private val directory: File) {
+internal class MusicMetadataStore private constructor(private val directory: File) {
     private var bytes = -1L
     private var count = 0
 
@@ -34,8 +35,10 @@ internal class MusicMetadataStore(private val directory: File) {
                 val line = lyrics.getJSONArray(index)
                 MusicMetadata.Line(if (line.isNull(0)) null else line.getLong(0), line.getString(1))
             }
+            val currentLyrics = lines.isNotEmpty() || metadata.optInt("lyricsVersion") == LYRICS_VERSION
             MusicMetadata.Info(metadata.getString("title"), metadata.getString("artist"), art,
-                metadata.getLong("duration"), lines, lyricsComplete = metadata.optBoolean("lyricsComplete", true))
+                metadata.getLong("duration"), lines,
+                lyricsComplete = currentLyrics && metadata.optBoolean("lyricsComplete", true))
         }
 
     private fun <T> readEntry(song: MusicStore.Song, side: Int, decode: (JSONObject, Bitmap?) -> T?): T? {
@@ -73,6 +76,7 @@ internal class MusicMetadataStore(private val directory: File) {
             .put("artist", info.artist)
             .put("duration", info.duration)
             .put("lyrics", lines)
+            .put("lyricsVersion", LYRICS_VERSION)
             .put("lyricsComplete", info.lyricsComplete)
         val metadata = header.toString().toByteArray(Charsets.UTF_8)
         if (metadata.size > MAX_METADATA) return
@@ -139,11 +143,19 @@ internal class MusicMetadataStore(private val directory: File) {
         }
     }
 
-    private companion object {
-        const val FORMAT = 0x4D4F4F01
-        const val MAX_ART = 3 * 1024 * 1024
-        const val MAX_METADATA = 8 * 1024 * 1024
-        const val MAX_ENTRIES = 2048
-        const val MAX_BYTES = 128L * 1024 * 1024
+    companion object {
+        private const val FORMAT = 0x4D4F4F01
+        private const val LYRICS_VERSION = 1
+        private const val MAX_ART = 3 * 1024 * 1024
+        private const val MAX_METADATA = 8 * 1024 * 1024
+        private const val MAX_ENTRIES = 2048
+        private const val MAX_BYTES = 128L * 1024 * 1024
+        private var instance: MusicMetadataStore? = null
+
+        @JvmStatic
+        @Synchronized
+        fun get(context: Context): MusicMetadataStore = instance ?: MusicMetadataStore(
+            File(context.applicationContext.filesDir, "music-metadata")
+        ).also { instance = it }
     }
 }
