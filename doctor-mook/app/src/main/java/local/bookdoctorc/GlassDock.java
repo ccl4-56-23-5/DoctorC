@@ -15,27 +15,20 @@ final class GlassDock extends LinearLayout {
     static final int SIDE_OVERSCAN = 13, VERTICAL_OVERSCAN = 11;
     private static final Typeface LABEL = Typeface.create("sans-serif", Typeface.NORMAL);
     private static final Typeface EMPHASIS = Typeface.create("sans-serif-medium", Typeface.NORMAL);
-    private final Matrix sheenMatrix = new Matrix();
-    private final LinearGradient daySelection = new LinearGradient(0f, 0f, 0f, 1f,
-            0x553cbd91, 0x3935ac87, Shader.TileMode.CLAMP);
-    private final LinearGradient nightSelection = new LinearGradient(0f, 0f, 0f, 1f,
-            0x5196ebcd, 0x3635bd97, Shader.TileMode.CLAMP);
-    private final RectF tray = new RectF(), indicator = new RectF(), extent = new RectF();
+    private final RectF tray = new RectF(), indicator = new RectF();
     private final HazeDock glass, lens;
+    private final Path shieldPath = new Path();
     private final MotionProgress pressMotion;
     private float pressed;
     private ShelfUi ui;
     private View content;
-    private final Paint sheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private Shader trayLight;
-    private boolean lightDark;
-    private float lightHeight;
     private boolean dirty = true;
     private ValueAnimator slide;
     private float selection;
     private final DockGeometry layout = new DockGeometry();
     private int active;
     private boolean audioColors;
+    private int dockSurface;
     private final IntConsumer changePage;
     private final Runnable hold=this::startDrag;
     private float downX,downY,lastX;
@@ -54,7 +47,7 @@ final class GlassDock extends LinearLayout {
             @Override public void getOutline(View view, Outline outline) {
                 int x = ui.dp(SIDE_OVERSCAN), y = ui.dp(VERTICAL_OVERSCAN);
                 outline.setRoundRect(x, y, getWidth() - x, getHeight() - y, (getHeight() - y * 2) / 2f);
-                outline.setAlpha(.22f);
+                outline.setAlpha(.48f);
             }
         });
         glass = new HazeDock(this);
@@ -74,6 +67,9 @@ final class GlassDock extends LinearLayout {
     private final class DockTab extends LinearLayout {
         private final ImageView icon;
         private final TextView label;
+        private final Paint contrast = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private int shieldSurface;
+        private float shieldSize;
 
         DockTab(Context context, int module) {
             super(context);
@@ -103,6 +99,27 @@ final class GlassDock extends LinearLayout {
 
         @Override public CharSequence getAccessibilityClassName() {
             return Button.class.getName();
+        }
+
+        // Only protect the glyphs. Keep the optical edges and inter-item gaps clear.
+        void shield(Canvas canvas, int surface, float amount) {
+            float radius = groupHeight() * .76f;
+            if (radius <= 0) return;
+            if (shieldSurface != surface || shieldSize != radius) {
+                shieldSize = radius;
+                shieldSurface = surface;
+                int rgb = surface & 0xffffff;
+                contrast.setShader(new RadialGradient(0, 0, radius,
+                        new int[]{0xc0000000 | rgb, 0x89000000 | rgb, rgb},
+                        new float[]{0, .54f, 1}, Shader.TileMode.CLAMP));
+                label.setShadowLayer(ui.dp(2), 0, 0, surface);
+            }
+            int save = canvas.save();
+            canvas.translate((getLeft() + getRight()) * .5f, getTop() + (icon.getTop() + label.getBottom()) * .5f);
+            canvas.scale(.83f, 1);
+            contrast.setAlpha(Math.round(255 * amount));
+            canvas.drawCircle(0, 0, radius, contrast);
+            canvas.restoreToCount(save);
         }
 
         float groupHeight() {
@@ -176,6 +193,7 @@ final class GlassDock extends LinearLayout {
     }
 
     void useAudioColors(boolean value, int surface) {
+        dockSurface = surface;
         glass.surface(surface);
         lens.surface(surface);
         audioColors = value;
@@ -285,16 +303,6 @@ final class GlassDock extends LinearLayout {
         float vertical = expansion * tray.height() / tray.width();
         tray.inset(-expansion, -vertical);
         drawGlass(canvas, glass, tray, dirty, -1);
-        if (trayLight == null || lightDark != ui.dark || lightHeight != tray.height()) {
-            lightDark = ui.dark;
-            lightHeight = tray.height();
-            trayLight = new LinearGradient(0, tray.top, 0, tray.bottom, ui.dark
-                    ? new int[]{0x25e4fff8, 0x04e4fff8, 0x0d0c211f, 0x1f9deed9}
-                    : new int[]{0x66ffffff, 0x13ffffff, 0x08265c50, 0x1a81b7a9},
-                    new float[]{0, .36f, .72f, 1}, Shader.TileMode.CLAMP);
-            sheenPaint.setShader(trayLight);
-        }
-        canvas.drawRoundRect(tray, tray.height()/2, tray.height()/2, sheenPaint);
 
         float cell = layout.width(selection);
         float center = layout.center(selection);
@@ -311,28 +319,20 @@ final class GlassDock extends LinearLayout {
         indicator.set(center - halfWidth, centerY - halfHeight, center + halfWidth, centerY + halfHeight);
         float radius = Math.min(Math.min(indicator.width(), indicator.height()) * .5f,
                 indicator.height() * .5f);
-        // The selection inherits the tray blur. Only request a second optical sample under pressure.
-        if (pressed > 0) {
-            extent.set(indicator);
-            extent.inset(-ui.dp(1), -ui.dp(1));
-            int saved = canvas.saveLayerAlpha(extent, Math.round(255 * pressed));
-            drawGlass(canvas, lens, indicator, dirty, radius);
-            canvas.restoreToCount(saved);
+        // Like the tray, the travelling capsule samples the page directly, never the tray or its labels.
+        drawGlass(canvas, lens, indicator, dirty, radius);
+        paint.setColor(ui.dark ? 0x365de7bd : 0x30109a74);
+        canvas.drawRoundRect(indicator, radius, radius, paint);
+        int under = canvas.save();
+        // Shield is clipped to the actual stadium. Avoid a foreground halo beyond the glass.
+        shieldPath.rewind();
+        shieldPath.addRoundRect(tray, tray.height() / 2, tray.height() / 2, Path.Direction.CW);
+        canvas.clipPath(shieldPath);
+        for (int i : visible) {
+            float distance = Math.min(1f, Math.abs(selection - indexOf(i)));
+            tabs[i].shield(canvas, dockSurface, .55f + distance * .45f);
         }
-        LinearGradient sheen = ui.dark ? nightSelection : daySelection;
-        sheenMatrix.setScale(1f, indicator.height());
-        sheenMatrix.postTranslate(0f, indicator.top);
-        sheen.setLocalMatrix(sheenMatrix);
-        paint.setColor(Color.WHITE);
-        paint.setAlpha(Math.round(255 - 152 * pressed));
-        paint.setShader(sheen);
-        canvas.drawRoundRect(indicator, radius, radius, paint);
-        paint.setShader(null);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(Math.max(1f, getResources().getDisplayMetrics().density * .75f));
-        paint.setColor(ui.dark ? 0x5cdbfff2 : 0x99ffffff);
-        canvas.drawRoundRect(indicator, radius, radius, paint);
-        paint.setStyle(Paint.Style.FILL);
+        canvas.restoreToCount(under);
         dirty = false;
     }
 

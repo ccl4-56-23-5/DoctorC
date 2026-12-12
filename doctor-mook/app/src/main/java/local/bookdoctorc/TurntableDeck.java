@@ -144,7 +144,6 @@ final class TurntableDeck extends View {
         int saved = canvas.save();
         canvas.translate((getWidth() - WIDTH * scale) / 2, (getHeight() - HEIGHT * scale) / 2);
         canvas.scale(scale, scale);
-        float handoff = Math.min(1, flight / .52f);
         float initialLabel = DISC_RX * VinylArtwork.COVER_RADIUS_RATIO;
         float radius = cover == null ? LABEL_RX : initialLabel + (LABEL_RX - initialLabel) * flight;
         if (artwork == null) {
@@ -153,11 +152,6 @@ final class TurntableDeck extends View {
             paint.setColor(Color.WHITE);
             artwork.chassis.draw(canvas, paint);
             drawDisc(canvas, radius, scale);
-            if (handoff < 1) {
-                int overlay = canvas.saveLayerAlpha(DISC, Math.round(255 * (1 - handoff)));
-                drawSourceDisc(canvas, radius);
-                canvas.restoreToCount(overlay);
-            }
             drawArm(canvas);
         }
         canvas.restoreToCount(saved);

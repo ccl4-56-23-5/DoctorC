@@ -28,6 +28,7 @@ final class PanelFlight extends FrameLayout {
     private final int[] window = new int[2];
     private OnLayoutChangeListener pendingLayout;
     private final TurntableDeck deck;
+    private final PlayerMorph player;
     private int anchorMargin = -1;
 
     void placeNearAnchor(int margin) { anchorMargin = margin; }
@@ -71,7 +72,10 @@ final class PanelFlight extends FrameLayout {
         captureWidth = origin.width();
         captureHeight = origin.height();
         sourceAlpha = source == null ? 1 : source.getAlpha();
-        if (source == null || deck != null) {
+        player = source != null && source.getTag(R.id.track_parts) instanceof PlayerMorph.Row row
+                && panel.getTag(R.id.player_parts) instanceof PlayerMorph.Player parts
+                ? new PlayerMorph(row, parts) : null;
+        if (source == null || deck != null || player != null) {
             recording = null;
             bitmap = null;
         } else {
@@ -165,14 +169,13 @@ final class PanelFlight extends FrameLayout {
         outline.addRoundRect(moving, radius, radius, Path.Direction.CW);
         int saved = canvas.save();
         canvas.clipPath(outline);
-        float reveal = deck == null ? MotionGeometry.content(fraction) : 1;
-        if (deck == null) {
-            paint.setColor(fallbackColor);
-            paint.setAlpha(Math.round(255 * fraction));
-            canvas.drawRect(moving, paint);
-        }
-        int content = reveal < 1 ? canvas.saveLayerAlpha(moving, Math.round(255 * reveal)) : canvas.save();
         canvas.drawColor(fallbackColor);
+        if (player != null) {
+            player.draw(canvas, moving, window, fraction);
+            canvas.restoreToCount(saved);
+            return;
+        }
+        int content = canvas.save();
         if (deck != null) {
             // The growing panel and its single visible disc share the same transform.
             locateDisc(fraction);
@@ -184,13 +187,14 @@ final class PanelFlight extends FrameLayout {
                 canvas.scale(scaleX, scaleY);
             }
         } else {
-            // Preserve final text metrics. Reveal from the same center that carries the source.
-            canvas.translate(moving.centerX() - (left + panel.getWidth() * .5f),
-                    moving.centerY() - (top + panel.getHeight() * .5f));
+            // Layout stays legible while the panel unrolls from its measured top edge.
+            float fold = source == null ? 0 : captureHeight * (1 - fraction);
+            canvas.clipRect(moving.left, moving.top + fold, moving.right, moving.bottom);
+            canvas.translate(moving.centerX() - (left + panel.getWidth() * .5f), moving.top + fold - top);
         }
         drawChild(canvas, panel, time);
         canvas.restoreToCount(content);
-        if (deck == null) drawSource(canvas, moving, sourceAlpha * (1 - reveal));
+        if (source != null && deck == null && fraction < 1) drawSource(canvas, moving, fraction);
         canvas.restoreToCount(saved);
     }
 
@@ -204,14 +208,12 @@ final class PanelFlight extends FrameLayout {
                 mix(origin.bottom - window[1], discDestination.bottom, fraction));
     }
 
-    private void drawSource(Canvas canvas, RectF frame, float opacity) {
-        if (source == null || opacity <= 0 || frame.isEmpty()) return;
-        float scale = Math.min(1 + .12f * motion.progress(),
-                Math.min(frame.width() / captureWidth, frame.height() / captureHeight));
+    private void drawSource(Canvas canvas, RectF frame, float p) {
+        // Fold the control into the top edge. The exposed area underneath is fully opaque.
         int saved = canvas.save();
-        if (opacity < 1) canvas.saveLayerAlpha(frame, Math.round(opacity * 255));
-        canvas.translate(frame.centerX() - captureWidth * scale / 2,
-                frame.centerY() - captureHeight * scale / 2);
+        float scale = Math.min(1f, frame.width() / captureWidth);
+        canvas.translate(frame.centerX() - captureWidth * scale / 2, frame.top);
+        canvas.clipRect(0, 0, frame.width(), captureHeight * (1 - p));
         canvas.scale(scale, scale);
         if (Build.VERSION.SDK_INT >= 29 && recording != null && canvas.isHardwareAccelerated()) {
             canvas.drawRenderNode(recording);

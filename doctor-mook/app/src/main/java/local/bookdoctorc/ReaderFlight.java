@@ -1,6 +1,5 @@
 package local.bookdoctorc;
 
-import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Camera;
 import android.graphics.Canvas;
@@ -53,9 +52,7 @@ final class ReaderFlight extends FrameLayout {
         sourceAlpha = source == null ? 1 : source.getAlpha();
         boolean cover = source != null && ShelfUi.BOOK_FACE.equals(source.getTag());
         sourceRadius = ui.dp(cover ? 3 : 10);
-        Configuration config = getResources().getConfiguration();
-        hinged = cover && config.smallestScreenWidthDp >= 600
-                && config.orientation == Configuration.ORIENTATION_LANDSCAPE;
+        hinged = cover;
         camera.setLocation(0, 0, -20f * getResources().getDisplayMetrics().density);
         cardWidth = source == null ? 0 : source.getWidth();
         cardHeight = source == null ? 0 : source.getHeight();
@@ -171,7 +168,8 @@ final class ReaderFlight extends FrameLayout {
         int clip = canvas.save();
         canvas.clipPath(outline);
         int page = canvas.save();
-        canvas.translate(bounds.centerX() - getWidth() * .5f, bounds.centerY() - getHeight() * .5f);
+        float fold = hinged ? 0 : origin.height() * (1 - fraction);
+        canvas.translate(bounds.centerX() - getWidth() * .5f, bounds.top + fold);
         canvas.drawColor(ui.paper);
         super.dispatchDraw(canvas);
         canvas.restoreToCount(page);
@@ -180,27 +178,21 @@ final class ReaderFlight extends FrameLayout {
     }
 
     private void drawCard(Canvas canvas, float fraction) {
-        float reveal = fraction;
-        if (reveal == 1) return;
-        float exposed = 1 - MotionGeometry.content(reveal);
-        float scale = Math.max(bounds.width() / origin.width(), bounds.height() / origin.height());
         int saved = canvas.save();
-        if (hinged) canvas.clipRect(bounds.left, bounds.top, bounds.left + bounds.width() * exposed, bounds.bottom);
-        else canvas.saveLayerAlpha(bounds, Math.round(255 * exposed));
         canvas.translate(bounds.left, bounds.top);
         if (hinged) {
+            // The same front cover opens around the spine, exposing the page underneath.
+            canvas.clipRect(0, 0, bounds.width() * (1 - fraction), bounds.height());
             camera.save();
-            camera.rotateY(-88 * reveal);
+            camera.rotateY(-90f * fraction);
             camera.getMatrix(perspective);
             camera.restore();
             canvas.concat(perspective);
-        }
-        if (hinged) canvas.scale(scale, scale);
-        else {
-            float zoom = 1 + fraction * .18f;
-            canvas.translate((bounds.width() - origin.width() * zoom) * .5f,
-                    (bounds.height() - origin.height() * zoom) * .5f);
-            canvas.scale(zoom, zoom);
+            float scale = Math.max(bounds.width() / origin.width(), bounds.height() / origin.height());
+            canvas.scale(scale, scale);
+        } else {
+            canvas.clipRect(0, 0, bounds.width(), origin.height() * (1 - fraction));
+            canvas.translate((bounds.width() - origin.width()) * .5f, 0);
         }
         canvas.translate(-visible.left, -visible.top);
         if (Build.VERSION.SDK_INT >= 29 && card != null && canvas.isHardwareAccelerated()) {

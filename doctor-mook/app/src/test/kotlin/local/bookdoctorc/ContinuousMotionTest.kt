@@ -4,15 +4,49 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ContinuousMotionTest {
-    @Test fun reversalUsesSameOutlineAndOpacity() {
-        var last = -1f
+    @Test fun reversalUsesSameOutlineAndCoordinates() {
         for (step in 0..1000) {
             val p = step / 1000f
-            val t = MotionGeometry.content(p)
-            assertTrue(t >= last && t in 0f..1f)
-            assertEquals(1f, t + MotionGeometry.content(1f - p), .000001f)
             assertEquals(MotionGeometry.mix(743f, -12f, p), MotionGeometry.mix(-12f, 743f, 1f - p), .0001f)
-            last = t
+        }
+    }
+
+    @Test fun trackArtExpandsThroughTheEntireFlight() {
+        for (start in listOf(82f, 88f, 113f)) for (finish in listOf(330f, 592f, 828f)) {
+            var previous = start
+            for (i in 1..1000) {
+                val p = i / 1000f
+                val side = MotionGeometry.mix(start, finish, p)
+                assertTrue(side > previous)
+                assertEquals(side, MotionGeometry.mix(finish, start, 1f - p), .0002f)
+                previous = side
+            }
+        }
+    }
+
+    @Test fun captionArcReturnsToExactRowAndPlayerPositions() {
+        for (overlap in listOf(69f, 80f, 100f)) {
+            assertEquals(0f, MotionGeometry.separation(overlap, 55f, 0f), 0f)
+            assertEquals(0f, MotionGeometry.separation(overlap, 55f, 1f), 0f)
+            assertEquals(0f, MotionGeometry.separation(overlap, -120f, .5f), 0f)
+            var previous = 0f
+            for (i in 1..1000) {
+                val p = i / 1000f
+                val bend = MotionGeometry.separation(overlap, 55f, p)
+                assertTrue(bend >= 0 && kotlin.math.abs(previous - bend) < 1f)
+                previous = bend
+            }
+        }
+    }
+
+    @Test fun transportStaysBelowCaptionsOnTheEntireArc() {
+        for (i in 0..1000) {
+            val p = i / 1000f
+            val bend = MotionGeometry.separation(80f, 55f, p) * .68f
+            val height = MotionGeometry.mix(122f, 1424f, p)
+            val subtitleBottom = MotionGeometry.mix(98f, 905f, p) + bend
+            val seekTop = height - MotionGeometry.bottomInset(416f, bend, p) - 66f * p
+            assertTrue(seekTop > subtitleBottom)
         }
     }
 

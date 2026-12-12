@@ -143,23 +143,20 @@ final class HistoryPage {
             finishChange();
             return;
         }
-        if (!returning) {
-            activeFace.setAlpha(0f);
-            activeFace.setTranslationX(ui.dp(19));
-        }
+        int width = Math.max(1, area.getWidth());
+        if (!returning) activeFace.setTranslationX(width);
+        float target = activeFace.getTranslationX();
         View[] pages = new View[area.getChildCount()];
-        float[] opacity = new float[pages.length], x = new float[pages.length];
+        float[] x = new float[pages.length];
         for (int i = 0; i < pages.length; i++) {
             pages[i] = area.getChildAt(i);
-            opacity[i] = pages[i].getAlpha();
             x[i] = pages[i].getTranslationX();
         }
         changeMotion = new MotionProgress(Transitions.LOCAL_MS, Transitions.OPEN_CLOSE, p -> {
             for (int i = 0; i < pages.length; i++) {
                 View page = pages[i];
                 boolean incoming = page == activeFace;
-                page.setAlpha(MotionGeometry.mix(opacity[i], incoming ? 1 : 0, p));
-                page.setTranslationX(MotionGeometry.mix(x[i], incoming ? 0 : -ui.dp(19), p));
+                page.setTranslationX(MotionGeometry.pageX(x[i], target, width, incoming, p));
             }
         });
         changeMotion.move(1, this::finishChange);

@@ -10,7 +10,6 @@ import java.util.*;
 final class BoxMotion {
     private final ViewGroup tray;
     private final ShelfUi.BoxTile source;
-    private final Map<Long,View> covers;
     private final List<MovingBook> moving = new ArrayList<>();
     private final MotionLayer layer = new MotionLayer();
     private final View header;
@@ -24,7 +23,6 @@ final class BoxMotion {
     BoxMotion(ViewGroup tray,View anchor,Map<Long,View> covers,View header){
         this.tray=tray;
         source=anchor instanceof ShelfUi.BoxTile tile?tile:null;
-        this.covers=covers;
         this.header=header;
         originalAlpha = source == null ? 1 : source.getAlpha();
         Rect visible = new Rect();
@@ -65,10 +63,9 @@ final class BoxMotion {
     void paint(float progress){
         if(tray.getWidth()<=0)return;
         if(source!=null && !hidden){source.setAlpha(0);hidden=true;}
-        float reveal = MotionGeometry.content(progress);
-        header.setAlpha(reveal);
+        header.setTranslationY((progress - 1) * header.getHeight());
         if (tray.getBackground() instanceof Surface surface) surface.setProgress(progress);
-        for (View cover : covers.values()) cover.setAlpha(source == null ? 1 : reveal);
+
         // Only the travelling copy owns each spine until its geometry exactly matches the cover.
         for (MovingBook book : moving) book.cover.setAlpha(progress >= 1 ? book.alpha : 0);
         layer.progress = progress;
@@ -91,18 +88,23 @@ final class BoxMotion {
         private final View host;
         private final OakFrame wood;
         private final Rect last=new Rect();
-        private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+        private float progress;
         private SurfaceCapture bay;
         Surface(View host,OakFrame wood){this.host=host;this.wood=wood;}
         void setProgress(float progress) {
-            paint.setAlpha(Math.round(255 * (1 - MotionGeometry.content(progress))));
+            this.progress = progress;
         }
         @Override public void draw(Canvas canvas){
             Rect mask=host.getClipBounds();
             if(mask==null)mask=getBounds();
             if(!last.equals(mask)){last.set(mask);wood.setBounds(mask);}
             wood.draw(canvas);
-            if (bay != null && paint.getAlpha() > 0) bay.draw(canvas, mask, paint.getAlpha());
+            if (bay != null && progress < 1) {
+                int save = canvas.save();
+                canvas.clipRect(mask.left, mask.top, mask.right, mask.bottom - progress * mask.height());
+                bay.draw(canvas, mask, 255);
+                canvas.restoreToCount(save);
+            }
         }
         @Override public void setAlpha(int alpha){wood.setAlpha(alpha);}
         @Override public void setColorFilter(ColorFilter color){wood.setColorFilter(color);}
@@ -110,7 +112,6 @@ final class BoxMotion {
     }
 
     private final class MotionLayer extends Drawable {
-        private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
         private final Rect target = new Rect(), viewport = new Rect();
         private final int[] host = new int[2];
         private final Camera camera = new Camera();
@@ -149,12 +150,14 @@ final class BoxMotion {
                 camera.restore();
                 canvas.concat(perspective);
                 canvas.scale(width / cover.getWidth(), height / cover.getHeight());
-                if (p > 0) cover.draw(canvas);
-                paint.setAlpha(Math.round(255 * (1 - MotionGeometry.content(p))));
-                if (paint.getAlpha() > 0) {
-                    target.set(0, 0, cover.getWidth(), cover.getHeight());
-                    book.spine.draw(canvas, target, paint.getAlpha());
-                }
+                // One solid spine narrows as its cover turns into view.
+                float spine = (1 - p) * book.start.width() * cover.getWidth() / width;
+                int face = canvas.save();
+                canvas.clipRect(spine, 0, cover.getWidth(), cover.getHeight());
+                cover.draw(canvas);
+                canvas.restoreToCount(face);
+                target.set(0, 0, Math.round(spine), cover.getHeight());
+                if (target.width() > 0) book.spine.draw(canvas, target, 255);
                 canvas.restoreToCount(item);
             }
             canvas.restoreToCount(save);

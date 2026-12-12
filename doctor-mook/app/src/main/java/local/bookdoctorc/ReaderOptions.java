@@ -58,7 +58,6 @@ final class ReaderOptions {
                 size.height = Math.round(rows.getMeasuredHeight() * p);
             } else size.height = ShelfUi.WRAP;
             rows.setLayoutParams(size);
-            rows.setAlpha(p);
             arrow.setRotation(180 * p);
             if (p == 0) rows.setVisibility(View.GONE);
         });

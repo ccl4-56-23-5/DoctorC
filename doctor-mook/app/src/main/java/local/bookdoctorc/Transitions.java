@@ -48,16 +48,23 @@ final class Transitions {
         class Previous extends android.graphics.drawable.Drawable implements View.OnAttachStateChangeListener {
             final MotionProgress motion = new MotionProgress(LOCAL_MS, OPEN_CLOSE, this::frame);
             final android.graphics.Rect dst = new android.graphics.Rect();
-            final float alpha = view.getAlpha();
+            final android.graphics.Rect region = new android.graphics.Rect();
             void frame(float p) {
-                view.setAlpha(p);
-                view.setTranslationY(rise * (1 - p));
+                int cut = Math.round(visible.height() * p);
+                region.set(visible.left, visible.top,
+                        visible.right, visible.top + cut);
+                if (p >= 1) view.setClipBounds(null);
+                else view.setClipBounds(region);
                 dst.set(from);
                 dst.offset(0, -Math.round(rise * p));
                 invalidateSelf();
             }
             public void draw(android.graphics.Canvas canvas) {
-                old.draw(canvas, dst, Math.round(255 * alpha * (1 - motion.progress())));
+                int save = canvas.save();
+                int seam = from.top + Math.round(from.height() * motion.progress());
+                canvas.clipRect(from.left, seam, from.right, from.bottom);
+                old.draw(canvas, dst, 255);
+                canvas.restoreToCount(save);
             }
             public void setAlpha(int alpha) {}
             public void setColorFilter(android.graphics.ColorFilter filter) {}
@@ -70,8 +77,7 @@ final class Transitions {
                 view.removeOnAttachStateChangeListener(this);
                 old.release();
                 if (swaps.remove(view) != null) {
-                    view.setAlpha(1);
-                    view.setTranslationY(0);
+                    view.setClipBounds(null);
                 }
             }
         }

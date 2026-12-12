@@ -1,14 +1,14 @@
 # MookDoctorC
 
-MookDoctorC是Android TXT／EPUB阅读器、CLM 2播客和音乐播放器，通过FileDoctorC迁移本地资料。包名为`local.bookdoctorc`，当前版本为1.1.5+43，版本码为43，支持Android 8.0（API 26）及以上。
+MookDoctorC是Android TXT／EPUB阅读器、CLM 2播客和音乐播放器，通过FileDoctorC迁移本地资料。包名为`local.bookdoctorc`，当前版本为1.1.6+44，版本码为44，支持Android 8.0（API 26）及以上。
 
 [维护文档](维护文档.md) · [设定记录](设定记录.md) · [FileDoctorC 迁移接口](FileDoctorC迁移接口.md)
 
 ## 安装与升级
 
-Android使用`MookDoctorC-1.1.5+43.apk`安装。Windows的CLM Studio 0.2.1+5可从上一正式发行获取。从旧版MookDoctorC或兼容的BookDoctorC升级时，直接打开APK并确认覆盖安装。新版沿用原包名和签名，保留应用数据。若文件授权失效，从「我的」重新授权原目录。换机请使用模块迁移。
+Android使用`MookDoctorC-1.1.6+44.apk`安装。Windows的CLM Studio 0.2.1+5可从上一正式发行获取。从旧版MookDoctorC或兼容的BookDoctorC升级时，直接打开APK并确认覆盖安装。新版沿用原包名和签名，保留应用数据。若文件授权失效，从「我的」重新授权原目录。换机请使用模块迁移。
 
-书架、播客、音乐、记录和设置沿用统一导航，支持浅色与深色主题。长按液态玻璃底栏可以拖动选区。连续换页时，选区和页面一起跟随最新选择。打开书籍菜单后可从所选行继续阅读、编辑或导出，返回时回到菜单。
+书架、播客、音乐、记录和设置沿用统一导航，支持浅色与深色主题。底栏按RikkaHub的Haze零深度路径保留背景细节和边缘折射。长按底栏可以拖动选区。连续换页时，选区和页面一起跟随最新选择。点击曲目，原封面随行框放大，歌名和作者移到播放器中的对应位置。返回时收回原行。打开书籍菜单后可从所选行继续阅读、编辑或导出，返回时回到菜单。
 
 ## 使用
 
@@ -62,7 +62,7 @@ Android 文档 URI 是书籍入口。TXT 读取源流，EPUB 通过可定位的�
 
 ## 构建
 
-在工作区PowerShell中运行`& .\build-local.ps1`。指定`-SignedApk <绝对路径>`使用公用PKCS#12的`bookdoctorc`别名签名。Gradle Wrapper 9.5.0、AGP 9.2.1、JDK 17、SDK Platform 37和Build Tools 37.0.0。缓存写入`.cache/MookDoctorC-build-1.1.5+43`。
+在工作区PowerShell中运行`& .\build-local.ps1`。指定`-SignedApk <绝对路径>`使用公用PKCS#12的`bookdoctorc`别名签名。Gradle Wrapper 9.5.0、AGP 9.2.1、JDK 17、SDK Platform 37和Build Tools 37.0.0。缓存写入`.cache/MookDoctorC-build-1.1.6+44`。
 
 独立克隆后设置JDK 17和Android SDK Platform 37，在仓库根目录运行`gradlew.bat :app:assembleRelease`可构建通用包。兼容现有CLM的发行包通过本机受控的`build-local.ps1`注入加密读取材料，可选用`-ClmPlaybackKeyFile <本地路径>`指定受控输入。覆盖安装需要原发行签名。
 

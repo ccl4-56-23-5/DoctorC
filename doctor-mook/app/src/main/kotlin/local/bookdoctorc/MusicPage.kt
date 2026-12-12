@@ -393,6 +393,7 @@ internal class MusicPage(
             words.addView(artist)
             view.addView(words, LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1f).apply { marginStart = ui.px(12) })
             view.addView(length)
+            view.setTag(R.id.track_parts, PlayerMorph.Row(cover, title, artist, length, ui.dp(11f), false))
             view.setOnClickListener { click(song, view) }
         }
         fun refresh(model: MusicPlayback) {
@@ -435,6 +436,7 @@ internal class MusicPage(
             text.addView(source)
             target.addView(text, LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1f).apply { marginStart = ui.px(10) })
             view.addView(target, LinearLayout.LayoutParams(0, ShelfUi.MATCH, 1f))
+            view.setTag(R.id.track_parts, PlayerMorph.Row(artworkView, title, source, play, ui.dp(8f), true))
             target.setContentDescription("展开播放器")
             target.setOnClickListener { activity.showNowPlaying(view) }
             play.setTextColor(0xff9de0c7.toInt())

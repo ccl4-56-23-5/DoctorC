@@ -173,6 +173,8 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
             else buttons.addView(item, LinearLayout.LayoutParams(0, ui.px(48), 1f))
         }
         controls.addView(buttons)
+        view.setTag(R.id.player_parts, PlayerMorph.Player(backdrop, artStage, title, sub,
+            rateButton, seek, position, duration, buttons, ui.dp(22f)))
         lyricFrame(0f)
         observe(view, music, listener)
         sync()
@@ -200,14 +202,13 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
     }
 
     private fun lyricFrame(fraction: Float) {
-        coverFace.scaleX = 1f - .06f * fraction
-        coverFace.scaleY = coverFace.scaleX
-        coverFace.alpha = 1f - fraction
-        coverFace.elevation = ui.px(3) * (1f - fraction)
-        coverFace.visibility = if (fraction < 1f) View.VISIBLE else View.INVISIBLE
-        lyrics.alpha = fraction
-        lyrics.translationY = ui.px(10) * (1f - fraction)
-        lyrics.visibility = if (fraction > 0f) View.VISIBLE else View.INVISIBLE
+        // Two sides of one hinged surface share a single angle. Swap at edge-on.
+        val front = fraction < .5f
+        val face = if (front) coverFace else lyrics
+        coverFace.visibility = if (front) View.VISIBLE else View.INVISIBLE
+        lyrics.visibility = if (front) View.INVISIBLE else View.VISIBLE
+        face.cameraDistance = ui.dp(1800f).toFloat()
+        face.rotationY = if (front) -180f * fraction else 180f * (1f - fraction)
         backdrop.reveal(fraction)
     }
 

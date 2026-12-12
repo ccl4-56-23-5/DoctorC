@@ -1,0 +1,4 @@
+<resources>
+    <item name="track_parts" type="id"/>
+    <item name="player_parts" type="id"/>
+</resources>

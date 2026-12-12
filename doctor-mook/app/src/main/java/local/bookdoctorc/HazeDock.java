@@ -19,8 +19,8 @@ import java.nio.charset.StandardCharsets;
 
 /** Haze 2.1.0 Regular optics, using Mook's independent View background and geometry. */
 final class HazeDock {
-    private static final float DEPTH = 0f, BLUR_DP = 16f, REFRACTION_DP = 48f, TINT = .20f;
-    private static final float REFRACTION = .7f;
+    private static final float DEPTH = 0f, BLUR_DP = 16f, REFRACTION_DP = 56f, TINT = .20f;
+    private static final float REFRACTION = .96f;
     private final Context context;
     private final float density;
     private final Paint fallback = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -97,6 +97,7 @@ final class HazeDock {
             canvas.drawColor(withAlpha(surface, available ? .58f : .92f));
         }
         canvas.restoreToCount(saved);
+        if (Build.VERSION.SDK_INT >= 33 && available && canvas.isHardwareAccelerated() && capture.optical != null) return;
         // A narrow light-facing bevel stays visible when the page below is completely uniform.
         if (edge == null || edgeHeight != h || edgeDark != colors.dark) {
             edgeDark = colors.dark;
@@ -153,8 +154,10 @@ final class HazeDock {
             optical = candidate;
             pad = (int) Math.ceil(density * (optical == null ? BLUR_DP * 2 : REFRACTION_DP * REFRACTION + BLUR_DP));
             float blurRadius = BLUR_DP * density;
-            // Depth controls optical distortion only. The glass backing remains blurred.
-            blur = RenderEffect.createBlurEffect(blurRadius, blurRadius, Shader.TileMode.CLAMP);
+            // Haze 2.1 RuntimeShaderGlassDelegate selects the original input at zero depth.
+            // 16dp is the configured blur radius, also used by the API 31/32 fallback.
+            blur = optical == null || DEPTH > 0f
+                    ? RenderEffect.createBlurEffect(blurRadius, blurRadius, Shader.TileMode.CLAMP) : null;
         }
 
         void record(View source, int dx, int dy, int w, int h, float corner, boolean night, int paper, boolean dirty) {
@@ -169,17 +172,20 @@ final class HazeDock {
                 node.setPosition(-pad, -pad, w + pad, h + pad);
                 if (Build.VERSION.SDK_INT >= 33 && optical != null) {
                     RenderEffect effect = optical.configure(w, h, pad, corner, density, dark, surface);
-                    node.setRenderEffect(RenderEffect.createChainEffect(effect, blur));
+                    node.setRenderEffect(blur == null ? effect : RenderEffect.createChainEffect(effect, blur));
                 } else node.setRenderEffect(blur);
             }
             if (!dirty && !sizeChanged && !themeChanged && dx == x && dy == y && node.hasDisplayList()) return;
             x = dx;
             y = dy;
             Canvas record = node.beginRecording(w + 2 * pad, h + 2 * pad);
-            record.drawColor(surface);
-            record.translate(pad - dx, pad - dy);
-            source.draw(record);
-            node.endRecording();
+            try {
+                record.drawColor(surface);
+                record.translate(pad - dx, pad - dy);
+                source.draw(record);
+            } finally {
+                node.endRecording();
+            }
         }
 
         void draw(Canvas canvas) {
@@ -215,9 +221,9 @@ final class HazeDock {
             shader.setFloatUniform("edgeSoftness", density);
             shader.setFloatUniform("refractionHeight", Math.min(w, h) * .15f);
             shader.setFloatUniform("refractionStrength", REFRACTION);
-            shader.setFloatUniform("refractionFoldStrength", DEPTH);
+            shader.setFloatUniform("refractionFoldStrength", 0f);
             shader.setFloatUniform("refractionScale", REFRACTION_DP * density);
-            shader.setFloatUniform("edgeRefractionWidth", 20f * density);
+            shader.setFloatUniform("edgeRefractionWidth", 22f * density);
             shader.setFloatUniform("chromaticAberrationStrength", 0f);
             shader.setFloatUniform("chromaticAberrationMode", 0f);
             shader.setFloatUniform("surfaceProfile", 0f);
@@ -225,7 +231,7 @@ final class HazeDock {
             shader.setFloatUniform("fresnelExponent", 3f);
             shader.setFloatUniform("ambientResponse", dark ? .08f : .15f);
             shader.setFloatUniform("contrast", dark ? .08f : 0f);
-            shader.setFloatUniform("whitePoint", dark ? -.22f : .55f);
+            shader.setFloatUniform("whitePoint", dark ? -.22f : .43f);
             shader.setFloatUniform("chromaMultiplier", dark ? 1.1f : 1.5f);
             shader.setColorUniform("tintColor", withAlpha(surface, TINT));
 
@@ -233,9 +239,9 @@ final class HazeDock {
             rim.setFloatUniform("materialSize", w, h);
             rim.setFloatUniform("cornerRadii", radius, radius, radius, radius);
             rim.setFloatUniform("sampleStep", 2f);
-            rim.setFloatUniform("edgeSoftness", density);
+            rim.setFloatUniform("edgeSoftness", 1.15f * density);
             rim.setFloatUniform("specularIntensity", dark ? .38f : .48f);
-            rim.setFloatUniform("specularExponent", 24f);
+            rim.setFloatUniform("specularExponent", 18f);
             rim.setColorUniform("edgeShadow", dark ? 0x52000000 : 0x24000000);
             rim.setFloatUniform("lightPosition", -h, -h);
             // The retained Android rim shader is drawn directly and does not sample an input.

@@ -1018,8 +1018,9 @@ public final class MainActivity extends Activity {
             lastPlayerBarColor = usesAudioPalette() ? audioPaper() : ui.paper;
             present("正在播放", player.getView(), anchor, true, () -> {
                 musicPlayerPanel = null;
+                if (nowPlayingMini != null) nowPlayingMini.getView().setTranslationY(0);
                 applyPagePalette(usesAudioPalette());
-            }, null, MusicPage.colors(ui), player.getBackdrop(), ui.dp(13), () -> {}, null);
+            }, null, MusicPage.colors(ui), player.getBackdrop(), ui.dp(nowPlayingMini != null && anchor == nowPlayingMini.getView() ? 20 : 16), () -> {}, null);
             musicPlayerPanel = panels.peekLast();
         } else if (playback.currentItem() != null || playback.getOpeningTitle() != null) {
             showAudioPlayer(anchor);
@@ -1787,11 +1788,32 @@ public final class MainActivity extends Activity {
         if (audio != null) {
             FrameLayout enclosure = new FrameLayout(this);
             enclosure.setClickable(true);
+            if (body.getTag(R.id.player_parts) instanceof PlayerMorph.Player parts) {
+                parts.header = header;
+                enclosure.setTag(R.id.player_parts, parts);
+            }
             enclosure.addView(background, full());
             enclosure.addView(shell, full());
+            // Never flash a second copy of a just-tapped song below its expanding row.
+            java.util.function.Consumer<Float> frame = playerReady == null ? null : this::applyPlayerPalette;
+            if (musicPlayer && nowPlayingMini != null && anchor != nowPlayingMini.getView()) {
+                View mini = nowPlayingMini.getView();
+                int travel = ui.dp(GlassDock.trayHeight(ui) + 84);
+                mini.setTranslationY(travel);
+                frame = new java.util.function.Consumer<>() {
+                    private boolean returning;
+                    private float peak;
+                    public void accept(Float p) {
+                        applyPlayerPalette(p);
+                        if (p < peak) returning = true;
+                        peak = Math.max(peak, p);
+                        if (returning && peak > 0) mini.setTranslationY(travel * p / peak);
+                    }
+                };
+            }
             PanelFlight flight = new PanelFlight(ui, enclosure, full(), null, anchor,
                     anchored ? () -> panelOrigin(anchor) : null, sourceRadius, 0, audio.paper(), Transitions.PANEL_MS,
-                    playerReady == null ? null : this::applyPlayerPalette, playerDeck);
+                    frame, playerDeck);
             openFlight(flight, shell, release, playerReady);
             return;
         }

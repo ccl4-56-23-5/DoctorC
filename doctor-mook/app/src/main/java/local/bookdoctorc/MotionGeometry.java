@@ -1,6 +1,6 @@
 package local.bookdoctorc;
 
-/** Coordinates and opacity always use the same already-eased position, including on reversal. */
+/** All coordinates always use the same already-eased position, including on reversal. */
 final class MotionGeometry {
     private MotionGeometry() {}
 
@@ -13,8 +13,16 @@ final class MotionGeometry {
         return start + (end - start) * p;
     }
 
-    static float content(float p) {
-        return p * p * (3 - 2 * p);
+    // A row starts with captions beside its art. Pass the text under the lower edge
+    // of the growing square while each follows a smooth path to the measured layout.
+    static float separation(float rowOverlap, float finalGap, float p) {
+        if (rowOverlap <= 0 || finalGap <= 0) return 0;
+        float remaining = 1 - p;
+        return (rowOverlap + finalGap) * remaining * (1 - remaining * remaining * remaining * remaining);
+    }
+
+    static float bottomInset(float distance, float bend, float p) {
+        return Math.max(0, distance * p - bend * .85f);
     }
 
     // On a third tap, all partially visible siblings must clear the destination at the same instant.
