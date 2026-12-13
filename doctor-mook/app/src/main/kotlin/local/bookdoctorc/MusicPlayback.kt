@@ -15,6 +15,8 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.datasource.DefaultDataSource
 import java.io.File
 import java.util.concurrent.Executors
 import java.time.Instant
@@ -368,7 +370,25 @@ internal class MusicPlayback private constructor(context: Context) {
         if (data.art != null) artworkUnavailable.remove(key)
     }
 
-    private fun buildPlayer(): ExoPlayer = ExoPlayer.Builder(app).build().apply {
+    private val needCable = "DSD请连接有线耳机或USB音频设备"
+
+    private fun blockDsd() {
+        pause()
+        problem = needCable
+        changed()
+    }
+
+    private fun buildPlayer(dsd: Boolean): ExoPlayer {
+        if (!dsd) return configure(ExoPlayer.Builder(app).build())
+        lateinit var player: ExoPlayer
+        val output = DsdOutput(app) {
+            main.post { if (engine === player && current?.isDsd == true) blockDsd() }
+        }
+        player = ExoPlayer.Builder(app, output).build()
+        return configure(player)
+    }
+
+    private fun configure(engine: ExoPlayer): ExoPlayer = engine.apply {
         val player = this
         setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
@@ -414,7 +434,7 @@ internal class MusicPlayback private constructor(context: Context) {
 
             override fun onPlayWhenReadyChanged(value: Boolean, reason: Int) { changed() }
             override fun onPlayerError(error: PlaybackException) {
-                problem = "无法播放这首曲目"
+                problem = if (current?.isDsd == true) "请使用未压缩的单声道或立体声DSF/DFF" else "无法播放这首曲目"
                 changed()
             }
         })
@@ -440,22 +460,34 @@ internal class MusicPlayback private constructor(context: Context) {
     private fun select(song: MusicStore.Song, resume: Boolean, push: Boolean) {
         if (moving) return
         activate()
-        val player = engine ?: buildPlayer().also { engine = it }
         val old = current
         if (old?.key != song.key && push && old != null) previous.addLast(old.key)
         save()
-        player.pause()
+        engine?.pause()
+        if (song.isDsd || old?.isDsd == true) {
+            engine?.release()
+            engine = null
+        }
         pendingStart = null
         current = song
         problem = null
         counted = false
         request(song)
+        prefs.edit().putString("last", song.key).apply()
+        if (song.isDsd && !hasCable(app)) {
+            blockDsd()
+            return
+        }
+        val player = engine ?: buildPlayer(song.isDsd).also { engine = it }
         val item = MediaItem.Builder().setUri(song.uri).setMediaId(song.key).build()
-        player.setMediaItem(item)
+        if (song.isDsd) {
+            val source = ProgressiveMediaSource.Factory(DefaultDataSource.Factory(app),
+                androidx.media3.extractor.ExtractorsFactory { arrayOf(DsdExtractor()) })
+            player.setMediaSource(source.createMediaSource(item))
+        } else player.setMediaItem(item)
         player.setPlaybackSpeed(speed)
         // Prepare from the start so a stale position cannot end this item before its duration is known.
         pendingStart = if (resume) (stats[song.key]?.position ?: song.position).takeIf { it > 0 } else null
-        prefs.edit().putString("last", song.key).apply()
         player.prepare()
         AudioMediaService.ensureRunning(app)
         player.play()
@@ -477,6 +509,10 @@ internal class MusicPlayback private constructor(context: Context) {
     fun resume() {
         if (moving) return
         val song = current ?: return
+        if (song.isDsd) {
+            if (!hasCable(app)) return blockDsd()
+            problem = null
+        }
         val player = engine
         if (player == null || player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) {
             select(song, resume = player?.playbackState != Player.STATE_ENDED, push = false)
@@ -492,7 +528,10 @@ internal class MusicPlayback private constructor(context: Context) {
     fun seekTo(position: Long) {
         if (moving) return
         val song = current ?: return
-        if (engine == null) select(song, resume = false, push = false)
+        if (engine == null) {
+            if (song.isDsd && !hasCable(app)) return blockDsd()
+            select(song, resume = false, push = false)
+        }
         pendingStart = null
         engine?.seekTo(position.coerceIn(0, duration.takeIf { it > 0 } ?: Long.MAX_VALUE))
         save()

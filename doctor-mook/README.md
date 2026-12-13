@@ -1,16 +1,19 @@
 # MookDoctorC
 
-MookDoctorC是Android TXT／EPUB阅读器、CLM 2播客和音乐播放器，通过FileDoctorC迁移本地资料。包名为`local.bookdoctorc`，当前版本为1.1.7+45，版本码为45，支持Android 8.0（API 26）及以上。
+MookDoctorC是Android TXT／EPUB阅读器、CLM 2播客和音乐播放器，通过FileDoctorC迁移本地资料。包名为`local.bookdoctorc`，当前版本为1.1.8+46，版本码为46，支持Android 8.0（API 26）及以上。
 
 [维护文档](维护文档.md) · [设定记录](设定记录.md) · [FileDoctorC 迁移接口](FileDoctorC迁移接口.md)
 
 ## 安装与升级
 
-Android使用`MookDoctorC-1.1.7+45.apk`安装。Windows的CLM Studio 0.2.1+5可从上一正式发行获取。从旧版MookDoctorC或兼容的BookDoctorC升级时，直接打开APK并确认覆盖安装。新版沿用原包名和签名，保留应用数据。若文件授权失效，从「我的」重新授权原目录。换机请使用模块迁移。
+Android使用`MookDoctorC-1.1.8+46.apk`安装。Windows的CLM Studio 0.2.1+5可从上一正式发行获取。从旧版MookDoctorC或兼容的BookDoctorC升级时，直接打开APK并确认覆盖安装。新版沿用原包名和签名，保留应用数据。若文件授权失效，从「我的」重新授权原目录。换机请使用模块迁移。
 
 书架、播客、音乐、记录和设置沿用统一导航，支持浅色与深色主题。底栏按RikkaHub的Haze零深度路径保留背景细节和边缘折射。长按底栏可以拖动选区。连续换页时，选区和页面一起跟随最新选择。点击曲目，原封面随行框放大，歌名和作者移到播放器中的对应位置。返回时收回原行。打开书籍菜单后可从所选行继续阅读、编辑或导出，返回时回到菜单。
 
 ## 使用
+
+- 未压缩的DSF与DFF音乐可在有线音频输出下播放。支持单声道与立体声DSD64至DSD512，流式转为PCM。暂不支持DST压缩、SACD镜像和原生DSD直通。连接有线耳机、USB音频设备等有线输出后点播放，拔线暂停，重新连接后手动续播。
+- 点击播放条展开播放器，点右侧定位钮回到当前曲目。拖动进度条可预览时间，松开后跳转。歌手信息右侧的倍速数值可设置全局或单曲倍速。
 
 在「我的 → 用FileDoctorC迁移 → 移出已导入的音乐」按时间、编号和样例歌曲选择一批。选择本机Music文件夹并授权，确认后歌曲会保存在其中的Mook-编号子目录。每首歌经回读校验后释放应用内副本，无需再导入或更换音乐文件夹。请保留目录授权。出现中断时重新选择原批次和原目标目录即可继续。File接收的.bdcm原包独立保留。
 
@@ -64,7 +67,7 @@ Android 文档 URI 是书籍入口。TXT 读取源流，EPUB 通过可定位的�
 
 ## 构建
 
-在工作区PowerShell中运行`& .\build-local.ps1`。指定`-SignedApk <绝对路径>`使用公用PKCS#12的`bookdoctorc`别名签名。Gradle Wrapper 9.5.0、AGP 9.2.1、JDK 17、SDK Platform 37和Build Tools 37.0.0。缓存写入`.cache/MookDoctorC-build-1.1.7+45`。
+在工作区PowerShell中运行`& .\build-local.ps1`。指定`-SignedApk <绝对路径>`使用公用PKCS#12的`bookdoctorc`别名签名。Gradle Wrapper 9.5.0、AGP 9.2.1、JDK 17、SDK Platform 37和Build Tools 37.0.0。缓存写入`.cache/MookDoctorC-build-1.1.8+46`。
 
 独立克隆后设置JDK 17和Android SDK Platform 37，在仓库根目录运行`gradlew.bat :app:assembleRelease`可构建通用包。兼容现有CLM的发行包通过本机受控的`build-local.ps1`注入加密读取材料，可选用`-ClmPlaybackKeyFile <本地路径>`指定受控输入。覆盖安装需要原发行签名。
 

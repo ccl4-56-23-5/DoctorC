@@ -34,6 +34,11 @@ final class DesignHome {
     private static final Palette RADIO_NIGHT = new Palette(0xff1e1919, 0xff271f1c, 0xff302623, 0xfffff3e9,
             0xffcdbab0, 0xff473933, 0xff553729, 0xffffb693);
     static Palette books(boolean night) { return night ? NIGHT : PAPER; }
+    private static final Palette MUSIC_DAY = new Palette(0xfff4f6fa, 0xfffafbfe, 0xffffffff, 0xff1c273b,
+            0xff56647a, 0xffdfe4ed, 0xffe1e9f7, 0xff354e77);
+    private static final Palette MUSIC_NIGHT = new Palette(0xff121825, 0xff192131, 0xff222d40, 0xfff1f4fc,
+            0xffb6c3d9, 0xff334159, 0xff304360, 0xffb7cff8);
+    static Palette music(boolean night) { return night ? MUSIC_NIGHT : MUSIC_DAY; }
     static Palette podcast(boolean night) { return night ? RADIO_NIGHT : RADIO; }
     static AudiobookPage.Colors audio(Palette p) {
         return new AudiobookPage.Colors(p.canvas(), p.paper(), p.ink(), p.muted(), p.accent(), p.rule(), p.selected());

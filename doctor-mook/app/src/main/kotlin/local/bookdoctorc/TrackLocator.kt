@@ -26,13 +26,14 @@ internal class TrackLocator(
     private val viewport: TrackViewport, private val rows: ViewGroup,
     private val inset: Int = 0, private val materialize: ((MusicStore.Song) -> Unit)? = null
 ) {
-    private val color = DesignHome.books(ui.dark)
-    private val button = MusicPage.iconButton(ui, color.canvas()).apply {
+    private val color = DesignHome.music(ui.dark)
+    private val size = if (inset == 0) 48 else GlassDock.stripSize(ui)
+    private val button = MusicPage.iconButton(ui, if (ui.dark) color.canvas() else color.accent()).apply {
         id = R.id.track_locator
         contentDescription = "定位当前曲目"
         setImageResource(R.drawable.locate_track)
-        background = PaperMenu.press(ui, color.accent(), 24)
-        elevation = ui.px(5).toFloat()
+        background = PaperMenu.press(ui, if (ui.dark) color.accent() else 0xffd5e4ff.toInt(), size / 2 + 1)
+        elevation = ui.px(3).toFloat()
         // Rows can arrive during the first layout. Always measure this fixed overlay so
         // the first matching key gets a usable touch target in that same frame.
         visibility = View.INVISIBLE
@@ -50,9 +51,11 @@ internal class TrackLocator(
     val busy get() = travel != null || pending != null
 
     init {
-        host.addView(button, FrameLayout.LayoutParams(ui.px(48), ui.px(48), Gravity.BOTTOM or Gravity.END).apply {
-            marginEnd = ui.px(if (inset == 0) 8 else 18)
-            bottomMargin = inset + ui.px(9)
+        val diameter = if (inset == 0) ui.px(size) else GlassDock.stripSizePx(ui)
+        host.addView(button, FrameLayout.LayoutParams(diameter, diameter, Gravity.BOTTOM or
+            (if (inset == 0) Gravity.END else Gravity.CENTER_HORIZONTAL)).apply {
+            if (inset == 0) marginEnd = ui.px(8) else leftMargin = (GlassDock.trayWidthPx(ui) - width) / 2
+            bottomMargin = if (inset == 0) ui.px(9) else inset
         })
         viewport.interrupt = ::cancel
         MusicPage.observe(host, music, Runnable { refresh() })
@@ -76,6 +79,7 @@ internal class TrackLocator(
         val present = key != null && (materialize != null || rows.isAttachedToWindow &&
             (0 until rowCount).any { rows.getChildAt(it).getTag(R.id.track_key) == key })
         button.visibility = if (present) View.VISIBLE else View.INVISIBLE
+        if (inset != 0) (ui.context as? MainActivity)?.alignPlayingStrip()
     }
 
     private fun locate() {
@@ -100,7 +104,7 @@ internal class TrackLocator(
     private fun center(key: String) {
         if (!rows.isAttachedToWindow || !viewport.isAttachedToWindow) return
         val start = viewport.scrollY
-        val reserve = inset + ui.px(65)
+        val reserve = if (inset == 0) ui.px(65) else inset + GlassDock.stripSizePx(ui) + ui.px(8)
         val middle = start + (viewport.height - reserve) / 2
         val bounds = Rect()
         var best = Int.MAX_VALUE

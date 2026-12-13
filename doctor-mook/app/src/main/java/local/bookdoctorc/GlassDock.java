@@ -27,7 +27,7 @@ final class GlassDock extends LinearLayout {
     private float selection;
     private final DockGeometry layout = new DockGeometry();
     private int active;
-    private boolean audioColors;
+    private boolean audioColors, musicColors;
     private int dockSurface;
     private final IntConsumer changePage;
     private final Runnable hold=this::startDrag;
@@ -127,6 +127,23 @@ final class GlassDock extends LinearLayout {
         }
     }
 
+    static int trayWidthPx(ShelfUi ui) {
+        return ui.dp(Math.min(TabletLayout.wide(ui) ? 436 : 354,
+                ui.context.getResources().getConfiguration().screenWidthDp - 32));
+    }
+
+    static int stripSize(ShelfUi ui) { return trayHeight(ui) - 9; }
+    // Centered FrameLayout children shift by the full margin difference. Equal parity
+    // keeps both outside edges pixel-aligned with the tray at fractional densities.
+    static int stripSizePx(ShelfUi ui) {
+        int size = ui.dp(stripSize(ui));
+        return size + ((trayWidthPx(ui) - size) & 1);
+    }
+    static int locatorSpacePx(ShelfUi ui) {
+        return (stripSizePx(ui) + ui.dp(10) + 1) & ~1;
+    }
+    static int stripBottomPx(ShelfUi ui) { return ui.dp(trayHeight(ui) + 20); }
+
     static int trayHeight(ShelfUi ui) {
         float scale = ui.context.getResources().getConfiguration().fontScale;
         return (TabletLayout.wide(ui) ? 65 : 61) + Math.round(11 * Math.max(0, scale - 1));
@@ -192,7 +209,8 @@ final class GlassDock extends LinearLayout {
         slide.start();
     }
 
-    void useAudioColors(boolean value, int surface) {
+    void useAudioColors(boolean value, int surface, boolean music) {
+        musicColors = music;
         dockSurface = surface;
         glass.surface(surface);
         lens.surface(surface);
@@ -202,8 +220,8 @@ final class GlassDock extends LinearLayout {
     }
 
     private void colorLabels() {
-        int inactive = ui.dark ? 0xffb3c4bf : audioColors ? 0xff50625e : ui.secondary;
-        int accent = ui.dark ? 0xffb8f8df : 0xff0b5442;
+        int inactive = musicColors ? DesignHome.music(ui.dark).muted() : ui.dark ? 0xffb3c4bf : audioColors ? 0xff50625e : ui.secondary;
+        int accent = musicColors ? DesignHome.music(ui.dark).accent() : ui.dark ? 0xffb8f8df : 0xff0b5442;
         for (int i : visible) {
             float fill = Math.max(0, 1 - Math.abs(selection - indexOf(i)));
             int color = ShelfUi.mix(inactive, accent, fill);
@@ -321,7 +339,7 @@ final class GlassDock extends LinearLayout {
                 indicator.height() * .5f);
         // Like the tray, the travelling capsule samples the page directly, never the tray or its labels.
         drawGlass(canvas, lens, indicator, dirty, radius);
-        paint.setColor(ui.dark ? 0x365de7bd : 0x30109a74);
+        paint.setColor(musicColors ? (ui.dark ? 0x405f89d6 : 0x304c71aa) : (ui.dark ? 0x365de7bd : 0x30109a74));
         canvas.drawRoundRect(indicator, radius, radius, paint);
         int under = canvas.save();
         // Shield is clipped to the actual stadium. Avoid a foreground halo beyond the glass.

@@ -46,6 +46,17 @@ internal object MusicMetadata {
         }
         var title = song.displayName
         var artist = song.folder.substringAfterLast('/')
+        if (song.isDsd) {
+            val format = runCatching {
+                context.contentResolver.openInputStream(song.uri)?.buffered()?.use {
+                    Dsd.parse(it, song.bytes.takeIf { n -> n > 0 } ?: -1)
+                }
+            }.getOrNull()
+            val description = format?.let { "DSD" + (it.rate / (it.pcmRate / 2)) } ?: "DSD"
+            val info = Info(title, "$description · $artist", null, (format?.durationUs ?: 0L) / 1000, emptyList())
+            if (format != null) runCatching { disk.write(song, info) }
+            return info
+        }
         var duration = 0L
         var image: Bitmap? = null
         var complete = false

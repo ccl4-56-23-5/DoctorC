@@ -53,7 +53,7 @@ internal class MusicPage(
     private var feature: Feature? = null
     private val playlistArt = ArrayList<ArtBinding>()
     private val listener = Runnable { render() }
-    private val locator = TrackLocator(ui, music, host, viewport, songs, ui.px(GlassDock.trayHeight(ui) + 77)) { song ->
+    private val locator = TrackLocator(ui, music, host, viewport, songs, GlassDock.stripBottomPx(ui)) { song ->
         // Bring the actual track forward in this shuffle, even after the 240-row window has advanced.
         val remaining = bag.drop(index).filterNot { it.key == song.key }
         bag = listOf(song) + remaining
@@ -67,7 +67,7 @@ internal class MusicPage(
     }
 
     init {
-        DesignHome.header(activity, ui, DesignHome.books(ui.dark), content, "音乐", false, "搜索曲目") { search(it) }
+        DesignHome.header(activity, ui, DesignHome.music(ui.dark), content, "音乐", false, "搜索曲目") { search(it) }
         val wide = TabletLayout.wide(ui)
         val library = if (wide) ui.column() else content
         val tracks = if (wide) ui.column() else content
@@ -192,12 +192,12 @@ internal class MusicPage(
         featured.addView(art, FrameLayout.LayoutParams(ui.px(248), ShelfUi.MATCH, Gravity.END))
         val veil = View(activity).apply {
             background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(0xff112e29.toInt(), 0xe4173933.toInt(), 0x24173933))
+                intArrayOf(0xff182438.toInt(), 0xe4263752.toInt(), 0x24263752))
         }
         featured.addView(veil, FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH))
         val stack = ui.column()
         stack.setPadding(ui.px(15), ui.px(12), ui.px(48), ui.px(14))
-        val category = ui.text(caption, 11, 0xff9de0c7.toInt(), false)
+        val category = ui.text(caption, 11, 0xffc6dcff.toInt(), false)
         stack.addView(category)
         val title = label(ui, playlist.title, 24, 0xfffbf3e9.toInt(), true)
         title.typeface = Typeface.create("serif", Typeface.BOLD)
@@ -292,10 +292,10 @@ internal class MusicPage(
         body.setTag(R.id.motion_art, cover)
         val controls = ui.row()
         controls.gravity = Gravity.CENTER_VERTICAL
-        controls.addView(ui.text("${list.songs.size} 首", 12, ui.secondary, false),
+        controls.addView(ui.text("${list.songs.size} 首", 12, colors.muted(), false),
             LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1f))
-        val sort = ui.action("", null)
-        val order = ui.action("", null)
+        val sort = ui.action("", null).apply { setTextColor(colors.accent()) }
+        val order = ui.action("", null).apply { setTextColor(colors.accent()) }
         controls.addView(sort)
         controls.addView(order)
         body.addView(controls)
@@ -331,7 +331,11 @@ internal class MusicPage(
 
     private fun search(anchor: View) {
         val page = ui.column()
-        val field = activity.input("曲目、文件名或歌单", "")
+        val field = activity.input("曲目、文件名或歌单", "").apply {
+            setTextColor(colors.ink())
+            setHintTextColor(colors.muted())
+            highlightColor = colors.control()
+        }
         page.addView(field)
         val scroll = TrackViewport(activity)
         val rows = ui.column()
@@ -448,33 +452,35 @@ internal class MusicPage(
     class Mini(private val activity: MainActivity, private val ui: ShelfUi, private val music: MusicPlayback,
                private val podcast: ClmPlayback) {
         val view = ui.row()
-        val artworkView = image(ui, 8)
-        private val title = label(ui, "", 14, 0xfffcf4eb.toInt(), true)
-        private val source = label(ui, "", 11, 0xffc3dbd0.toInt(), false)
+        val artworkView = image(ui, 19)
+        private val title = label(ui, "", 14, 0xfff8faff.toInt(), true)
+        private val source = label(ui, "", 11, 0xffc4d1e6.toInt(), false)
         private val play = ui.action("▶", null)
         private var bitmap: Bitmap? = null
         private var artKey: String? = null
         init {
             view.gravity = Gravity.CENTER_VERTICAL
-            view.setPadding(ui.px(8), ui.px(6), ui.px(6), ui.px(6))
-            view.background = ui.rounded(if (ui.dark) 0xff263f3a.toInt() else 0xff163d35.toInt(), 20)
+            view.setPadding(ui.px(7), 0, ui.px(4), 0)
+            view.background = ui.rounded(if (ui.dark) 0xff303e57.toInt() else 0xff253653.toInt(), GlassDock.stripSize(ui) / 2 + 1)
             view.elevation = ui.px(3).toFloat()
             val target = ui.row()
             target.gravity = Gravity.CENTER_VERTICAL
             val artworkSlot = FrameLayout(activity)
             artworkSlot.addView(artworkView, FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH))
-            target.addView(artworkSlot, LinearLayout.LayoutParams(ui.px(41), ui.px(41)))
+            target.addView(artworkSlot, LinearLayout.LayoutParams(ui.px(38), ui.px(38)))
             val text = ui.column()
             text.addView(title)
             text.addView(source)
             target.addView(text, LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1f).apply { marginStart = ui.px(10) })
             view.addView(target, LinearLayout.LayoutParams(0, ShelfUi.MATCH, 1f))
             view.setTag(R.id.motion_heading, title)
-            view.setTag(R.id.track_parts, PlayerMorph.Row(artworkView, title, source, play, ui.dp(8f), true))
+            view.setTag(R.id.track_parts, PlayerMorph.Row(artworkView, title, source, play, ui.dp(19f), true))
             target.setContentDescription("展开播放器")
             target.setOnClickListener { activity.showNowPlaying(view) }
-            play.setTextColor(0xff9de0c7.toInt())
+            play.setTextColor(0xffc6dcff.toInt())
             play.gravity = Gravity.CENTER
+            play.setPadding(0, 0, 0, 0)
+            play.background = PaperMenu.press(ui, Color.TRANSPARENT, 24)
             view.addView(play, LinearLayout.LayoutParams(ui.px(44), ShelfUi.MATCH))
             play.setOnClickListener {
                 if (music.isActive && music.current != null) music.toggle() else podcast.toggle()
@@ -496,9 +502,17 @@ internal class MusicPage(
             }
             update(title, if (isMusic) music.title else podcast.openingTitle ?: podcast.trackNames.getOrNull(podcast.selected)
                 ?: podcast.albumTitle.orEmpty())
-            update(source, if (isMusic) "音乐 · " + music.artist else "播客 · " + (podcast.albumTitle ?: item?.folder.orEmpty()))
+            update(source, if (isMusic) music.problem ?: ("音乐 · " + music.artist) else "播客 · " + (podcast.albumTitle ?: item?.folder.orEmpty()))
             val paused = !(if (isMusic) music.wantsPlayback else podcast.wantsPlayback)
-            update(play, if (paused) "▶" else "Ⅱ")
+            if (play.tag != paused) {
+                play.tag = paused
+                play.text = ""
+                val glyph = activity.getDrawable(if (paused) R.drawable.play_glyph else R.drawable.pause_glyph)!!.mutate()
+                glyph.setTint(0xffe1edff.toInt())
+                glyph.setBounds(0, 0, ui.px(25), ui.px(25))
+                play.setPadding(ui.px(10), 0, ui.px(9), 0)
+                play.setCompoundDrawables(glyph, null, null, null)
+            }
             val description = if (paused) "播放" else "暂停"
             if (play.contentDescription != description) play.contentDescription = description
         }
@@ -517,8 +531,8 @@ internal class MusicPage(
             R.drawable.music_mode_local, R.drawable.music_mode_all)
         private val FALLBACK = intArrayOf(R.drawable.mook_music_0, R.drawable.mook_music_1, R.drawable.mook_music_2, R.drawable.mook_music_3)
 
-        @JvmStatic fun colors(ui: ShelfUi): AudiobookPage.Colors = DesignHome.audio(DesignHome.books(ui.dark))
-        @JvmStatic fun wall(ui: ShelfUi) = DesignHome.books(ui.dark).wall()
+        @JvmStatic fun colors(ui: ShelfUi): AudiobookPage.Colors = DesignHome.audio(DesignHome.music(ui.dark))
+        @JvmStatic fun wall(ui: ShelfUi) = DesignHome.music(ui.dark).wall()
 
         @JvmStatic fun history(activity: MainActivity, ui: ShelfUi, music: MusicPlayback, target: LinearLayout,
                                songs: List<MusicStore.Song>, times: Map<String, Long>) {

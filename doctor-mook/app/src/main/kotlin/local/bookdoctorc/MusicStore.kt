@@ -21,6 +21,7 @@ internal object MusicStore {
     ) {
         val key: String get() = uri.toString()
         val revision = Revision(key, bytes, modified, name, folder)
+        val isDsd: Boolean get() = Dsd.matches(name)
         val displayName: String get() = name.substringBeforeLast('.', name)
     }
 
@@ -52,7 +53,7 @@ internal object MusicStore {
     }
 
     private val extensions = setOf("mp3", "m4a", "aac", "flac", "ogg", "opus", "wav", "amr", "mp4", "webm", "mka")
-    fun isMusic(name: String) = name.substringAfterLast('.', "").lowercase(Locale.ROOT) in extensions
+    fun isMusic(name: String) = name.substringAfterLast('.', "").lowercase(Locale.ROOT) in extensions || Dsd.matches(name)
 
     @Synchronized fun scan(context: Context, db: SQLiteDatabase, directory: Uri, signal: CancellationSignal): List<Song> {
         val files = LibraryScanner.scan(context, directory, signal, ::isMusic)

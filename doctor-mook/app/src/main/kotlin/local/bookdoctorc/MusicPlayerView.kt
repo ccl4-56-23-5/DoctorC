@@ -1,6 +1,5 @@
 package local.bookdoctorc
 
-import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.RenderEffect
@@ -42,8 +41,8 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
     private val sub = label(ui, "", 14, colors.muted(), false)
     private val position = ui.text("", 11, colors.muted(), false)
     private val duration = ui.text("", 11, colors.muted(), false)
-    private val seek = SeekBar(activity)
-    private val action = iconButton(ui, if (ui.dark) 0xff142f26.toInt() else Color.WHITE)
+    private val seek = MusicTimeline(ui)
+    private val action = iconButton(ui, if (ui.dark) 0xff17243a.toInt() else Color.WHITE)
     private val mode = iconButton(ui, colors.ink())
     private val artStage = FrameLayout(activity)
     private val coverFace = FrameLayout(activity)
@@ -54,8 +53,16 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
     private val scroll = lyrics.scroll
     private val words = ui.column()
     private val rateButton = ui.action("1×") {}.apply {
-        background = PaperMenu.press(ui, colors.card(), 16)
-        setTextColor(colors.accent())
+        setPadding(ui.px(4), 0, 0, 0)
+        gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        background = PaperMenu.press(ui, Color.TRANSPARENT, 20)
+        val chevron = activity.getDrawable(R.drawable.rate_chevron)!!.mutate()
+        chevron.setTint(colors.muted())
+        setCompoundDrawablesWithIntrinsicBounds(null, null, chevron, null)
+        compoundDrawablePadding = ui.px(3)
+        setSingleLine()
+        setAutoSizeTextTypeUniformWithConfiguration(11, 15, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+        setTextColor(colors.muted())
         setOnClickListener { SpeedSheet.open(activity, ui, music, it) }
     }
     private val lyricMotion = MotionProgress(Transitions.ANCHORED_MENU_MS, Transitions.OPEN_CLOSE, ::lyricFrame)
@@ -118,56 +125,59 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
         } else {
             view.addView(artStage, stageSize)
             val controlWidth = ui.px(minOf(346, config.screenWidthDp - 64).coerceAtLeast(166))
-            view.addView(controls, LinearLayout.LayoutParams(controlWidth, ShelfUi.WRAP).apply {
+            view.addView(controls, LinearLayout.LayoutParams(controlWidth, ShelfUi.WRAP, 1f).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
                 topMargin = ui.px(26)
             })
         }
         val track = ui.row().apply { gravity = Gravity.CENTER_VERTICAL }
-        val labels = ui.column()
         if (Build.VERSION.SDK_INT >= 28) title.isAccessibilityHeading = true
-        labels.addView(title)
-        labels.addView(sub, LinearLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP).apply { topMargin = ui.px(3) })
-        track.addView(labels, LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1f))
-        track.addView(rateButton, LinearLayout.LayoutParams(ui.px(78), ui.px(44)).apply {
-            marginStart = ui.px(6)
-        })
+        controls.addView(title)
+        sub.maxLines = 2
+        track.addView(sub, LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1f))
+        track.addView(rateButton, LinearLayout.LayoutParams(ui.px(90), ui.px(44)))
         controls.addView(track)
-        ui.spacer(controls, 18)
-        seek.max = 1000
-        seek.splitTrack = false
-        seek.setPadding(ui.px(8), 0, ui.px(8), 0)
-        seek.progressTintList = ColorStateList.valueOf(colors.accent())
-        seek.progressBackgroundTintList = ColorStateList.valueOf(colors.border())
-        seek.thumbTintList = ColorStateList.valueOf(colors.accent())
+        controls.addView(View(activity), LinearLayout.LayoutParams(1, ui.px(16), if (wide) 0f else .24f))
+        listOf(position, duration).forEach {
+            it.fontFeatureSettings = "tnum"
+            it.textSize = 12f
+        }
+        position.setTextColor(colors.accent())
         seek.contentDescription = "播放进度"
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(bar: SeekBar, value: Int, user: Boolean) {
-                if (user) update(position, timestamp(music.duration * value / 1000))
+                bar.invalidate()
+                if (user) {
+                    seek.stopFollowing()
+                    val at = music.duration * value / bar.max
+                    update(position, timestamp(at))
+                    if (!seeking) music.seekTo(at)
+                }
             }
-            override fun onStartTrackingTouch(bar: SeekBar) { seeking = true }
+            override fun onStartTrackingTouch(bar: SeekBar) { seeking = true; seek.dragging(true) }
             override fun onStopTrackingTouch(bar: SeekBar) {
                 seeking = false
-                music.seekTo(music.duration * bar.progress / 1000)
+                seek.dragging(false)
+                music.seekTo(music.duration * bar.progress / bar.max)
             }
         })
-        controls.addView(seek, LinearLayout.LayoutParams(ShelfUi.MATCH, ui.px(33)))
+        controls.addView(seek, LinearLayout.LayoutParams(ShelfUi.MATCH, ui.px(44)))
         val ruler = ui.row()
         ruler.addView(position, LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1f))
         ruler.addView(duration)
         controls.addView(ruler)
-        ui.spacer(controls, 16)
+        controls.addView(View(activity), LinearLayout.LayoutParams(1, ui.px(if (wide) 38 else 32), 1f))
         val buttons = ui.row().apply { gravity = Gravity.CENTER_VERTICAL }
         mode.setOnClickListener { music.cycleMode() }
         val queue = transport(R.drawable.queue_glyph, "播放队列") {}
         queue.setOnClickListener { showQueue(queue) }
         val previous = transport(R.drawable.previous_glyph, "上一首", music::previous)
         val next = transport(R.drawable.next_glyph, "下一首") { music.next() }
-        action.background = PaperMenu.press(ui, if (ui.dark) 0xff9de0c7.toInt() else colors.accent(), 32)
+        action.background = PaperMenu.press(ui, colors.accent(), 34)
         action.setImageResource(R.drawable.play_glyph)
         action.contentDescription = "播放"
         action.setOnClickListener { music.toggle() }
-        val primary = ui.px(if (wide) 66 else 60)
+        val primary = ui.px(if (wide) 68 else 64)
         for (item in listOf(mode, previous, action, next, queue)) {
             if (item === action) buttons.addView(item, LinearLayout.LayoutParams(primary, primary))
             else buttons.addView(item, LinearLayout.LayoutParams(0, ui.px(48), 1f))
@@ -371,8 +381,12 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
         if (!seeking) {
             update(position, timestamp(music.position))
             val progress = if (music.duration > 0)
-                (1000L * (music.position / 1000 * 1000) / music.duration).toInt().coerceIn(0, 1000) else 0
-            if (seek.progress != progress) seek.progress = progress
+                (music.position * seek.max / music.duration).toInt().coerceIn(0, seek.max) else 0
+            if (seek.progress != progress) {
+                val smooth = music.playing && progress > seek.progress &&
+                    (progress - seek.progress) * music.duration / seek.max < 1500
+                seek.follow(progress, smooth)
+            }
         }
         val ready = music.duration > 0
         update(duration, timestamp(music.duration))

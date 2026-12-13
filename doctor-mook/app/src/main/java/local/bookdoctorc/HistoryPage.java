@@ -26,7 +26,7 @@ final class HistoryPage {
     private static final int[] NIGHT_COLORS = {0xff243532, 0xff2f544b, 0xff426f62, 0xff5ead91, 0xff92e0c2};
     private static final int[] LISTEN_DAY = {0xffe8edfb, 0xffcdd6f7, 0xffa4b2e6, 0xff7284cb, 0xff47599e};
     private static final int[] LISTEN_NIGHT = {0xff303952, 0xff3f4d77, 0xff5365a0, 0xff7c90d2, 0xffb6c4f9};
-    private static final int[] MUSIC_DAY = {0xffe5eeec, 0xffc9e4df, 0xff87c3bb, 0xff3d928c, 0xff20645f};
+    private static final int[] MUSIC_DAY = {0xffe7edf7, 0xffc6d4eb, 0xff91add4, 0xff6382b0, 0xff354e77};
     private static final int[] MUSIC_NIGHT = {0xff303e4f, 0xff3d5570, 0xff507395, 0xff7295b5, 0xffadcbdf};
     private static final String[] RANGES = {"无阅读", "少于 5 分钟", "5 到 19 分钟", "20 到 59 分钟", "至少 1 小时"};
 
@@ -34,7 +34,7 @@ final class HistoryPage {
     private final ShelfUi ui;
     private final PageMorph area;
     private final Face readingFace, cdFace, musicFace;
-    private final TextView pageTitle;
+    private final TextView brand, pageTitle;
     private final ImageButton change;
     private View activeFace;
     private MotionProgress changeMotion;
@@ -81,7 +81,7 @@ final class HistoryPage {
         LinearLayout header = ui.row();
         header.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout titleCol = ui.column();
-        TextView brand = ui.text("ACTIVITY", 10, ui.accent, true);
+        brand = ui.text("ACTIVITY", 10, ui.accent, true);
         brand.setLetterSpacing(.18f);
         titleCol.addView(brand);
         pageTitle = heading("", TabletLayout.wide(ui) ? 32 : 28, ui.ink);
@@ -144,6 +144,9 @@ final class HistoryPage {
         if (outgoing != null) outgoing.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         pageTitle.setText(ModuleTabs.LABELS[module] + "记录");
         pageTitle.setTextColor(face.ink());
+        brand.setTextColor(face.isMusic ? face.palette().accent() : ui.accent);
+        change.setBackground(DesignHome.surface(ui, face.isMusic ? face.palette().card() : ui.paper,
+                face.isMusic ? face.palette().border() : ui.rule, 14));
         change.setImageTintList(android.content.res.ColorStateList.valueOf(face.ink()));
         change.setContentDescription("切换记录模块 · " + ModuleTabs.LABELS[module]);
         selectedModule.accept(module);
@@ -516,8 +519,8 @@ final class HistoryPage {
             label.setSingleLine(true);
             numbers.addView(label);
             copy.addView(numbers);
-            ShareBar bar = new ShareBar(share, listening ? audio.border() : ui.rule,
-                    listening ? audio.accent() : ui.accent);
+            ShareBar bar = new ShareBar(share, listening || isMusic ? palette().border() : ui.rule,
+                    listening || isMusic ? palette().accent() : ui.accent);
             LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(ShelfUi.MATCH, ui.dp(5));
             size.topMargin = ui.dp(5);
             copy.addView(bar, size);

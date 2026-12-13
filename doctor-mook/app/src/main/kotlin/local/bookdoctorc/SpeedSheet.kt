@@ -18,7 +18,7 @@ internal object SpeedSheet {
         val details = ui.text("", 13, colors.muted(), false)
         val tabs = mutableListOf<TextView>()
         val choices = linkedMapOf<Float, TextView>()
-        val back = ui.action("本曲跟随全局", {})
+        val back = ui.action("本曲跟随全局", {}).apply { setTextColor(colors.accent()) }
         fun paint(button: TextView, selected: Boolean) {
             button.isSelected = selected
             button.setTextColor(if (selected) colors.paper() else colors.ink())
@@ -53,7 +53,7 @@ internal object SpeedSheet {
         details.setPadding(ui.dp(5f),ui.dp(9f),ui.dp(5f),ui.dp(9f))
         shell.addView(details)
         val close = activity.showSettingsMenu(shell, anchor, Runnable {})
-        header.addView(ui.action("完成") { close.accept(null) })
+        header.addView(ui.action("完成") { close.accept(null) }.apply { setTextColor(colors.accent()) })
         for (group in listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 1.1f).sorted().chunked(4)) {
             val row = ui.row()
             shell.addView(row)

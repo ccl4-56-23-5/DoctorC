@@ -229,15 +229,18 @@ public final class MainActivity extends Activity {
                 || pageIndex == ModuleTabs.HISTORY && recordModule != ModuleTabs.BOOKS;
     }
 
+    private boolean usesMusicPalette() {
+        return pageIndex == ModuleTabs.MUSIC || pageIndex == ModuleTabs.HISTORY && recordModule == ModuleTabs.MUSIC;
+    }
+
     private int audioPaper() {
-        boolean musicColors = pageIndex == ModuleTabs.MUSIC || pageIndex == ModuleTabs.HISTORY && recordModule == ModuleTabs.MUSIC;
-        return (musicColors ? MusicPage.colors(ui) : AudiobookPage.Colors.forMode(ui.dark)).paper();
+        return (usesMusicPalette() ? MusicPage.colors(ui) : AudiobookPage.Colors.forMode(ui.dark)).paper();
     }
 
     private void applyPagePalette(boolean audio) {
         root.setBackgroundColor(pageIndex == ModuleTabs.PODCAST
                 ? DesignHome.podcast(ui.dark).canvas() : audio ? audioPaper() : ui.paper);
-        dock.useAudioColors(audio, audio ? audioPaper() : ui.paper);
+        dock.useAudioColors(audio, audio ? audioPaper() : ui.paper, usesMusicPalette());
         if (Build.VERSION.SDK_INT >= 29) getWindow().setNavigationBarContrastEnforced(!audio && bookNavigationContrast);
     }
 
@@ -327,7 +330,7 @@ public final class MainActivity extends Activity {
                         if (book != null) openReader(book, face);
                     }, (source, face) -> openAudioItem(source, face, face.getWidth() * .475f));
             recordsPage.setTag(history);
-            history.bindLocator(recordsPage, scroller, ui.dp(GlassDock.trayHeight(ui) + 77));
+            history.bindLocator(recordsPage, scroller, GlassDock.stripBottomPx(ui));
         } else if (pageIndex == 1) {
             base.setTag(new AudiobookShelf(this, ui, content, playback));
             audioShelfPage = base;
@@ -342,10 +345,8 @@ public final class MainActivity extends Activity {
     private void bindBasePage(boolean slide, boolean audioColors) {
         if (dock == null) {
             dock = new GlassDock(this, ui, this::switchTab);
-            boolean wide = TabletLayout.wide(ui);
-            int width = Math.min(wide ? 436 : 354, getResources().getConfiguration().screenWidthDp - 32);
             FrameLayout.LayoutParams floating = new FrameLayout.LayoutParams(
-                    ui.dp(width + GlassDock.SIDE_OVERSCAN * 2), ui.dp(GlassDock.trayHeight(ui) + GlassDock.VERTICAL_OVERSCAN * 2),
+                    GlassDock.trayWidthPx(ui) + 2 * ui.dp(GlassDock.SIDE_OVERSCAN), ui.dp(GlassDock.trayHeight(ui) + GlassDock.VERTICAL_OVERSCAN * 2),
                     Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
             floating.bottomMargin = ui.dp(10 - GlassDock.VERTICAL_OVERSCAN);
             root.addView(dock, floating);
@@ -354,9 +355,9 @@ public final class MainActivity extends Activity {
         if (nowPlayingMini == null) {
             nowPlayingMini = new MusicPage.Mini(this, ui, music, playback);
             FrameLayout.LayoutParams strip = new FrameLayout.LayoutParams(
-                    ui.dp(Math.min(420, getResources().getConfiguration().screenWidthDp - 28)), ui.dp(57),
+                    GlassDock.trayWidthPx(ui), GlassDock.stripSizePx(ui),
                     Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-            strip.bottomMargin = ui.dp(GlassDock.trayHeight(ui) + 20);
+            strip.bottomMargin = GlassDock.stripBottomPx(ui);
             root.addView(nowPlayingMini.getView(), strip);
         }
         syncNowPlaying();
@@ -1017,9 +1018,24 @@ public final class MainActivity extends Activity {
         toast(done.getAlreadyRestored() ? "此迁移文件已恢复" : "已恢复 " + done.getCount() + " 个源文件及记录");
     }
 
+    void alignPlayingStrip() {
+        if (nowPlayingMini == null || base == null) return;
+        View locator = base.findViewById(R.id.track_locator);
+        int gap = locator != null && locator.getVisibility() == View.VISIBLE
+                ? GlassDock.locatorSpacePx(ui) : 0;
+        View bar = nowPlayingMini.getView();
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) bar.getLayoutParams();
+        int width = GlassDock.trayWidthPx(ui) - gap;
+        if (lp.width == width && lp.rightMargin == gap / 2) return;
+        lp.width = width;
+        lp.rightMargin = gap / 2;
+        bar.setLayoutParams(lp);
+    }
+
     private void syncNowPlaying() {
         if (nowPlayingMini == null) return;
         nowPlayingMini.sync();
+        alignPlayingStrip();
         if (reader != null || overlay != null) nowPlayingMini.getView().setVisibility(View.GONE);
     }
 
@@ -1032,7 +1048,7 @@ public final class MainActivity extends Activity {
                 musicPlayerPanel = null;
                 if (nowPlayingMini != null) nowPlayingMini.getView().setTranslationY(0);
                 applyPagePalette(usesAudioPalette());
-            }, null, MusicPage.colors(ui), player.getBackdrop(), ui.dp(nowPlayingMini != null && anchor == nowPlayingMini.getView() ? 20 : 16), () -> {}, null);
+            }, null, MusicPage.colors(ui), player.getBackdrop(), ui.dp(nowPlayingMini != null && anchor == nowPlayingMini.getView() ? GlassDock.stripSize(ui) / 2f : 16), () -> {}, null);
             musicPlayerPanel = panels.peekLast();
         } else if (playback.currentItem() != null || playback.getOpeningTitle() != null) {
             showAudioPlayer(anchor);
@@ -1789,6 +1805,7 @@ public final class MainActivity extends Activity {
                 ? TabletLayout.contentWidth(ui, 624, scroll ? 1040 : 960) : ShelfUi.MATCH;
         if (scroll) {
             TrackViewport content = pageViewport(bodyWidth);
+            if (musicPlayer) content.setFillViewport(true);
             content.setVerticalScrollBarEnabled(false);
             content.addView(body, new ScrollView.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP, Gravity.CENTER_HORIZONTAL));
             View scrollHost = body.getTag(R.id.track_list) instanceof ViewGroup rows
