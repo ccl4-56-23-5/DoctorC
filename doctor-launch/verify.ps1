@@ -2,7 +2,7 @@ param([string]$FixturePath)
 
 $ErrorActionPreference = 'Stop'
 $workspace = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
-$fixture = if ($FixturePath) { [IO.Path]::GetFullPath($FixturePath) } elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot '.build\LaunchDoctorCFixture.exe')) { Join-Path $PSScriptRoot '.build\LaunchDoctorCFixture.exe' } else { Join-Path $workspace '.cache\LaunchDoctorC\0.1.8beta+9\LaunchDoctorCFixture.exe' }
+$fixture = if ($FixturePath) { [IO.Path]::GetFullPath($FixturePath) } elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot '.build\LaunchDoctorCFixture.exe')) { Join-Path $PSScriptRoot '.build\LaunchDoctorCFixture.exe' } else { Join-Path $workspace '.cache\LaunchDoctorC\0.1.9beta+10\LaunchDoctorCFixture.exe' }
 $fixtureRoot = Join-Path $env:LOCALAPPDATA 'StartupRelayFixture'
 $folder = Join-Path $fixtureRoot Startup
 $run = 'HKCU:\Software\StartupRelayFixtureRun'
@@ -40,6 +40,9 @@ foreach ($key in @($run, 'HKCU:\Software\StartupRelayFixtureApproved', $settings
 Assert (!(Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue)) 'Fixture task already exists'
 Assert (!(Get-ScheduledTask -TaskName $external -ErrorAction SilentlyContinue)) 'External fixture task already exists'
 
+$upgradeRoot = Join-Path $fixtureRoot 'Program Files\MI\HyperConnect'
+$old = Join-Path $upgradeRoot '2.0.4.577\hyperConnect.exe'
+$new = Join-Path $upgradeRoot '2.0.6.644\hyperConnect.exe'
 try {
     New-Item -ItemType Directory -Path $folder -Force | Out-Null
     New-Item -Path $run, $approved -Force | Out-Null
@@ -289,7 +292,46 @@ public static class LaunchDoctorCTest {
     $registry = Get-Item -LiteralPath $run
     Assert ($registry.GetValueKind('A') -eq 'ExpandString') 'Registry value type was not restored'
     Assert ($registry.GetValue('A', '', 'DoNotExpandEnvironmentNames') -ceq $first) 'Raw registry command was not restored'
+    foreach ($path in @($old,$new)) {
+        New-Item -ItemType Directory -Path (Split-Path $path) -Force | Out-Null
+        Copy-Item "$env:SystemRoot\System32\cmd.exe" $path
+    }
+    $name = 'com.xiaomi.hyperConnect'
+    $argsText = ' --auto-launched'
+    Set-Run $name ($old+$argsText)
+    Invoke-Fixture "--test-take $name"
+    $slot = Get-ChildItem "$settings\Items" | Where-Object { $_.GetValue('Name') -eq $name }
+    $rank = $slot.GetValue('Rank')
+    Set-Run $name ($new+' --changed')
+    Invoke-Fixture '--register'
+    Assert-Run $name $true
+    Assert ($slot.GetValue('Command') -eq ($old+$argsText)) 'Changed arguments were accepted'
+    Remove-Item -LiteralPath $old
+    Set-Run $name ($new+$argsText)
+    Invoke-Fixture '--register'
+    Assert-Run $name $false
+    Assert ($slot.GetValue('Command') -eq ($new+$argsText) -and $slot.GetValue('Rank') -eq $rank) 'Upgrade lost rank or command'
+    Copy-Item $new $old
+    Set-Run $name ($old+$argsText)
+    Invoke-Fixture '--register'
+    Assert-Run $name $true
+    Assert ($slot.GetValue('Command') -eq ($new+$argsText)) 'Downgrade accepted'
+    Remove-ItemProperty $run $name
+    $launchArgs = ' /d /c echo upgraded>>"'+$marker+'"'
+    Set-Run Retained ('"'+$old+'"'+$launchArgs)
+    Invoke-Fixture '--test-mode delay Retained'
+    Set-Run Retained ($new+$launchArgs)
+    Invoke-Fixture '--test-park com.xiaomi.hyperConnect'
+    Invoke-Fixture '--test-config 30 0 0'
+    Invoke-Fixture '--test-reset-run'
+    Invoke-Fixture '--run'
+    Assert (@(Get-Content $marker | Where-Object { $_ -eq 'upgraded' }).Count -eq 1) 'Updated program did not run exactly once'
+    $retained = Get-ChildItem "$settings\Items" | Where-Object { $_.GetValue('Name') -eq 'Retained' }
+    Assert ($retained.GetValue('Command') -eq ($new+$launchArgs)) 'Retained command stale'
+    Assert-Run Retained $true
     Invoke-Fixture '--unregister'
+    Assert ($registry.GetValue($name) -ceq ($new+$argsText)) 'Uninstall restored obsolete command'
+    Assert ($registry.GetValue('Retained') -ceq ($new+$launchArgs)) 'Retained upgrade lost'
     Assert-Run Missing $true
     Assert-Run New $true
     Assert-Run Parked $true
@@ -325,6 +367,13 @@ public static class LaunchDoctorCTest {
         if (Test-Path -LiteralPath $folder) { [IO.Directory]::Delete($folder) }
         foreach ($backup in @(Get-ChildItem -LiteralPath $fixtureRoot -File)) {
             if ($backup.Name -match '^\d+\.lnk(\.relay-tmp)?$') { Remove-Item -LiteralPath $backup.FullName }
+        }
+        foreach ($file in @($old,$new)) {
+            if ($file -and (Test-Path -LiteralPath $file)) { Remove-Item -LiteralPath $file }
+        }
+        foreach ($sub in @('MI\HyperConnect\2.0.4.577','MI\HyperConnect\2.0.6.644','MI\HyperConnect','MI','')) {
+            $dir = Join-Path "$fixtureRoot\Program Files" $sub
+            if (Test-Path -LiteralPath $dir) { [IO.Directory]::Delete($dir) }
         }
         [IO.Directory]::Delete($fixtureRoot)
     }

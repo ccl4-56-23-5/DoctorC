@@ -108,6 +108,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
                 auto prefs = preferences();
                 result = ensureTask(prefs.delay) && savePreferences(prefs) ? 0 : 1;
                 if (!result) {
+                    scan(ScanScope::Upgrades);
                     for (const auto& item : managedEntries())
                         if (item.blocked) setWindowsStartup(item.entry,&item,false);
                 }

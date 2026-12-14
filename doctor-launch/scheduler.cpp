@@ -427,6 +427,8 @@ int runQueue(DWORD previousExit) {
             if (!saveProgress(progress)) return 2;
         }
         if (!progress.planned) {
+            // Only disabled native entries can safely use a new command this logon.
+            scan(ScanScope::RetainedUpgrades);
             const auto original=discover();
             for (const auto& item : queue()) {
                 if (!queueReady(item,original)) ++progress.skipped;

@@ -168,8 +168,35 @@ bool missingFile(const std::wstring& path) {
     return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
 }
 
-// Inspect only an explicitly named, absolute local executable. Relative commands,
-// scripts, network paths and ambiguous unquoted paths still use Windows launch rules.
+struct Target { std::wstring path, args; };
+
+std::optional<Target> parseTarget(const std::wstring& line) {
+    const auto begin=line.find_first_not_of(L" \t");
+    if (begin==line.npos) return {};
+    const bool quoted=line[begin]==L'"';
+    const auto start=begin+quoted;
+    if (line.size()<start+7 || line[start+1]!=L':' || line[start+2]!=L'\\') return {};
+    auto end=line.find(L'"',start);
+    if (!quoted) {
+        // Updaters may omit quotes around Program Files paths.
+        end=start;
+        while ((end=line.find_first_of(L" \t\"",end))!=line.npos) {
+            if (line[end]==L'"') return {};
+            if (end>=start+4 && sameText(line.substr(end-4,4),L".exe")) break;
+            if (end+1<line.size() && (line[end+1]==L'-' || line[end+1]==L'/')) return {};
+            ++end;
+        }
+        if (end==line.npos) end=line.size();
+    } else if (end==line.npos) return {};
+    auto path=line.substr(start,end-start);
+    if (path.size()<7 || path.find_first_of(L":/*?\"",2)!=path.npos ||
+        !sameText(path.substr(path.size()-4),L".exe")) return {};
+    const auto tail=end+quoted;
+    if (tail<line.size() && line[tail]!=L' ' && line[tail]!=L'\t') return {};
+    const auto args=line.find_first_not_of(L" \t",tail);
+    return Target{path,args==line.npos ? L"" : line.substr(args)};
+}
+
 bool missingRunTarget(const Entry& item) {
     std::wstring command = item.command;
     if (item.type == REG_EXPAND_SZ) {
@@ -181,15 +208,9 @@ bool missingRunTarget(const Entry& item) {
         expanded.resize(written - 1);
         command = std::move(expanded);
     }
-    const auto begin = command.find_first_not_of(L" \t");
-    if (begin == std::wstring::npos) return false;
-    const bool quoted = command[begin] == L'"';
-    const auto start = begin + (quoted ? 1 : 0);
-    const auto end = command.find_first_of(quoted ? L"\"" : L" \t", start);
-    if (quoted && end == std::wstring::npos) return false;
-    const auto path = command.substr(start, end - start);
-    if (path.size() < 7 || path[1] != L':' || path[2] != L'\\' ||
-        !sameText(path.substr(path.size() - 4), L".exe")) return false;
+    auto target=parseTarget(command);
+    if (!target) return false;
+    const auto& path=target->path;
     const wchar_t drive[]{path[0], L':', L'\\', L'\0'};
     return GetDriveTypeW(drive) == DRIVE_FIXED && missingFile(path);
 }
@@ -785,7 +806,63 @@ bool removeInvalidStartup(const Entry& entry) {
     return RegFlushKey(run.handle)==ERROR_SUCCESS;
 }
 
-unsigned scan() {
+static std::vector<unsigned> versionParts(std::wstring part) {
+    if (part.starts_with(L"app-")) part.erase(0,4);
+    if (part.starts_with(L"v")) part.erase(0,1);
+    std::vector<unsigned> values;
+    size_t start=0;
+    for (;;) {
+        const auto dot=part.find(L'.',start);
+        const auto digits=part.substr(start,dot-start);
+        if (digits.empty() || digits.size()>9 || digits.find_first_not_of(L"0123456789")!=digits.npos) return {};
+        values.push_back(wcstoul(digits.c_str(),nullptr,10));
+        if (dot==part.npos) break;
+        start=dot+1;
+    }
+    if (values.size()<2) return {};
+    while (!values.empty() && !values.back()) values.pop_back();
+    return values;
+}
+
+// Only one version directory may change in the registered command.
+static bool versionUpgrade(const Entry& old, const Entry& next) {
+    if (old.type!=next.type || next.targetMissing) return false;
+    const auto before=parseTarget(old.command), after=parseTarget(next.command);
+    if (!before || !after || before->args!=after->args) return false;
+    const auto& a=before->path;
+    const auto& b=after->path;
+    size_t start=3;
+    if (!sameText(a.substr(0,start),b.substr(0,start))) return false;
+    for (;;) {
+        auto i=a.find(L'\\',start), j=b.find(L'\\',start);
+        if (i==a.npos || j==b.npos) return false;
+        auto x=a.substr(start,i-start), y=b.substr(start,j-start);
+        if (!sameText(x,y)) {
+            auto previous=versionParts(x), updated=versionParts(y);
+            if (start==3 || previous.empty() || updated<=previous ||
+                !sameText(a.substr(i),b.substr(j)) ||
+                b.find(L"\\..\\")!=b.npos || b.find(L"\\.\\")!=b.npos) return false;
+            const auto attr=GetFileAttributesW(b.c_str());
+            return attr!=INVALID_FILE_ATTRIBUTES && !(attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT));
+        }
+        start=i+1;
+    }
+}
+
+static bool refreshCommand(const Entry& entry, Managed& item) {
+    Key run(HKEY_CURRENT_USER,runKey,KEY_QUERY_VALUE|KEY_WOW64_64KEY);
+    Key saved(HKEY_CURRENT_USER,itemKey(item.id),KEY_QUERY_VALUE|KEY_SET_VALUE);
+    DWORD type{};
+    if (!run.handle || !saved.handle || stringValue(run.handle,entry.name.c_str(),&type)!=entry.command ||
+        type!=entry.type || stringValue(saved.handle,L"Command",&type)!=item.entry.command ||
+        type!=item.entry.type || !setString(saved.handle,L"Command",entry.command,entry.type) ||
+        RegFlushKey(saved.handle)!=ERROR_SUCCESS) return false;
+    item.entry=entry;
+    return true;
+}
+
+unsigned scan(ScanScope scope) {
+    const bool upgradesOnly=scope!=ScanScope::All;
     auto records = readRecords();
     bool automatic = preferences().automatic;
     unsigned failures{};
@@ -794,12 +871,17 @@ unsigned scan() {
         auto managed = std::find_if(records.active.begin(), records.active.end(),
             [&](const Managed& item) { return sameEntry(entry, item.entry); });
         if (managed != records.active.end()) {
-            if (managed->retainedOriginal) continue;
+            if (scope==ScanScope::RetainedUpgrades && !managed->retainedOriginal) continue;
+            const bool upgrade=!managed->blocked && !folderSource(entry.source) &&
+                (managed->retainedOriginal ? !entry.enabled && windowsStartupAccess(entry,false)!=StartupAccess::Unavailable : entry.enabled) &&
+                versionUpgrade(managed->entry,entry);
+            if (upgrade && !refreshCommand(entry,*managed)) { ++failures; continue; }
+            if (managed->retainedOriginal || (upgradesOnly && !upgrade)) continue;
             if (!managed->blocked && entry.targetMissing) continue;
             if (entry.enabled && !suppress(entry, *managed)) ++failures;
             continue;
         }
-        if (!automatic || !entry.eligible || !entry.enabled) continue;
+        if (upgradesOnly || !automatic || !entry.eligible || !entry.enabled) continue;
         auto excludes = [&](const Entry& item) { return sameEntry(entry, item); };
         if (std::any_of(records.exclusions.begin(), records.exclusions.end(), excludes)) continue;
         if (!takeOver(entry)) ++failures;
@@ -979,6 +1061,11 @@ bool launch(const Managed& item) {
                 return startBatchScript(target,argumentStart == std::wstring::npos ? L"" : command.substr(argumentStart));
             }
         }
+    }
+    if (const auto target=parseTarget(command)) {
+        auto line=L"\""+target->path+L"\"";
+        if (!target->args.empty()) line+=L" "+target->args;
+        return startWithoutConsole(std::move(line),target->path.c_str());
     }
     return startWithoutConsole(std::move(command));
 }

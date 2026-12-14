@@ -339,7 +339,7 @@ void Settings::refresh(bool applyScan, const std::wstring& message) {
     }
     displayedRules = preferences();
     taskReady = ensureTask(displayedRules.delay);
-    const unsigned failures=applyScan && taskReady ? relay::scan() : 0;
+    const unsigned failures=taskReady ? relay::scan(applyScan ? ScanScope::All : ScanScope::Upgrades) : 0;
     auto records = managedEntries();
     auto discoveries = discover();
     SendMessageW(list,LB_RESETCONTENT,0,0);
