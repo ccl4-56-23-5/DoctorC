@@ -195,7 +195,22 @@ internal class VideoFullscreen(
         refresh()
         if (!closing) {
             reveal(true)
-            root.post { if (isShowing && !closing && !trackingBack) animateTo(1f) }
+            // Leave the source visible while this separate window is being
+            // attached. Start moving only after an aligned frame was submitted.
+            val begin = Runnable {
+                if (isShowing && !closing && !trackingBack && fraction == 0f) animateTo(1f)
+            }
+            root.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+                override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int,
+                                            oldL: Int, oldT: Int, oldR: Int, oldB: Int) {
+                    if (r <= l || b <= t) return
+                    v.removeOnLayoutChangeListener(this)
+                    if (Build.VERSION.SDK_INT >= 29 && v.isHardwareAccelerated) {
+                        v.viewTreeObserver.registerFrameCommitCallback(begin)
+                    } else v.postOnAnimation { v.postOnAnimation(begin) }
+                    v.postDelayed(begin, 100)
+                }
+            })
         }
     }
 
@@ -350,10 +365,8 @@ internal class VideoFullscreen(
         stage.scaleY = scale
         stage.translationX = remaining * (start[0] - origin[0] + (inline.width - root.width) / 2f)
         stage.translationY = remaining * (start[1] - origin[1] + (inline.height - root.height) / 2f)
-        if (fraction > 0f || closing || trackingBack) {
-            destination.alpha = 0f
-            stage.alpha = 1f
-        }
+        stage.alpha = 1f
+        if (fraction > 0f || closing || trackingBack) destination.alpha = 0f
         controlLayer.visibility = if (controlLayer.alpha > .01f) View.VISIBLE else View.INVISIBLE
         video.invalidateOutline()
     }
