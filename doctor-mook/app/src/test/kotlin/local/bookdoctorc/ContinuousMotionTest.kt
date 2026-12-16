@@ -4,6 +4,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ContinuousMotionTest {
+    @Test fun fullscreenOpeningFollowsSampledEdge() {
+        val times = listOf(0, 22, 56, 91, 135, 169, 225, 271, 327, 400)
+        val values = listOf(0, 5, 33, 58, 77, 87, 95, 98, 99, 100)
+        times.zip(values).forEach { (ms, percent) ->
+            assertEquals(percent / 100f, FullscreenMotion.position(0f, 1f, ms / 400f, 0f), .045f)
+        }
+    }
+
+    @Test fun interruptedFullscreenResumesAtVisiblePosition() {
+        for (from in listOf(.05f,.15f,.35f,.55f,.8f,.99f)) for (to in listOf(0f,1f)) {
+            for (v in listOf(-3f,0f,3f)) {
+                assertEquals(from, FullscreenMotion.position(from,to,0f,v), 0f)
+                assertEquals(to, FullscreenMotion.position(from,to,1f,v), 0f)
+                for (i in 0..100) assertTrue(FullscreenMotion.position(from,to,i/100f,v) in 0f..1f)
+            }
+        }
+    }
     @Test fun reversalUsesSameOutlineAndCoordinates() {
         for (step in 0..1000) {
             val p = step / 1000f

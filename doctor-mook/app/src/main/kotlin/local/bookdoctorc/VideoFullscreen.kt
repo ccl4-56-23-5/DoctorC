@@ -19,6 +19,25 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import kotlin.math.roundToInt
 
+internal object FullscreenMotion {
+    // Normalized critically damped step. Velocity is in progress units per segment.
+    fun position(from: Float, to: Float, t: Float, velocity: Float): Float {
+        if (t <= 0f) return from
+        if (t >= 1f) return to
+        val u = if (velocity == 0f) ((t - .01f) / .99f).coerceAtLeast(0f) else t
+        val x = 8.712f * u
+        val decay = kotlin.math.exp(-x)
+        val step = (1f - (1f + x) * decay) / (1f - 9.712f * kotlin.math.exp(-8.712f))
+        val tangent = velocity.coerceIn(-3f, 3f) * u * decay * (1f - u)
+        return (from + (to - from) * step + tangent).coerceIn(0f, 1f)
+    }
+
+    fun ramp(t: Float): Float {
+        val p = t.coerceIn(0f, 1f)
+        return p * p * (3f - 2f * p)
+    }
+}
+
 /** Only the video output changes here. Playback, audio focus and time stay with ClmPlayback. */
 internal class VideoFullscreen(
     activity: MainActivity, private val ui: ShelfUi, private val playback: ClmPlayback,
@@ -29,7 +48,12 @@ internal class VideoFullscreen(
     // Keep the target measured and its texture attached, but hide the entire old frame.
     private val destination = inline.parent as FrameLayout
     private val video = TextureView(activity)
+    private val controlLayer = FrameLayout(activity)
     private val controls = FrameLayout(activity)
+    private var velocity = 0f
+    private var sampledAt = 0L
+    private var dragShade = 0f
+    private var dragControls = 0f
     private val buttons = ui.row()
     private var backHandler: android.window.OnBackInvokedCallback? = null
     private var backStart = 1f
@@ -49,7 +73,7 @@ internal class VideoFullscreen(
     private val radius = ui.dp(18f)
     private val outline = object : android.view.ViewOutlineProvider() {
         override fun getOutline(view: View, out: android.graphics.Outline) {
-            out.setRoundRect(0, 0, view.width, view.height, radius * (1 - fraction))
+            out.setRoundRect(0, 0, view.width, view.height, minOf(minOf(view.width, view.height) / 2f, radius * (1 - fraction) / stage.scaleX.coerceAtLeast(.01f)))
         }
     }
     private val slider = SeekBar(activity)
@@ -123,7 +147,9 @@ internal class VideoFullscreen(
         bottom.addView(timeline, LinearLayout.LayoutParams(-1, -2))
         bottom.addView(actions, LinearLayout.LayoutParams(-1, -2))
         controls.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
-        stage.addView(controls, FrameLayout.LayoutParams(-1, -1))
+        controlLayer.alpha = 0f
+        controlLayer.addView(controls, FrameLayout.LayoutParams(-1, -1))
+        stage.addView(controlLayer, FrameLayout.LayoutParams(-1, -1))
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fit() }
         slider.max = 1000
         slider.contentDescription = "全屏播放进度"
@@ -147,7 +173,7 @@ internal class VideoFullscreen(
             WindowCompat.setDecorFitsSystemWindows(this, false)
         }
         setOnDismissListener {
-            motion?.cancel()
+            stopMotion()
             root.removeCallbacks(hideControls)
             playback.removeObserver(observer)
             restoreInline()
@@ -192,8 +218,7 @@ internal class VideoFullscreen(
 
         override fun onBackProgressed(event: android.window.BackEvent) {
             if (!trackingBack || closing) return
-            fraction = backStart * (1f - .82f * event.progress.coerceIn(0f, 1f))
-            transform()
+            dragTo(event.progress)
         }
 
         override fun onBackCancelled() {
@@ -207,10 +232,19 @@ internal class VideoFullscreen(
 
     private fun beginBack() {
         if (closing) return
-        motion?.cancel()
+        stopMotion()
+        dragShade = shade.alpha
+        dragControls = controlLayer.alpha
         trackingBack = true
         backStart = fraction
         inline.getLocationOnScreen(start)
+    }
+
+    private fun dragTo(progress: Float) {
+        val p = progress.coerceIn(0f, 1f)
+        shade.alpha = dragShade * (1f - FullscreenMotion.ramp(p / .94f))
+        controlLayer.alpha = dragControls * (1f - FullscreenMotion.ramp(p / .36f))
+        sample(backStart * (1f - .82f * p))
     }
 
     // Immersive mode can deliver an edge swipe as touch input. The stage
@@ -248,8 +282,7 @@ internal class VideoFullscreen(
                 }
                 if (edgeDrag) {
                     val span = minOf(root.width, root.height) * .46f
-                    fraction = backStart * (1f - .82f * (distance / span).coerceIn(0f, 1f))
-                    transform()
+                    dragTo(distance / span)
                     if (event.actionMasked == MotionEvent.ACTION_UP) {
                         edgeSign = 0
                         edgeDrag = false
@@ -307,8 +340,12 @@ internal class VideoFullscreen(
     private fun transform() {
         if (root.width == 0 || video.layoutParams.width <= 0) return
         val remaining = 1f - fraction
-        val scale = fraction + remaining * inline.width / video.layoutParams.width
-        stage.rotation = if ((ratio > 1) != (root.width > root.height)) 90f * fraction else 0f
+        val rotate = (ratio > 1) != (root.width > root.height)
+        val diagonal = if (rotate) kotlin.math.sin(Math.PI * fraction).toFloat() else 0f
+        // Pull back through the diagonal without distorting the video.
+        val scale = (fraction + remaining * inline.width / video.layoutParams.width) *
+            (1f - .32f * diagonal * diagonal)
+        stage.rotation = if (rotate) 90f * fraction else 0f
         stage.scaleX = scale
         stage.scaleY = scale
         stage.translationX = remaining * (start[0] - origin[0] + (inline.width - root.width) / 2f)
@@ -317,27 +354,60 @@ internal class VideoFullscreen(
             destination.alpha = 0f
             stage.alpha = 1f
         }
-        shade.alpha = fraction
-        controls.visibility = if (shown && fraction > .86f) View.VISIBLE else View.INVISIBLE
+        controlLayer.visibility = if (controlLayer.alpha > .01f) View.VISIBLE else View.INVISIBLE
         video.invalidateOutline()
     }
 
-    private fun animateTo(target: Float) {
+    private fun sample(next: Float) {
+        val now = android.os.SystemClock.uptimeMillis()
+        val delta = now - sampledAt
+        if (delta > 0) velocity = if (delta < 100) (next - fraction) / delta else 0f
+        sampledAt = now
+        fraction = next
+        transform()
+    }
+
+    private fun stopMotion() {
+        motion?.removeAllListeners()
         motion?.cancel()
-        motion = android.animation.ValueAnimator.ofFloat(fraction, target).apply {
-            duration = (380 * kotlin.math.abs(target - fraction)).toLong()
-            interpolator = Transitions.EASE
-            addUpdateListener {
-                fraction = it.animatedValue as Float
-                transform()
-            }
-            addListener(object : android.animation.AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: android.animation.Animator) {
-                    if (target == 0f && fraction == 0f) finishReturn()
-                }
-            })
-            start()
+        motion = null
+    }
+
+    private fun animateTo(target: Float) {
+        stopMotion()
+        val from = fraction
+        val dim = shade.alpha
+        val icons = controlLayer.alpha
+        val opening = target == 1f
+        val distance = maxOf(kotlin.math.abs(target - from), kotlin.math.abs(target - dim),
+            kotlin.math.abs(target - icons))
+        val length = ((if (opening) 400 else 260) * kotlin.math.sqrt(distance)).roundToInt()
+        val tangent = if (android.os.SystemClock.uptimeMillis() - sampledAt < 90) velocity * length else 0f
+        fun render(t: Float) {
+            val background = FullscreenMotion.ramp(t / (if (opening) .25f else .55f))
+            val overlay = FullscreenMotion.ramp(if (opening) (t - .24f) / .34f else t / .27f)
+            shade.alpha = dim + (target - dim) * background
+            controlLayer.alpha = icons + (target - icons) * overlay
+            sample(FullscreenMotion.position(from, target, t, tangent))
         }
+        if (length == 0 || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            render(1f)
+            if (!opening) closeImmediately()
+            return
+        }
+        val animator = android.animation.ValueAnimator.ofFloat(0f, 1f)
+        motion = animator
+        animator.duration = length.toLong()
+        animator.interpolator = android.view.animation.LinearInterpolator()
+        animator.addUpdateListener { render(it.animatedValue as Float) }
+        animator.addListener(object : android.animation.AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: android.animation.Animator) {
+                motion = null
+                velocity = 0f
+                if (!opening) finishReturn()
+            }
+        })
+        animator.start()
     }
 
     override fun dismiss() {
@@ -368,8 +438,7 @@ internal class VideoFullscreen(
 
     fun closeImmediately() {
         closing = true
-        motion?.removeAllListeners()
-        motion?.cancel()
+        stopMotion()
         restoreInline()
         super.dismiss()
     }
