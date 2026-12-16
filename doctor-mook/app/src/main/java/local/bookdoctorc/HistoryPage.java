@@ -144,9 +144,9 @@ final class HistoryPage {
         if (outgoing != null) outgoing.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         pageTitle.setText(ModuleTabs.LABELS[module] + "记录");
         pageTitle.setTextColor(face.ink());
-        brand.setTextColor(face.isMusic ? face.palette().accent() : ui.accent);
-        change.setBackground(DesignHome.surface(ui, face.isMusic ? face.palette().card() : ui.paper,
-                face.isMusic ? face.palette().border() : ui.rule, 14));
+        brand.setTextColor(face.isMusic || face.listening ? face.palette().accent() : ui.accent);
+        change.setBackground(DesignHome.surface(ui, face.isMusic || face.listening ? face.palette().card() : ui.paper,
+                face.isMusic || face.listening ? face.palette().border() : ui.rule, 14));
         change.setImageTintList(android.content.res.ColorStateList.valueOf(face.ink()));
         change.setContentDescription("切换记录模块 · " + ModuleTabs.LABELS[module]);
         selectedModule.accept(module);

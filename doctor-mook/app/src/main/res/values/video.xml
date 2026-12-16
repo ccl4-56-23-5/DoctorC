@@ -1,0 +1,4 @@
+<resources>
+    <string name="video_time">%1$s / %2$s</string>
+    <string name="video_speed">%1$s×</string>
+</resources>

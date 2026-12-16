@@ -117,6 +117,7 @@ class ClmPlayback private constructor(context: Context) {
                 notifyChanged()
             }
         }
+        controller.onVideoChanged = ::notifyChanged
         controller.onPlaybackIntentChanged = ::notifyChanged
         controller.onLoading = { loading -> preparing = loading; notifyChanged() }
         controller.onCompleted = { next() }
@@ -128,6 +129,11 @@ class ClmPlayback private constructor(context: Context) {
                 prefs.getString("last_clm_folder", "打开的文件") ?: "打开的文件", 0), auto = false)
         }
     }
+
+    val audioOnly: Boolean get() = controller.audioOnly
+    val videoRatio: Float get() = controller.videoRatio
+    fun attachVideo(view: android.view.TextureView) = controller.attach(view)
+    fun detachVideo(view: android.view.TextureView) = controller.detach(view)
 
     fun setForeground(value: Boolean) {
         foreground = value

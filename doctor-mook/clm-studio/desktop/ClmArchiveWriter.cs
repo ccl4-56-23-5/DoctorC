@@ -33,7 +33,7 @@ public sealed class AudioTrack : INotifyPropertyChanged
                 var bytes = new FileInfo(Path).Length;
                 return bytes >= 1024L * 1024 * 1024 ? $"{bytes / (1024d * 1024 * 1024):0.0} GB" : $"{bytes / (1024d * 1024):0.0} MB";
             }
-            catch { return "音频文件"; }
+            catch { return "音视频文件"; }
         }
     }
 }

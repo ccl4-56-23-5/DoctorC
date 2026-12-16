@@ -23,6 +23,26 @@ import androidx.media3.extractor.DefaultExtractorsFactory
 @UnstableApi
 internal class ClmPlayerController(private val context: Context) {
     private var player: ExoPlayer? = null
+    // The view belongs to the panel. The player and playback clock outlive it.
+    private var output: android.view.TextureView? = null
+    var audioOnly = false
+        private set
+    var videoRatio = 0f
+        private set
+    var onVideoChanged: (() -> Unit)? = null
+
+    fun attach(view: android.view.TextureView) {
+        if (output === view) return
+        output = view
+        player?.setVideoTextureView(view)
+    }
+
+    fun detach(view: android.view.TextureView) {
+        if (output !== view) return
+        output = null
+        player?.clearVideoTextureView(view)
+    }
+
     private var chain: SpeechAudioChain? = null
     private var prepared = false
     private var speed = 1f
@@ -51,7 +71,18 @@ internal class ClmPlayerController(private val context: Context) {
         val media = ExoPlayer.Builder(context, renderers)
             .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(5000, 15000, 250, 750).build()).build()
         player = media
+        output?.let { media.setVideoTextureView(it) }
         media.addListener(object : Player.Listener {
+            override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                if (player !== media) return
+                audioOnly = tracks.containsType(C.TRACK_TYPE_AUDIO) && !tracks.containsType(C.TRACK_TYPE_VIDEO)
+                onVideoChanged?.invoke()
+            }
+            override fun onVideoSizeChanged(size: androidx.media3.common.VideoSize) {
+                if (player !== media || size.width <= 0 || size.height <= 0) return
+                videoRatio = size.width * size.pixelWidthHeightRatio / size.height
+                onVideoChanged?.invoke()
+            }
             override fun onPlaybackStateChanged(state: Int) {
                 if (player !== media) return
                 // Seeking must not disable the slider halfway through a user's drag.
@@ -75,7 +106,7 @@ internal class ClmPlayerController(private val context: Context) {
             }
             override fun onPlayerError(error: PlaybackException) {
                 if (player !== media) return
-                stop(); onError?.invoke("音频无法播放（${error.errorCodeName}）")
+                stop(); onError?.invoke("媒体无法播放（${error.errorCodeName}）")
             }
         })
         try {
@@ -115,6 +146,8 @@ internal class ClmPlayerController(private val context: Context) {
     fun completeForOutro() { player?.let(::finish) }
     fun stop() {
         val media = player
+        audioOnly = false
+        videoRatio = 0f
         player = null; prepared = false; chain = null
         media?.release()
         onPlayState?.invoke(false)

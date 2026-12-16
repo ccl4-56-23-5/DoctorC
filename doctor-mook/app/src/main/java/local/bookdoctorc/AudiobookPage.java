@@ -35,6 +35,31 @@ final class AudiobookPage {
     private final ImageButton play, previous, next;
     private final SeekBar seek;
     final TurntableDeck deck;
+    private final android.view.TextureView video;
+    private final FrameLayout screenFrame;
+    private float ratio;
+    private final TextView expand;
+    private VideoFullscreen fullscreen;
+
+    boolean isFullscreen() { return fullscreen != null && fullscreen.isShowing(); }
+
+    void enterFullscreen() {
+        if (isFullscreen() || ratio <= 0 || !view.isAttachedToWindow()) return;
+        fullscreen = new VideoFullscreen((MainActivity) view.getContext(), ui, playback, video);
+        fullscreen.show();
+    }
+
+    private void fitVideo() {
+        int w = screenFrame.getWidth(), h = screenFrame.getHeight();
+        if (ratio <= 0 || w <= 0 || h <= 0) return;
+        int width = Math.min(w, Math.round(h * ratio));
+        int height = Math.min(h, Math.round(w / ratio));
+        var size = (FrameLayout.LayoutParams) video.getLayoutParams();
+        if (size.width == width && size.height == height) return;
+        size.width = width;
+        size.height = height;
+        video.setLayoutParams(size);
+    }
     private final Runnable observer = this::refresh;
     private AudiobookCatalog.Preview selectionPreview;
     private Bitmap entranceCover;
@@ -57,7 +82,30 @@ final class AudiobookPage {
 
         int deckHeight = ui.dp(Math.max(170, Math.min(TabletLayout.wide(ui) ? 420 : 340, screen.screenHeightDp * (TabletLayout.wide(ui) ? .55f : .405f))));
         deck = new TurntableDeck(ui);
-        console.addView(deck, new LinearLayout.LayoutParams(landscape ? 0 : ShelfUi.MATCH,
+        screenFrame = new FrameLayout(activity);
+        // Clip both the loading surface and the fitted picture, including letterboxed video.
+        android.view.ViewOutlineProvider roundedVideo = new android.view.ViewOutlineProvider() {
+            @Override public void getOutline(View target, Outline outline) {
+                int w = target.getWidth(), h = target.getHeight();
+                outline.setRoundRect(0, 0, w, h, Math.min(ui.dp(18), Math.min(w, h) / 2f));
+            }
+        };
+        screenFrame.setOutlineProvider(roundedVideo);
+        screenFrame.addView(deck);
+        video = new android.view.TextureView(activity);
+        video.setOutlineProvider(roundedVideo);
+        video.setClipToOutline(true);
+        // Keep a live texture under the deck, even while waiting for the first format.
+        screenFrame.addView(video, 0, new FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH, Gravity.CENTER));
+        expand = ui.text("全屏", 14, Color.WHITE, true);
+        expand.setGravity(Gravity.CENTER);
+        expand.setBackground(ui.rounded(0xb81a2130, 16));
+        expand.setOnClickListener(v -> enterFullscreen());
+        FrameLayout.LayoutParams expandSize = new FrameLayout.LayoutParams(ui.dp(66), ui.dp(42), Gravity.BOTTOM | Gravity.END);
+        expandSize.setMargins(0, 0, ui.dp(8), ui.dp(8));
+        screenFrame.addView(expand, expandSize);
+        screenFrame.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> fitVideo());
+        console.addView(screenFrame, new LinearLayout.LayoutParams(landscape ? 0 : ShelfUi.MATCH,
                 deckHeight, landscape ? 1 : 0));
 
         LinearLayout controls = ui.column();
@@ -144,12 +192,15 @@ final class AudiobookPage {
             @Override public void onViewAttachedToWindow(View view) { attach(); }
             @Override public void onViewDetachedFromWindow(View view) {
                 playback.removeObserver(observer);
+                if (isFullscreen()) fullscreen.dismiss();
+                playback.detachVideo(video);
             }
         });
         refresh();
     }
 
     private void attach() {
+        playback.attachVideo(video);
         playback.addObserver(observer);
         refresh();
     }
@@ -187,15 +238,30 @@ final class AudiobookPage {
         boolean ready = openingTitle == null && title != null;
         List<String> names = playback.getTrackNames();
         int index = playback.getSelected();
-        updateText(album, openingTitle != null ? openingTitle : ready ? title : "暂无音轨");
-        String message = openingTitle == null ? playback.getError() : "正在读取音轨…";
-        if (message == null && playback.getBusy()) message = "正在读取音轨…";
+        updateText(album, openingTitle != null ? openingTitle : ready ? title : "暂无章节");
+        String message = openingTitle == null ? playback.getError() : "正在读取章节…";
+        if (message == null && playback.getBusy()) message = "正在读取章节…";
         if (message == null && ready && index < names.size()) message = names.get(index);
         updateText(track, message == null ? "" : message);
         track.setVisibility(message == null ? View.GONE : View.VISIBLE);
         Bitmap preview = entranceCover != null ? entranceCover
                 : selectionPreview == null ? null : selectionPreview.getCover();
-        deck.update(ready ? playback.getCover() : preview, ready && playback.getPlaying());
+        float nextRatio = ready ? playback.getVideoRatio() : 0;
+        if (ratio != nextRatio) {
+            ratio = nextRatio;
+            fitVideo();
+        }
+        // A missing video size may just mean that the decoder has not delivered a frame yet.
+        boolean audioOnly = ready && playback.getAudioOnly();
+        if (audioOnly != (deck.getVisibility() == View.VISIBLE)) {
+            deck.setVisibility(audioOnly ? View.VISIBLE : View.INVISIBLE);
+            screenFrame.setClipToOutline(!audioOnly);
+            screenFrame.setBackgroundColor(audioOnly ? Color.TRANSPARENT : Color.BLACK);
+        }
+        expand.setVisibility(ratio > 0 ? View.VISIBLE : View.GONE);
+        video.setAlpha(ratio > 0 ? 1f : 0f);
+        video.setKeepScreenOn(ratio > 0 && playback.getPlaying());
+        deck.update(audioOnly ? playback.getCover() : null, audioOnly && playback.getPlaying());
         enabled(previous, ready && index > 0 && !playback.getBusy());
         enabled(play, ready && (!playback.getBusy() || playback.getWantsPlayback()));
         enabled(next, ready && !playback.getBusy());
@@ -236,7 +302,7 @@ final class AudiobookPage {
         }
     }
 
-    private static String timestamp(long seconds) {
+    static String timestamp(long seconds) {
         if (seconds >= 3600) return String.format(Locale.ROOT, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60);
         return String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60);
     }

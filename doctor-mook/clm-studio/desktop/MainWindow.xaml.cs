@@ -10,12 +10,6 @@ namespace ClmStudio;
 
 public partial class MainWindow : Window
 {
-    private static readonly string[] AudioExtensions =
-    [
-        ".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".opus", ".wma", ".aiff", ".aif",
-        ".ape", ".alac", ".ac3", ".amr", ".mp2", ".mka", ".webm"
-    ];
-
     public ObservableCollection<AudioTrack> Tracks { get; } = [];
     private string? _coverPath;
     private Point _dragOrigin;
@@ -33,8 +27,8 @@ public partial class MainWindow : Window
     {
         var dialog = new OpenFileDialog
         {
-            Title = "选择一个或多个音频文件",
-            Filter = "音频文件|" + string.Join(';', AudioExtensions.Select(ext => "*" + ext)) + "|所有文件|*.*",
+            Title = "选择一个或多个音视频文件",
+            Filter = "音视频文件|" + string.Join(';', ClmV2.MediaExtensions.Select(ext => "*" + ext)) + "|所有文件|*.*",
             Multiselect = true,
             CheckFileExists = true
         };
@@ -46,7 +40,7 @@ public partial class MainWindow : Window
             .Select(path => new AudioTrack(path))
             .ToList();
         EpisodeNames.AddTracks(Tracks, added, _userOrdered);
-        StatusText.Text = added.Count == 0 ? "没有新增音频文件。" : _userOrdered
+        StatusText.Text = added.Count == 0 ? "没有新增音视频文件。" : _userOrdered
             ? $"已添加 {added.Count} 个文件，保留原有手动顺序。"
             : $"已添加 {added.Count} 个文件，按数字顺序排列。拖动条目可调整顺序。";
     }
@@ -63,7 +57,7 @@ public partial class MainWindow : Window
     {
         Tracks.Clear();
         _userOrdered = false;
-        StatusText.Text = "音轨列表已清空。";
+        StatusText.Text = "章节列表已清空。";
     }
 
     private void ChooseCover_Click(object sender, RoutedEventArgs e)
@@ -113,7 +107,7 @@ public partial class MainWindow : Window
     {
         if (Tracks.Count == 0)
         {
-            MessageBox.Show(this, "请先添加音频文件。", "还没有音轨", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(this, "请先添加音视频文件。", "还没有章节", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
         }
         if (_coverPath is null)
@@ -133,10 +127,10 @@ public partial class MainWindow : Window
         var dialog = new SaveFileDialog
         {
             Title = "保存 CLM 文件",
-            Filter = "CLM 音频归档 (*.clm)|*.clm",
+            Filter = "CLM 音视频归档 (*.clm)|*.clm",
             AddExtension = true,
             DefaultExt = ".clm",
-            FileName = "新建音频归档.clm",
+            FileName = "新建音视频归档.clm",
             OverwritePrompt = true
         };
         if (dialog.ShowDialog(this) != true) return;
@@ -147,7 +141,7 @@ public partial class MainWindow : Window
         var title = System.IO.Path.GetFileNameWithoutExtension(dialog.FileName);
         try
         {
-            StatusText.Text = "正在封装音频，请稍候…";
+            StatusText.Text = "正在封装音视频，请稍候…";
             await ClmArchiveWriter.WriteAsync(dialog.FileName, title, tracks, cover, passphrase);
             var size = new FileInfo(dialog.FileName).Length;
             StatusText.Text = $"已生成 {System.IO.Path.GetFileName(dialog.FileName)} · {FormatSize(size)}";
@@ -199,7 +193,7 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
-    private void UpdateTrackCount() => TrackCountText.Text = $"{Tracks.Count} 首音频";
+    private void UpdateTrackCount() => TrackCountText.Text = $"{Tracks.Count}节";
 
     private static string FormatSize(long bytes) =>
         bytes >= 1024L * 1024 * 1024 ? $"{bytes / (1024d * 1024 * 1024):0.0} GB" : $"{bytes / (1024d * 1024):0.0} MB";

@@ -19,7 +19,7 @@ final class LibraryPages {
     void settings(LinearLayout page){
         page.setClipChildren(false);
         page.setClipToPadding(false);
-        page.addView(DesignHome.heading(ui, DesignHome.books(ui.dark), "PREFERENCES", "我的"));
+        page.addView(DesignHome.heading(ui, DesignHome.profile(ui.dark), "PREFERENCES", "我的"));
         ui.spacer(page, 16);
         LinearLayout sourceColumn = page, readingColumn = page;
         if (TabletLayout.wide(ui)) {
@@ -35,7 +35,7 @@ final class LibraryPages {
             page.addView(columns);
         }
         LinearLayout modules = card(sourceColumn, "启动与模块");
-        activity.moduleSettings(modules);
+        activity.moduleSettings(modules, ui);
         ui.spacer(sourceColumn, 12);
         LinearLayout sources = card(sourceColumn, "文件");
         settingsRow(sources, R.drawable.setting_import, "导入图书", "TXT、EPUB", activity::pickBooksFromSettings);
@@ -88,7 +88,7 @@ final class LibraryPages {
         Transitions.attachPress(item, 0.975f);
         ImageView icon = new ImageView(activity);
         icon.setImageResource(asset);
-        icon.setBackground(ui.rounded(DesignHome.books(ui.dark).canvas(), 12));
+        icon.setBackground(ui.rounded(DesignHome.profile(ui.dark).canvas(), 12));
         int inset = ui.dp(4);
         icon.setPadding(inset, inset, inset, inset);
         icon.setScaleType(ImageView.ScaleType.FIT_CENTER);

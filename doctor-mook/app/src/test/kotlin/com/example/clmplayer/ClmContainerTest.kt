@@ -28,6 +28,23 @@ class ClmContainerTest {
         val r = Regex("\"offset\":(\\d+),\"length\":(\\d+),\"noncePrefix\":\"([^\"]+)\",\"mime\":\"([^\"]+)\"")
         return r.findAll(c.manifest).mapIndexed { i, m -> ClmEntry(m.groupValues[1].toLong(), m.groupValues[2].toLong(), Base64.getDecoder().decode(decode(m.groupValues[3])), i, m.groupValues[4]) }.toList()
     }
+    @Test fun studioVideoChaptersPreserveNumericOrderAndSourceBytes() {
+        val bytes = javaClass.getResourceAsStream("/clm2-video.clm")!!.use { it.readBytes() }
+        ClmContainer(MemorySource(bytes), fixturePassphrase).use { c ->
+            val items = entries(c)
+            c.validate(items)
+            assertEquals(3, items.size)
+            val hashes = listOf("c56a6babf65717470a1c173f846b6ed3b5be297ef730d41e22ded81ab587f4aa",
+                "5cf859c0fed5bb560c4f0e9cb049b1c5efddde8fb01bd7f75907ccf012afc707")
+            items.drop(1).forEachIndexed { index, entry ->
+                assertEquals("video/mp4", entry.mime)
+                val source = ByteArray(entry.length.toInt())
+                c.reader(entry).use { assertEquals(source.size, it.readAt(0L, source, 0, source.size)) }
+                val digest = java.security.MessageDigest.getInstance("SHA-256").digest(source)
+                assertEquals(hashes[index], digest.joinToString("") { "%02x".format(it) })
+            }
+        }
+    }
     @Test fun dotNetManifestDecryptsAndOpeningDoesNotReadAudio() {
         val source = MemorySource(fixture())
         ClmContainer(source, fixturePassphrase).use { c ->

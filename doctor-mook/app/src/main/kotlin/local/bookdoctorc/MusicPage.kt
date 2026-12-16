@@ -458,6 +458,7 @@ internal class MusicPage(
         private val play = ui.action("▶", null)
         private var bitmap: Bitmap? = null
         private var artKey: String? = null
+        private var stripMusic: Boolean? = null
         init {
             view.gravity = Gravity.CENTER_VERTICAL
             view.setPadding(ui.px(7), 0, ui.px(4), 0)
@@ -492,12 +493,23 @@ internal class MusicPage(
             val visible = isMusic || item != null || podcast.openingTitle != null
             view.visibility = if (visible) View.VISIBLE else View.GONE
             if (!visible) return
+            if (stripMusic != isMusic) {
+                stripMusic = isMusic
+                val color = if (isMusic) DesignHome.music(true) else DesignHome.podcast(true)
+                view.background = ui.rounded(color.selected(), GlassDock.stripSize(ui) / 2 + 1)
+                play.setTextColor(color.accent())
+                source.setTextColor(color.muted())
+            }
             val picture = if (isMusic) music.cover else podcast.cover
             val key = if (isMusic) music.current?.takeIf { music.cachedPreview(it) != null }?.folderId
                 else item?.folderId ?: "podcast"
             if (artKey != key || bitmap !== picture) {
                 bitmap = picture
                 artKey = key
+                val poster = !isMusic && picture != null && picture.width != picture.height
+                artworkView.scaleType = if (poster) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
+                artworkView.clipToOutline = !poster
+                artworkView.background = if (poster) null else ui.rounded(0xff2a4357.toInt(), 19)
                 artwork(artworkView, picture, key)
             }
             update(title, if (isMusic) music.title else podcast.openingTitle ?: podcast.trackNames.getOrNull(podcast.selected)

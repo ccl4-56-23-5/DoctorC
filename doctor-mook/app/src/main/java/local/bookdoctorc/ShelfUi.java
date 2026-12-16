@@ -34,9 +34,12 @@ final class ShelfUi {
     private final RoomPhoto[] roomPhotos = new RoomPhoto[Room.values().length];
 
     ShelfUi(Context context, boolean dark, Bitmap illustrations) {
+        this(context, dark, illustrations, DesignHome.books(dark));
+    }
+
+    ShelfUi(Context context, boolean dark, Bitmap illustrations, DesignHome.Palette palette) {
         this.context = context;
         this.dark = dark;
-        DesignHome.Palette palette = DesignHome.books(dark);
         paper = palette.paper();
         ink = palette.ink();
         secondary = palette.muted();

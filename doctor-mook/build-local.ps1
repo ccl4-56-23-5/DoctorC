@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$BuildDirectory,
     [string]$SignedApk,
     [string]$WorkspaceRoot,
@@ -9,7 +9,7 @@
 $ErrorActionPreference = 'Stop'
 if (!$WorkspaceRoot) { $WorkspaceRoot = Join-Path $PSScriptRoot '../../..' }
 $workspace = (Resolve-Path -LiteralPath $WorkspaceRoot).Path
-if (!$BuildDirectory) { $BuildDirectory = Join-Path $workspace '.cache/MookDoctorC-build-1.1.8+46' }
+if (!$BuildDirectory) { $BuildDirectory = Join-Path $workspace '.cache/MookDoctorC-build-1.1.9+47' }
 $BuildDirectory = [IO.Path]::GetFullPath($BuildDirectory)
 if ($SignedApk) { $SignedApk = [IO.Path]::GetFullPath($SignedApk) }
 $gradleOverride = $env:GRADLE_USER_HOME

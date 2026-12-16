@@ -10,6 +10,8 @@ import android.view.View;
 final class VinylFace extends View {
     private final VinylArtwork record = new VinylArtwork();
     private Bitmap cover;
+    private final android.graphics.Paint filter = new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG);
+    private final android.graphics.RectF fitted = new android.graphics.RectF();
 
     VinylFace(Context context) {
         super(context);
@@ -38,6 +40,14 @@ final class VinylFace extends View {
     }
 
     @Override protected void onDraw(Canvas canvas) {
+        if (cover != null && cover.getWidth() != cover.getHeight()) {
+            float scale = Math.min(getWidth() / (float) cover.getWidth(), getHeight() / (float) cover.getHeight());
+            float x = (getWidth() - cover.getWidth() * scale) / 2;
+            float y = (getHeight() - cover.getHeight() * scale) / 2;
+            fitted.set(x, y, getWidth() - x, getHeight() - y);
+            canvas.drawBitmap(cover, null, fitted, filter);
+            return;
+        }
         record.draw(canvas, getWidth() / 2f, getHeight() / 2f, Math.min(getWidth(), getHeight()) * .475f, 0);
     }
 }

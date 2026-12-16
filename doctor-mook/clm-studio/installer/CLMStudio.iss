@@ -1,6 +1,6 @@
 #define AppName "CLM Studio"
 #ifndef AppVersion
-  #define AppVersion "0.2.1+5"
+  #define AppVersion "0.2.2+6"
 #endif
 #ifndef PublishDir
   #define PublishDir "..\desktop\bin\Release\net8.0-windows\win-x64\publish"

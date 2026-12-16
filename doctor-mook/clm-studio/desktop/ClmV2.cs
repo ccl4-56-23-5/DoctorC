@@ -13,10 +13,17 @@ public static class ClmV2
     public static readonly byte[] Magic = Encoding.ASCII.GetBytes("CLM2ENC\0");
     private sealed record Entry(string Path, string Name, string Mime, long Offset, long Length, byte[] Prefix);
     private static long StoredLength(long length) => checked(length + ((length + ChunkSize - 1) / ChunkSize) * 16);
+    public static readonly string[] MediaExtensions =
+    [
+        ".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".opus", ".wma", ".aiff", ".aif",
+        ".ape", ".alac", ".ac3", ".amr", ".mp2", ".mka", ".mp4", ".m4v", ".mkv", ".webm", ".mov"
+    ];
     private static string Mime(string path) => System.IO.Path.GetExtension(path).ToLowerInvariant() switch
     {
         ".jpg" or ".jpeg" => "image/jpeg", ".png" => "image/png", ".webp" => "image/webp",
-        ".m4a" or ".mp4" => "audio/mp4", ".mp3" => "audio/mpeg", ".wav" => "audio/wav",
+        ".mp4" or ".m4v" => "video/mp4", ".mov" => "video/quicktime",
+        ".mkv" => "video/x-matroska", ".webm" => "video/webm",
+        ".m4a" => "audio/mp4", ".mp3" => "audio/mpeg", ".wav" => "audio/wav",
         ".flac" => "audio/flac", ".ogg" or ".opus" => "audio/ogg", ".aac" => "audio/aac", _ => "application/octet-stream"
     };
     public static Task WriteAsync(string outputPath, string title, IReadOnlyList<AudioTrack> tracks, string coverPath, string passphrase,
@@ -25,7 +32,7 @@ public static class ClmV2
     private static void Write(string outputPath, string title, IReadOnlyList<AudioTrack> tracks, string coverPath, string passphrase, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrEmpty(passphrase);
-        if (tracks.Count is < 1 or > 100000) throw new InvalidOperationException("音轨数量应为 1–100000。");
+        if (tracks.Count is < 1 or > 100000) throw new InvalidOperationException("章节数量应为 1–100000。");
         if (!File.Exists(coverPath)) throw new FileNotFoundException("找不到封面。", coverPath);
         var coverLength = new FileInfo(coverPath).Length;
         if (coverLength is < 1 or > 8388608) throw new InvalidOperationException("封面大小应为 1 字节至 8 MB。");
@@ -45,7 +52,7 @@ public static class ClmV2
         void Add(string path, string name)
         {
             var length = new FileInfo(path).Length;
-            if (length <= 0 || length > 274877906944L) throw new InvalidOperationException("音轨长度超限：" + name);
+            if (length <= 0 || length > 274877906944L) throw new InvalidOperationException("章节长度超限：" + name);
             entries.Add(new Entry(path, name, Mime(path), offset, length, Prefix()));
             offset = checked(offset + StoredLength(length));
         }

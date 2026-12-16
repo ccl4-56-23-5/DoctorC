@@ -40,6 +40,7 @@ public final class MainActivity extends Activity {
     private final Runnable audioObserver = this::syncNowPlaying;
     private boolean bookNavigationContrast;
     private AudiobookPage audioPage;
+    private boolean restoreFullscreen;
     private TurntableDeck.Artwork deckArtwork;
     private boolean deckRequested;
     private final Runnable warmPlayer = this::warmPlayerView;
@@ -72,13 +73,15 @@ public final class MainActivity extends Activity {
     private ShelfUi ui;
     private Bitmap coverAtlas;
     private FrameLayout root, base, overlay;
-    private PageMorph stage;
+    private FrameLayout stage;
     private View shade, tray;
     private ImageView boxBlur;
     private GlassDock dock;
     private MorphSurface boxMorph;
     private ReaderFlight readerFlight;
     private MotionProgress tabMotion;
+    private int direction;
+    private boolean newTab;
     private final Map<Integer, FrameLayout> mountedTabs = new HashMap<>();
     private int pageIndex;
     private android.window.OnBackInvokedCallback backCallback;
@@ -141,7 +144,7 @@ public final class MainActivity extends Activity {
             }
             return insets;
         });
-        stage = new PageMorph(this) {
+        stage = new FrameLayout(this) {
             @Override public void onDescendantInvalidated(View child, View target) {
                 super.onDescendantInvalidated(child, target);
                 if (dock != null) dock.backdropChanged();
@@ -159,6 +162,7 @@ public final class MainActivity extends Activity {
         delivery = new TransferDelivery(this, state);
         restoreFlow = new RestoreFlow(this, state);
         if (state != null) {
+            restoreFullscreen = state.getBoolean("videoFullscreen");
             importTarget = state.getLong("import");
             exportId = state.getLong("export");
             exportBackup = state.getBoolean("backup");
@@ -238,9 +242,9 @@ public final class MainActivity extends Activity {
     }
 
     private void applyPagePalette(boolean audio) {
-        root.setBackgroundColor(pageIndex == ModuleTabs.PODCAST
-                ? DesignHome.podcast(ui.dark).canvas() : audio ? audioPaper() : ui.paper);
-        dock.useAudioColors(audio, audio ? audioPaper() : ui.paper, usesMusicPalette());
+        var colors = DesignHome.module(pageIndex == ModuleTabs.HISTORY ? recordModule : pageIndex, ui.dark);
+        root.setBackgroundColor(colors.canvas());
+        dock.usePalette(colors);
         if (Build.VERSION.SDK_INT >= 29) getWindow().setNavigationBarContrastEnforced(!audio && bookNavigationContrast);
     }
 
@@ -253,7 +257,6 @@ public final class MainActivity extends Activity {
             if (tabMotion != null) tabMotion.stop();
             tabMotion = null;
             mountedTabs.clear();
-            stage.settle();
             stage.removeAllViews();
         }
         if (slide && mountedTabs.containsKey(pageIndex)) {
@@ -310,7 +313,9 @@ public final class MainActivity extends Activity {
         content.setPadding(ui.dp(inset), ui.dp(14), ui.dp(inset), ui.dp(18));
         scroller.addView(content, new ScrollView.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP, Gravity.CENTER_HORIZONTAL));
         if (pageIndex == ModuleTabs.PROFILE) {
-            new LibraryPages(this,ui,library).settings(content);
+            var palette = DesignHome.profile(ui.dark);
+            base.setBackground(palette.wall());
+            new LibraryPages(this, new ShelfUi(this, ui.dark, ui.illustrations, palette), library).settings(content);
         } else if (pageIndex == ModuleTabs.MUSIC) {
             base.setTag(new MusicPage(this, ui, content, scroller, music, base));
             musicShelfPage = base;
@@ -369,9 +374,20 @@ public final class MainActivity extends Activity {
                     : View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         }
         float start = dock.position();
-        stage.prepare(base, dock.getChildAt(pageIndex), audioColors ? audioPaper() : ui.paper);
+        // Move every mounted page the same distance. Interrupted slides reuse live positions.
+        if (newTab) {
+            float edge = 0;
+            for (View page : mountedTabs.values()) {
+                if (page == base) continue;
+                edge = direction > 0 ? Math.max(edge, page.getTranslationX()) : Math.min(edge, page.getTranslationX());
+            }
+            base.setTranslationX(edge + direction * stage.getWidth());
+        }
+        float distance = base.getTranslationX();
+        Map<View, Float> origins = new HashMap<>();
+        for (View page : mountedTabs.values()) origins.put(page, page.getTranslationX());
         tabMotion = new MotionProgress(Transitions.PANEL_MS, Transitions.OPEN_CLOSE, p -> {
-            stage.frame(p);
+            origins.forEach((page, x) -> page.setTranslationX(x - distance * p));
             dock.followPage(start, p);
         });
         tabMotion.move(1, this::finishTab);
@@ -398,12 +414,13 @@ public final class MainActivity extends Activity {
             return;
         }
         if (tabMotion != null) tabMotion.stop();
+        direction = Integer.compare(index, pageIndex);
+        newTab = !mountedTabs.containsKey(index);
         pageIndex = index;
         renderBase(true);
     }
 
     private void finishTab() {
-        stage.settle();
         scheduleReaderWarmup();
         for (FrameLayout page : mountedTabs.values()) if (page != base) stage.removeView(page);
         mountedTabs.clear();
@@ -849,7 +866,7 @@ public final class MainActivity extends Activity {
         }
     }
 
-    void moduleSettings(LinearLayout group) {
+    void moduleSettings(LinearLayout group, ShelfUi ui) {
         LinearLayout choices = ui.row();
         CheckBox[] boxes = new CheckBox[3];
         for (int index = 0; index < boxes.length; index++) {
@@ -1094,6 +1111,8 @@ public final class MainActivity extends Activity {
         if (player.view.getParent() instanceof ViewGroup oldContent) oldContent.removeView(player.view);
         if (player.background.getParent() instanceof ViewGroup oldBackground) oldBackground.removeView(player.background);
         player.prepare(selection, anchor instanceof VinylFace vinyl ? vinyl.cover() : null);
+        // Load during the panel transition so video can go straight to its first frame.
+        player.playSelection(selection);
         lastPlayerBarColor = usesAudioPalette() ? audioPaper() : ui.paper;
         present("播放", player.view, anchor, true, () -> {
             audioPlayerPanel = null;
@@ -1104,8 +1123,11 @@ public final class MainActivity extends Activity {
             sourceReleased.run();
         }, null, AudiobookPage.Colors.forMode(ui.dark), player.background, radius, () -> {
             player.settled(true);
-            player.playSelection(selection);
-        }, player.deck);
+            if (restoreFullscreen) {
+                restoreFullscreen = false;
+                player.enterFullscreen();
+            }
+        }, player.deck.getVisibility() == View.VISIBLE ? player.deck : null);
         audioPlayerPanel = panels.peekLast();
     }
 
@@ -2253,6 +2275,7 @@ public final class MainActivity extends Activity {
         state.putInt("page",pageIndex);
         state.putInt("moduleSchema", 1);
         state.putInt("recordModule", recordModule);
+        state.putBoolean("videoFullscreen", audioPage != null && audioPage.isFullscreen());
         state.putBoolean("audioPlayer", audioPlayerPanel != null || musicPlayerPanel != null);
         delivery.save(state);
         if (exportDraft != null) state.putString("draft", exportDraft.getName());

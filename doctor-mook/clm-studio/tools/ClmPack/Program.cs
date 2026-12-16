@@ -20,7 +20,7 @@ var passphrase = Environment.GetEnvironmentVariable("CLM_CONTENT_PASSPHRASE");
 if (string.IsNullOrEmpty(passphrase))
     throw new InvalidOperationException("请通过进程环境变量 CLM_CONTENT_PASSPHRASE 提供内容口令。");
 var folder = Path.GetFullPath(args[1]);
-var extensions = new HashSet<string>(new[]{".mp3",".m4a",".aac",".wav",".flac",".ogg",".opus",".wma",".aiff",".aif",".ape",".alac",".ac3",".amr",".mp2",".mka",".webm"}, StringComparer.OrdinalIgnoreCase);
+var extensions = new HashSet<string>(ClmV2.MediaExtensions, StringComparer.OrdinalIgnoreCase);
 var list = new ObservableCollection<AudioTrack>();
 EpisodeNames.AddTracks(list, Directory.EnumerateFiles(folder).Where(f=>extensions.Contains(Path.GetExtension(f))).Select(f=>new AudioTrack(f)), false);
 Console.WriteLine($"Packing {list.Count} tracks...");

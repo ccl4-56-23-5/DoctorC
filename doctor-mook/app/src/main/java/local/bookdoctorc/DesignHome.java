@@ -33,6 +33,19 @@ final class DesignHome {
             0xff75645f, 0xffe6dad2, 0xfff2dfd3, 0xff90472d);
     private static final Palette RADIO_NIGHT = new Palette(0xff1e1919, 0xff271f1c, 0xff302623, 0xfffff3e9,
             0xffcdbab0, 0xff473933, 0xff553729, 0xffffb693);
+    private static final Palette PROFILE_DAY = new Palette(0xfff4f2f6, 0xfffbf9fc, 0xfffffdff, 0xff332d3d,
+            0xff6b6276, 0xffe5dfea, 0xffe8e1ef, 0xff67527d);
+    private static final Palette PROFILE_NIGHT = new Palette(0xff1b1821, 0xff231e2a, 0xff2c2634, 0xfff4eff9,
+            0xffc7bbd1, 0xff463d51, 0xff493c58, 0xffd1bde6);
+    static Palette profile(boolean night) { return night ? PROFILE_NIGHT : PROFILE_DAY; }
+    static Palette module(int module, boolean night) {
+        return switch (module) {
+            case ModuleTabs.PROFILE -> profile(night);
+            case ModuleTabs.PODCAST -> podcast(night);
+            case ModuleTabs.MUSIC -> music(night);
+            default -> books(night);
+        };
+    }
     static Palette books(boolean night) { return night ? NIGHT : PAPER; }
     private static final Palette MUSIC_DAY = new Palette(0xfff4f6fa, 0xfffafbfe, 0xffffffff, 0xff1c273b,
             0xff56647a, 0xffdfe4ed, 0xffe1e9f7, 0xff354e77);

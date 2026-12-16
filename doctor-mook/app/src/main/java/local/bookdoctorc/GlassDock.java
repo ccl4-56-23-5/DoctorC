@@ -27,7 +27,7 @@ final class GlassDock extends LinearLayout {
     private float selection;
     private final DockGeometry layout = new DockGeometry();
     private int active;
-    private boolean audioColors, musicColors;
+    private DesignHome.Palette colors;
     private int dockSurface;
     private final IntConsumer changePage;
     private final Runnable hold=this::startDrag;
@@ -209,19 +209,19 @@ final class GlassDock extends LinearLayout {
         slide.start();
     }
 
-    void useAudioColors(boolean value, int surface, boolean music) {
-        musicColors = music;
+    void usePalette(DesignHome.Palette palette) {
+        colors = palette;
+        int surface = palette.paper();
         dockSurface = surface;
         glass.surface(surface);
         lens.surface(surface);
-        audioColors = value;
         colorLabels();
         backdropChanged();
     }
 
     private void colorLabels() {
-        int inactive = musicColors ? DesignHome.music(ui.dark).muted() : ui.dark ? 0xffb3c4bf : audioColors ? 0xff50625e : ui.secondary;
-        int accent = musicColors ? DesignHome.music(ui.dark).accent() : ui.dark ? 0xffb8f8df : 0xff0b5442;
+        int inactive = colors == null ? ui.secondary : colors.muted();
+        int accent = colors == null ? ui.accent : colors.accent();
         for (int i : visible) {
             float fill = Math.max(0, 1 - Math.abs(selection - indexOf(i)));
             int color = ShelfUi.mix(inactive, accent, fill);
@@ -339,7 +339,7 @@ final class GlassDock extends LinearLayout {
                 indicator.height() * .5f);
         // Like the tray, the travelling capsule samples the page directly, never the tray or its labels.
         drawGlass(canvas, lens, indicator, dirty, radius);
-        paint.setColor(musicColors ? (ui.dark ? 0x405f89d6 : 0x304c71aa) : (ui.dark ? 0x365de7bd : 0x30109a74));
+        paint.setColor(((colors == null ? ui.accent : colors.accent()) & 0xffffff) | (ui.dark ? 0x38000000 : 0x29000000));
         canvas.drawRoundRect(indicator, radius, radius, paint);
         int under = canvas.save();
         // Shield is clipped to the actual stadium. Avoid a foreground halo beyond the glass.
