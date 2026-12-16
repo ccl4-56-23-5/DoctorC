@@ -169,7 +169,7 @@ final class AudioToolSheet extends LinearLayout {
         sheet.addView(scroll, new LayoutParams(ShelfUi.MATCH, 0, 1));
 
         LinearLayout rateTitle = ui.row();
-        TextView speedLabel = ui.text("播放倍速", 15, sheet.ink, true);
+        TextView speedLabel = ui.text("播放倍速（自动记忆）", 15, sheet.ink, true);
         rateTitle.addView(speedLabel, new LayoutParams(0, ShelfUi.WRAP, 1));
         EditText speed = sheet.number("播放倍速", Float.toString(playback.getSpeed()), true);
         rateTitle.addView(sheet.unitField(speed, "×"), new LayoutParams(ui.dp(106), ShelfUi.WRAP));
@@ -200,7 +200,11 @@ final class AudioToolSheet extends LinearLayout {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
                 float value = valueOf(s, true, .5f, 2);
-                if (!Float.isNaN(value)) rate.setProgress(Math.round((value - .5f) * 20));
+                if (!Float.isNaN(value)) {
+                    rate.setProgress(Math.round((value - .5f) * 20));
+                    if (value != playback.getSpeed())
+                        playback.updateSettings(value, playback.getIntro(), playback.getOutro());
+                }
             }
             @Override public void afterTextChanged(Editable s) {}
         });
@@ -224,7 +228,8 @@ final class AudioToolSheet extends LinearLayout {
             float end = validated(outro, false, 0, 86400, "请输入 0 到 86400 之间的秒数");
             if (Float.isNaN(speedValue) || Float.isNaN(start) || Float.isNaN(end)) return;
             hideKeyboard.run();
-            close.accept(() -> playback.updateSettings(speedValue, (int) start, (int) end));
+            playback.updateSettings(speedValue, (int) start, (int) end);
+            close.accept(() -> {});
         });
     }
 

@@ -30,6 +30,10 @@ final class AudiobookShelf {
     private final DesignHome.Palette colors;
     private final ClmPlayback playback;
     private final AudiobookCatalog catalog;
+    private final ImageView poster;
+    private final LinearLayout headlineCopy;
+    private final Map<Series, ImageView> thumbnails = new LinkedHashMap<>();
+    private LibraryItem featured;
     private final TextView title, resume, time, totals, status;
     private final LinearLayout stations, episodes;
     private final Map<LibraryItem, TextView> names = new LinkedHashMap<>();
@@ -53,9 +57,15 @@ final class AudiobookShelf {
         DesignHome.header(activity, ui, colors, root, "播客", false, "搜索播客", this::search);
 
         FrameLayout spotlight = DesignHome.hero(ui, R.drawable.mook_podcast_hero, wide ? 198 : 204, .65f, 0xed301f18, 20);
-        LinearLayout copy = DesignHome.heroText(ui, spotlight, wide ? 38 : 20);
-        title = ui.text("暂无播放记录", wide ? 41 : 28, 0xfffff1e9, true);
-        title.setMaxLines(2);
+        poster = new ImageView(activity);
+        poster.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        FrameLayout.LayoutParams art = new FrameLayout.LayoutParams(ui.dp(wide ? 158 : 108),
+                ShelfUi.MATCH, Gravity.CENTER_VERTICAL | Gravity.END);
+        art.setMargins(0, ui.dp(14), ui.dp(14), ui.dp(14));
+        spotlight.addView(poster, art);
+        LinearLayout copy = headlineCopy = DesignHome.heroText(ui, spotlight, wide ? 38 : 20);
+        title = ui.text("暂无播放记录", wide ? 36 : 23, 0xfffff1e9, true);
+        title.setMaxLines(3);
         title.setEllipsize(TextUtils.TruncateAt.END);
         title.setMaxWidth(ui.dp(wide ? Math.max(320, activity.getResources().getConfiguration().screenWidthDp / 2) : 245));
         copy.addView(title, new LinearLayout.LayoutParams(ShelfUi.WRAP, ShelfUi.WRAP));
@@ -128,6 +138,7 @@ final class AudiobookShelf {
 
     private void attach() {
         playback.addObserver(observer);
+        syncArtwork();
         catalog.addObserver(catalogObserver);
         nextStats = 0;
         refresh();
@@ -142,6 +153,11 @@ final class AudiobookShelf {
         ClmPlayback.LastListened last = playback.lastListened();
         String headline = last == null ? "暂无播放记录" : last.getTitle() + "·第" + (last.getIndex() + 1) + "集";
         if (!TextUtils.equals(title.getText(), headline)) title.setText(headline);
+        LibraryItem latest = last == null ? null : last.getItem();
+        if (!java.util.Objects.equals(featured, latest)) {
+            featured = latest;
+            syncArtwork();
+        }
         resume.setVisibility(last == null ? View.GONE : View.VISIBLE);
         LocalDate today = LocalDate.now();
         long now = SystemClock.elapsedRealtime();
@@ -178,6 +194,7 @@ final class AudiobookShelf {
     private void drawLists() {
         boolean wide = TabletLayout.wide(ui);
         stations.removeAllViews();
+        thumbnails.clear();
         for (int index = 0; index < series.size(); index++) {
             Series group = series.get(index);
             boolean active = group == selected;
@@ -187,8 +204,8 @@ final class AudiobookShelf {
                     active ? colors.accent() : colors.rule(), 14));
             Transitions.attachPress(station, 0.96f);
             ImageView photo = new ImageView(activity);
-            photo.setImageResource(STATIONS[index % STATIONS.length]);
-            photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            thumbnails.put(group, photo);
+            photo.setScaleType(ImageView.ScaleType.FIT_CENTER);
             photo.setBackground(ui.rounded(colors.selected(), 7));
             photo.setClipToOutline(true);
             int side = ui.dp(wide ? 37 : 32);
@@ -213,6 +230,7 @@ final class AudiobookShelf {
             if (wide) size.bottomMargin = ui.dp(5); else size.rightMargin = ui.dp(4);
             stations.addView(station, size);
         }
+        syncArtwork();
         episodes.removeAllViews();
         names.clear();
         badges.clear();
@@ -285,7 +303,45 @@ final class AudiobookShelf {
         badge.addView(DesignHome.percentage(ui, colors, percent, "已听"));
     }
 
+    private void syncArtwork() {
+        android.graphics.Bitmap image = null;
+        if (featured != null) {
+            image = artwork(featured, true);
+            if (image == null) catalog.requestPreview(featured);
+        }
+        if (poster.getTag() != image) {
+            poster.setTag(image);
+            poster.setImageBitmap(image);
+            boolean wide = TabletLayout.wide(ui);
+            headlineCopy.setPadding(ui.dp(wide ? 38 : 20), 0,
+                    ui.dp(image == null ? 20 : wide ? 184 : 130), 0);
+            ((View) poster.getParent()).setBackground(ui.rounded(0xff301f18, 24));
+            ((FrameLayout) poster.getParent()).getChildAt(0).setVisibility(image == null ? View.VISIBLE : View.INVISIBLE);
+        }
+        int index = 0;
+        for (var entry : thumbnails.entrySet()) {
+            List<LibraryItem> items = entry.getKey().entries();
+            LibraryItem representative = items.contains(featured) ? featured : items.get(0);
+            android.graphics.Bitmap thumb = artwork(representative, false);
+            if (thumb == null) catalog.requestSmallPreview(representative);
+            ImageView photo = entry.getValue();
+            if (thumb != null) {
+                if (photo.getTag() != thumb) photo.setImageBitmap(thumb);
+            } else if (photo.getTag() != null || photo.getDrawable() == null) {
+                photo.setImageResource(STATIONS[index % STATIONS.length]);
+            }
+            photo.setTag(thumb);
+            index++;
+        }
+    }
+
+    private android.graphics.Bitmap artwork(LibraryItem item, boolean large) {
+        if (item.equals(playback.currentItem()) && playback.getCover() != null) return playback.getCover();
+        return (large ? catalog.preview(item) : catalog.smallPreview(item)).getCover();
+    }
+
     private void syncTitles() {
+        syncArtwork();
         names.forEach((item, label) -> label.setText(catalog.smallPreview(item).getTitle()));
     }
 

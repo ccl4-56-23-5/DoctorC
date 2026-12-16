@@ -49,17 +49,7 @@ final class AudiobookPage {
         fullscreen.show();
     }
 
-    private void fitVideo() {
-        int w = screenFrame.getWidth(), h = screenFrame.getHeight();
-        if (ratio <= 0 || w <= 0 || h <= 0) return;
-        int width = Math.min(w, Math.round(h * ratio));
-        int height = Math.min(h, Math.round(w / ratio));
-        var size = (FrameLayout.LayoutParams) video.getLayoutParams();
-        if (size.width == width && size.height == height) return;
-        size.width = width;
-        size.height = height;
-        video.setLayoutParams(size);
-    }
+
     private final Runnable observer = this::refresh;
     private AudiobookCatalog.Preview selectionPreview;
     private Bitmap entranceCover;
@@ -82,8 +72,21 @@ final class AudiobookPage {
 
         int deckHeight = ui.dp(Math.max(170, Math.min(TabletLayout.wide(ui) ? 420 : 340, screen.screenHeightDp * (TabletLayout.wide(ui) ? .55f : .405f))));
         deck = new TurntableDeck(ui);
-        screenFrame = new FrameLayout(activity);
-        // Clip both the loading surface and the fitted picture, including letterboxed video.
+        FrameLayout slot = new FrameLayout(activity);
+        screenFrame = new FrameLayout(activity) {
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                if (ratio > 0) {
+                    int w = MeasureSpec.getSize(widthSpec);
+                    int h = MeasureSpec.getMode(heightSpec) == MeasureSpec.UNSPECIFIED ? deckHeight
+                            : Math.min(deckHeight, MeasureSpec.getSize(heightSpec));
+                    widthSpec = MeasureSpec.makeMeasureSpec(Math.min(w, Math.round(h * ratio)), MeasureSpec.EXACTLY);
+                    heightSpec = MeasureSpec.makeMeasureSpec(Math.min(h, Math.round(w / ratio)), MeasureSpec.EXACTLY);
+                } else {
+                    heightSpec = MeasureSpec.makeMeasureSpec(deckHeight, MeasureSpec.EXACTLY);
+                }
+                super.onMeasure(widthSpec, heightSpec);
+            }
+        };
         android.view.ViewOutlineProvider roundedVideo = new android.view.ViewOutlineProvider() {
             @Override public void getOutline(View target, Outline outline) {
                 int w = target.getWidth(), h = target.getHeight();
@@ -104,9 +107,9 @@ final class AudiobookPage {
         FrameLayout.LayoutParams expandSize = new FrameLayout.LayoutParams(ui.dp(66), ui.dp(42), Gravity.BOTTOM | Gravity.END);
         expandSize.setMargins(0, 0, ui.dp(8), ui.dp(8));
         screenFrame.addView(expand, expandSize);
-        screenFrame.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> fitVideo());
-        console.addView(screenFrame, new LinearLayout.LayoutParams(landscape ? 0 : ShelfUi.MATCH,
-                deckHeight, landscape ? 1 : 0));
+        slot.addView(screenFrame, new FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP, Gravity.CENTER));
+        console.addView(slot, new LinearLayout.LayoutParams(landscape ? 0 : ShelfUi.MATCH,
+                ShelfUi.WRAP, landscape ? 1 : 0));
 
         LinearLayout controls = ui.column();
         controls.setPadding(ui.dp(5), ui.dp(4), ui.dp(5), 0);
@@ -192,7 +195,7 @@ final class AudiobookPage {
             @Override public void onViewAttachedToWindow(View view) { attach(); }
             @Override public void onViewDetachedFromWindow(View view) {
                 playback.removeObserver(observer);
-                if (isFullscreen()) fullscreen.dismiss();
+                if (isFullscreen()) fullscreen.closeImmediately();
                 playback.detachVideo(video);
             }
         });
@@ -249,7 +252,7 @@ final class AudiobookPage {
         float nextRatio = ready ? playback.getVideoRatio() : 0;
         if (ratio != nextRatio) {
             ratio = nextRatio;
-            fitVideo();
+            screenFrame.requestLayout();
         }
         // A missing video size may just mean that the decoder has not delivered a frame yet.
         boolean audioOnly = ready && playback.getAudioOnly();
