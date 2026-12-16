@@ -3,12 +3,17 @@ package local.bookdoctorc
 import android.app.Dialog
 import android.graphics.Color
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.TextureView
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.SeekBar
-import android.widget.TextView
+import android.widget.ImageButton
+import local.bookdoctorc.AudiobookPage.Symbol
+import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -21,9 +26,20 @@ internal class VideoFullscreen(
 ) : Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar_Fullscreen) {
     private val root = FrameLayout(activity)
     private val stage = FrameLayout(activity)
+    // Keep the target measured and its texture attached, but hide the entire old frame.
+    private val destination = inline.parent as FrameLayout
     private val video = TextureView(activity)
     private val controls = FrameLayout(activity)
     private val buttons = ui.row()
+    private var backHandler: android.window.OnBackInvokedCallback? = null
+    private var backStart = 1f
+    private var trackingBack = false
+    private var edgeX = 0f
+    private var edgeY = 0f
+    private var edgeSign = 0
+    private var verticalEdge = false
+    private var edgeDrag = false
+    private val slop = ViewConfiguration.get(activity).scaledTouchSlop
     private val shade = View(activity)
     private var fraction = 0f
     private var motion: android.animation.ValueAnimator? = null
@@ -44,30 +60,44 @@ internal class VideoFullscreen(
     private var shown = true
     private var ratio = 0f
 
-    private fun button(text: String, corner: Int = 0, run: () -> Unit): TextView {
-        val button = ui.text(text, 14, Color.WHITE, true)
-        button.gravity = Gravity.CENTER
-        button.setOnClickListener { run(); if (isShowing) reveal(true) }
-        button.background = ui.rounded(0xb51a2130.toInt(), 24)
-        button.setSingleLine()
-        if (corner == 0) {
-            buttons.addView(button, LinearLayout.LayoutParams(ui.dp(74f), ui.dp(48f)).apply {
-                setMargins(ui.dp(5f), 0, ui.dp(5f), 0)
-            })
-        } else controls.addView(button, FrameLayout.LayoutParams(ui.dp(92f), ui.dp(48f), Gravity.TOP or corner))
+    private fun glyph(symbol: Symbol) =
+        AudiobookPage.PlayerGlyph(symbol, ui.dp(26f), Color.WHITE)
+
+    private fun icon(symbol: Symbol, label: String, action: () -> Unit): ImageButton {
+        val button = ImageButton(context)
+        button.contentDescription = label
+        button.setImageDrawable(glyph(symbol))
+        button.background = ui.rounded(0x99101620.toInt(), 24)
+        button.setPadding(0, 0, 0, 0)
+        button.scaleType = android.widget.ImageView.ScaleType.CENTER
+        button.setOnClickListener { action(); if (!closing) reveal(true) }
+        Transitions.attachPress(button, .9f)
+        val side = ui.dp(48f)
+        if (symbol == Symbol.COLLAPSE) {
+            controls.addView(button, FrameLayout.LayoutParams(side, side, Gravity.TOP or Gravity.START))
+        } else {
+            buttons.addView(button, LinearLayout.LayoutParams(side, side).apply { marginEnd = ui.dp(6f) })
+        }
         return button
     }
 
-    private val previous = button("上一节") { playback.previous() }
-    private val play = button("暂停") { playback.toggle() }
-    private val next = button("下一节") { playback.next() }
-    private val rate = button("倍速", Gravity.END) {
-        val speed = listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f).firstOrNull { it > playback.speed } ?: .5f
-        playback.updateSettings(speed, playback.intro, playback.outro)
-    }
+    private val previous = icon(Symbol.PREVIOUS, "上一节") { playback.previous() }
+    private val play = icon(Symbol.PLAY, "播放") { playback.toggle() }
+    private val next = icon(Symbol.NEXT, "下一节") { playback.next() }
+    private val rate = ui.text("", 15, Color.WHITE, true)
+    private var showingPause = false
 
     init {
-        button("退出全屏", Gravity.START) { dismiss() }
+        icon(Symbol.COLLAPSE, "退出全屏") { dismiss() }
+        rate.gravity = Gravity.CENTER
+        rate.setSingleLine()
+        rate.background = ui.rounded(0x99101620.toInt(), 24)
+        rate.setOnClickListener {
+            val speed = listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f).firstOrNull { it > playback.speed } ?: .5f
+            playback.updateSettings(speed, playback.intro, playback.outro)
+            reveal(true)
+        }
+        Transitions.attachPress(rate, .94f)
         shade.setBackgroundColor(Color.BLACK)
         root.addView(shade, FrameLayout.LayoutParams(-1, -1))
         video.outlineProvider = outline
@@ -75,17 +105,24 @@ internal class VideoFullscreen(
         root.addView(stage, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
         stage.addView(video, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
         stage.setOnClickListener { reveal(!shown) }
-        controls.setPadding(ui.dp(28f), ui.dp(22f), ui.dp(28f), ui.dp(22f))
+        controls.setPadding(ui.dp(22f), ui.dp(18f), ui.dp(22f), ui.dp(20f))
         clock.background = ui.rounded(0x99101620.toInt(), 16)
         clock.setPadding(ui.dp(12f), ui.dp(6f), ui.dp(12f), ui.dp(6f))
-        controls.addView(clock, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            bottomMargin = ui.dp(42f)
-        })
+        val timeline = ui.row()
+        timeline.gravity = Gravity.CENTER_VERTICAL
+        timeline.addView(clock, LinearLayout.LayoutParams(-2, -2))
+        timeline.addView(slider, LinearLayout.LayoutParams(0, ui.dp(48f), 1f))
         slider.progressTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
         slider.thumbTintList = slider.progressTintList
         slider.progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x66ffffff)
-        controls.addView(slider, FrameLayout.LayoutParams(-1, ui.dp(44f), Gravity.BOTTOM))
-        controls.addView(buttons, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        val actions = ui.row()
+        actions.gravity = Gravity.CENTER_VERTICAL
+        actions.addView(buttons, LinearLayout.LayoutParams(0, -2, 1f))
+        actions.addView(rate, LinearLayout.LayoutParams(ui.dp(74f), ui.dp(48f)))
+        val bottom = ui.column()
+        bottom.addView(timeline, LinearLayout.LayoutParams(-1, -2))
+        bottom.addView(actions, LinearLayout.LayoutParams(-1, -2))
+        controls.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         stage.addView(controls, FrameLayout.LayoutParams(-1, -1))
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fit() }
         slider.max = 1000
@@ -113,13 +150,13 @@ internal class VideoFullscreen(
             motion?.cancel()
             root.removeCallbacks(hideControls)
             playback.removeObserver(observer)
-            playback.detachVideo(video)
-            if (inline.isAttachedToWindow) playback.attachVideo(inline)
+            restoreInline()
         }
     }
 
     override fun onStart() {
         super.onStart()
+        if (Build.VERSION.SDK_INT >= 33) installBackHandler()
         WindowCompat.getInsetsController(window!!, root).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             hide(WindowInsetsCompat.Type.systemBars())
@@ -132,8 +169,116 @@ internal class VideoFullscreen(
         refresh()
         if (!closing) {
             reveal(true)
-            root.post { if (isShowing && !closing) animateTo(1f) }
+            root.post { if (isShowing && !closing && !trackingBack) animateTo(1f) }
         }
+    }
+
+    @RequiresApi(33)
+    private fun installBackHandler() {
+        val callback = if (Build.VERSION.SDK_INT >= 34) predictiveBack()
+            else android.window.OnBackInvokedCallback { dismiss() }
+        backHandler = callback
+        onBackInvokedDispatcher.registerOnBackInvokedCallback(
+            android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY, callback)
+    }
+
+    @RequiresApi(34)
+    private fun predictiveBack() = object : android.window.OnBackAnimationCallback {
+        override fun onBackStarted(event: android.window.BackEvent) {
+            edgeSign = 0
+            edgeDrag = false
+            beginBack()
+        }
+
+        override fun onBackProgressed(event: android.window.BackEvent) {
+            if (!trackingBack || closing) return
+            fraction = backStart * (1f - .82f * event.progress.coerceIn(0f, 1f))
+            transform()
+        }
+
+        override fun onBackCancelled() {
+            if (!trackingBack || closing) return
+            trackingBack = false
+            animateTo(1f)
+        }
+
+        override fun onBackInvoked() = dismiss()
+    }
+
+    private fun beginBack() {
+        if (closing) return
+        motion?.cancel()
+        trackingBack = true
+        backStart = fraction
+        inline.getLocationOnScreen(start)
+    }
+
+    // Immersive mode can deliver an edge swipe as touch input. The stage
+    // can also be rotated relative to the system gesture coordinates.
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (closing) return true
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                edgeX = event.x
+                edgeY = event.y
+                val edge = ui.dp(18f)
+                verticalEdge = stage.rotation == 90f && edgeX >= edge && edgeX <= root.width - edge
+                val position = if (verticalEdge) edgeY else edgeX
+                val extent = if (verticalEdge) root.height else root.width
+                edgeSign = when {
+                    trackingBack || fraction < .99f -> 0
+                    position < edge -> 1
+                    position > extent - edge -> -1
+                    else -> 0
+                }
+            }
+            MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> if (edgeSign != 0) {
+                val dx = event.x - edgeX
+                val dy = event.y - edgeY
+                val distance = edgeSign * (if (verticalEdge) dy else dx)
+                val cross = kotlin.math.abs(if (verticalEdge) dx else dy)
+                if (!edgeDrag && (cross > slop && cross >= distance || dragging)) edgeSign = 0
+                if (!edgeDrag && edgeSign != 0 && distance > slop && distance > cross) {
+                    val cancel = MotionEvent.obtain(event)
+                    cancel.action = MotionEvent.ACTION_CANCEL
+                    super.dispatchTouchEvent(cancel)
+                    cancel.recycle()
+                    edgeDrag = true
+                    beginBack()
+                }
+                if (edgeDrag) {
+                    val span = minOf(root.width, root.height) * .46f
+                    fraction = backStart * (1f - .82f * (distance / span).coerceIn(0f, 1f))
+                    transform()
+                    if (event.actionMasked == MotionEvent.ACTION_UP) {
+                        edgeSign = 0
+                        edgeDrag = false
+                        trackingBack = false
+                        if (distance >= minOf(ui.dp(64f).toFloat(), span * .4f)) dismiss()
+                        else animateTo(1f)
+                    }
+                    return true
+                }
+            }
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
+                edgeSign = 0
+                if (edgeDrag) {
+                    edgeDrag = false
+                    trackingBack = false
+                    animateTo(1f)
+                    return true
+                }
+            }
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
+    override fun onStop() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            backHandler?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
+            backHandler = null
+        }
+        super.onStop()
     }
 
     private fun reveal(value: Boolean) {
@@ -168,7 +313,10 @@ internal class VideoFullscreen(
         stage.scaleY = scale
         stage.translationX = remaining * (start[0] - origin[0] + (inline.width - root.width) / 2f)
         stage.translationY = remaining * (start[1] - origin[1] + (inline.height - root.height) / 2f)
-        stage.alpha = (fraction * 5).coerceAtMost(1f)
+        if (fraction > 0f || closing || trackingBack) {
+            destination.alpha = 0f
+            stage.alpha = 1f
+        }
         shade.alpha = fraction
         controls.visibility = if (shown && fraction > .86f) View.VISIBLE else View.INVISIBLE
         video.invalidateOutline()
@@ -185,7 +333,7 @@ internal class VideoFullscreen(
             }
             addListener(object : android.animation.AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: android.animation.Animator) {
-                    if (target == 0f && fraction == 0f) closeImmediately()
+                    if (target == 0f && fraction == 0f) finishReturn()
                 }
             })
             start()
@@ -202,10 +350,27 @@ internal class VideoFullscreen(
         }
     }
 
+    private fun finishReturn() {
+        if (!inline.isAttachedToWindow || !isShowing) return closeImmediately()
+        // Hand off at the exact destination. The dialog holds the final frame
+        // above it while the inline texture receives the decoder output.
+        playback.attachVideo(inline)
+        root.postOnAnimation {
+            if (isShowing) root.postOnAnimation { if (isShowing) closeImmediately() }
+        }
+    }
+
+    private fun restoreInline() {
+        if (inline.isAttachedToWindow) playback.attachVideo(inline)
+        else playback.detachVideo(video)
+        destination.alpha = 1f
+    }
+
     fun closeImmediately() {
         closing = true
         motion?.removeAllListeners()
         motion?.cancel()
+        restoreInline()
         super.dismiss()
     }
 
@@ -228,7 +393,11 @@ internal class VideoFullscreen(
         next.isEnabled = playback.canSkipNext
         previous.alpha = if (previous.isEnabled) 1f else .4f
         next.alpha = if (next.isEnabled) 1f else .4f
-        play.text = if (playback.wantsPlayback) "暂停" else "播放"
+        if (showingPause != playback.wantsPlayback) {
+            showingPause = playback.wantsPlayback
+            play.setImageDrawable(glyph(if (showingPause) Symbol.PAUSE else Symbol.PLAY))
+            play.contentDescription = if (showingPause) "暂停" else "播放"
+        }
         rate.text = context.getString(R.string.video_speed, java.text.NumberFormat.getNumberInstance().format(playback.speed))
         slider.isEnabled = playback.canSeek
         if (!dragging) {

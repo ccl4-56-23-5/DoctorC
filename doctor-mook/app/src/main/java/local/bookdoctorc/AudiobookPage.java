@@ -401,9 +401,9 @@ final class AudiobookPage {
         return new PlayerGlyph(symbol, ui.dp(size), ink);
     }
 
-    private enum Symbol { PLAY, PAUSE, PREVIOUS, NEXT, SETTINGS, LIST }
+    enum Symbol { PLAY, PAUSE, PREVIOUS, NEXT, SETTINGS, LIST, COLLAPSE }
 
-    private static final class PlayerGlyph extends Drawable {
+    static final class PlayerGlyph extends Drawable {
         private final Symbol symbol;
         private final int size;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -431,6 +431,17 @@ final class AudiobookPage {
             canvas.scale(bounds.width() / 24f, bounds.height() / 24f);
             paint.setStyle(Paint.Style.STROKE);
             switch (symbol) {
+                case COLLAPSE -> {
+                    paint.setStrokeWidth(2.1f);
+                    for (int corner = 0; corner < 4; corner++) {
+                        shape.rewind();
+                        shape.moveTo(3, 9);
+                        shape.lineTo(9, 9);
+                        shape.lineTo(9, 3);
+                        canvas.drawPath(shape, paint);
+                        canvas.rotate(90, 12, 12);
+                    }
+                }
                 case PLAY -> triangle(canvas, 8, 20, 5, 19);
                 case PAUSE -> {
                     paint.setStyle(Paint.Style.FILL);
