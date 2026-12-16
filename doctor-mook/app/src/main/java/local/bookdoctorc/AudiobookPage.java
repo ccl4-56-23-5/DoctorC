@@ -43,6 +43,12 @@ final class AudiobookPage {
 
     boolean isFullscreen() { return fullscreen != null && fullscreen.isShowing(); }
 
+    boolean exitFullscreen() {
+        if (!isFullscreen()) return false;
+        fullscreen.dismiss();
+        return true;
+    }
+
     void enterFullscreen() {
         if (isFullscreen() || ratio <= 0 || !view.isAttachedToWindow()) return;
         fullscreen = new VideoFullscreen((MainActivity) view.getContext(), ui, playback, video);
@@ -96,6 +102,7 @@ final class AudiobookPage {
         screenFrame.setOutlineProvider(roundedVideo);
         screenFrame.addView(deck);
         video = new android.view.TextureView(activity);
+        VideoTaps.bind(video, playback);
         video.setOutlineProvider(roundedVideo);
         video.setClipToOutline(true);
         // Keep a live texture under the deck, even while waiting for the first format.
@@ -249,7 +256,8 @@ final class AudiobookPage {
         track.setVisibility(message == null ? View.GONE : View.VISIBLE);
         Bitmap preview = entranceCover != null ? entranceCover
                 : selectionPreview == null ? null : selectionPreview.getCover();
-        float nextRatio = ready ? playback.getVideoRatio() : 0;
+        float nextRatio = playback.getVideoRatio();
+        if (!ready && nextRatio <= 0 && openingTitle != null) nextRatio = ratio;
         if (ratio != nextRatio) {
             ratio = nextRatio;
             screenFrame.requestLayout();
@@ -261,8 +269,8 @@ final class AudiobookPage {
             screenFrame.setClipToOutline(!audioOnly);
             screenFrame.setBackgroundColor(audioOnly ? Color.TRANSPARENT : Color.BLACK);
         }
-        expand.setVisibility(ratio > 0 ? View.VISIBLE : View.GONE);
-        video.setAlpha(ratio > 0 ? 1f : 0f);
+        expand.setVisibility(ready && ratio > 0 ? View.VISIBLE : View.GONE);
+        video.setAlpha(ready && ratio > 0 ? 1f : 0f);
         video.setKeepScreenOn(ratio > 0 && playback.getPlaying());
         deck.update(audioOnly ? playback.getCover() : null, audioOnly && playback.getPlaying());
         enabled(previous, ready && index > 0 && !playback.getBusy());

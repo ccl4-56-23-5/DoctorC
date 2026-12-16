@@ -1,6 +1,9 @@
 package local.bookdoctorc
 
 import android.app.Dialog
+import android.content.pm.ActivityInfo
+import android.view.GestureDetector
+import android.view.WindowManager
 import android.graphics.Color
 import android.view.Gravity
 import android.view.MotionEvent
@@ -38,12 +41,44 @@ internal object FullscreenMotion {
     }
 }
 
+internal object VideoTaps {
+    @JvmStatic
+    fun bind(view: View, playback: ClmPlayback) {
+        val detector = GestureDetector(view.context, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent) = true
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                if (view.isShown && playback.videoRatio > 0f) playback.toggle()
+                return true
+            }
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                if (view.isShown && view.hasOnClickListeners()) view.performClick()
+                return true
+            }
+        })
+        detector.setIsLongpressEnabled(false)
+        view.setOnTouchListener { _, event -> detector.onTouchEvent(event) }
+    }
+}
+
 /** Only the video output changes here. Playback, audio focus and time stay with ClmPlayback. */
 internal class VideoFullscreen(
-    activity: MainActivity, private val ui: ShelfUi, private val playback: ClmPlayback,
+    private val activity: MainActivity, private val ui: ShelfUi, private val playback: ClmPlayback,
     private val inline: TextureView
 ) : Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar_Fullscreen) {
     private val root = FrameLayout(activity)
+    private val originalOrientation = activity.requestedOrientation
+    private val originalRotation = activity.window.attributes.rotationAnimation
+    private val startedWide = activity.resources.configuration.orientation ==
+        android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    private var ownsOrientation = false
+    private var returnPending = false
+    private val resumeReturn = Runnable {
+        if (returnPending && isShowing) {
+            returnPending = false
+            inline.getLocationOnScreen(start)
+            animateTo(0f)
+        }
+    }
     private val stage = FrameLayout(activity)
     // Keep the target measured and its texture attached, but hide the entire old frame.
     private val destination = inline.parent as FrameLayout
@@ -129,6 +164,7 @@ internal class VideoFullscreen(
         root.addView(stage, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
         stage.addView(video, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
         stage.setOnClickListener { reveal(!shown) }
+        VideoTaps.bind(stage, playback)
         controls.setPadding(ui.dp(22f), ui.dp(18f), ui.dp(22f), ui.dp(20f))
         clock.background = ui.rounded(0x99101620.toInt(), 16)
         clock.setPadding(ui.dp(12f), ui.dp(6f), ui.dp(12f), ui.dp(6f))
@@ -150,7 +186,13 @@ internal class VideoFullscreen(
         controlLayer.alpha = 0f
         controlLayer.addView(controls, FrameLayout.LayoutParams(-1, -1))
         stage.addView(controlLayer, FrameLayout.LayoutParams(-1, -1))
-        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fit() }
+        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            fit()
+            if (returnPending && (root.width > root.height) == startedWide) {
+                root.removeCallbacks(resumeReturn)
+                root.postOnAnimation(resumeReturn)
+            }
+        }
         slider.max = 1000
         slider.contentDescription = "全屏播放进度"
         slider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -173,6 +215,7 @@ internal class VideoFullscreen(
             WindowCompat.setDecorFitsSystemWindows(this, false)
         }
         setOnDismissListener {
+            releaseOrientation()
             stopMotion()
             root.removeCallbacks(hideControls)
             playback.removeObserver(observer)
@@ -340,6 +383,33 @@ internal class VideoFullscreen(
         if (value) root.postDelayed(hideControls, 3200)
     }
 
+    private fun followVideoOrientation() {
+        if (closing || !isShowing || ratio <= 0f || activity.isInMultiWindowMode) return
+        val orientation = if (ratio > 1f) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        if (activity.requestedOrientation == orientation) return
+        ownsOrientation = true
+        // The stage already turned during the transition. Let the OS take over
+        // the real screen axes so neither horizontal edge is the Home edge.
+        for (target in listOfNotNull(activity.window, window)) {
+            target.attributes = target.attributes.apply {
+                rotationAnimation = WindowManager.LayoutParams.ROTATION_ANIMATION_JUMPCUT
+            }
+        }
+        activity.requestedOrientation = orientation
+    }
+
+    private fun releaseOrientation() {
+        root.removeCallbacks(resumeReturn)
+        returnPending = false
+        if (!ownsOrientation) return
+        ownsOrientation = false
+        if (!activity.isDestroyed) {
+            activity.window.attributes = activity.window.attributes.apply { rotationAnimation = originalRotation }
+            activity.requestedOrientation = originalOrientation
+        }
+    }
+
     private fun fit() {
         if (root.width == 0 || root.height == 0 || ratio <= 0) return
         val rotate = (ratio > 1) != (root.width > root.height)
@@ -405,7 +475,7 @@ internal class VideoFullscreen(
         }
         if (length == 0 || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
             render(1f)
-            if (!opening) closeImmediately()
+            if (!opening) closeImmediately() else followVideoOrientation()
             return
         }
         val animator = android.animation.ValueAnimator.ofFloat(0f, 1f)
@@ -417,7 +487,7 @@ internal class VideoFullscreen(
             override fun onAnimationEnd(animation: android.animation.Animator) {
                 motion = null
                 velocity = 0f
-                if (!opening) finishReturn()
+                if (!opening) finishReturn() else followVideoOrientation()
             }
         })
         animator.start()
@@ -427,6 +497,13 @@ internal class VideoFullscreen(
         if (closing) return
         closing = true
         if (!inline.isAttachedToWindow || fraction == 0f) closeImmediately()
+        else if (ownsOrientation && (root.width > root.height) != startedWide) {
+            stopMotion()
+            returnPending = true
+            root.postDelayed(resumeReturn, 450)
+            activity.requestedOrientation = if (startedWide) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
         else {
             inline.getLocationOnScreen(start)
             animateTo(0f)
@@ -452,6 +529,7 @@ internal class VideoFullscreen(
     fun closeImmediately() {
         closing = true
         stopMotion()
+        releaseOrientation()
         restoreInline()
         super.dismiss()
     }
@@ -464,6 +542,7 @@ internal class VideoFullscreen(
         if (ratio != playback.videoRatio && playback.videoRatio > 0) {
             ratio = playback.videoRatio
             fit()
+            if (fraction == 1f && !trackingBack && motion == null) followVideoOrientation()
         }
         if (playback.audioOnly || playback.error != null) {
             dismiss()

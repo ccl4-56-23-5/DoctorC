@@ -24,6 +24,7 @@ class AudiobookCatalog(context: Context) {
     private val app = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor()
+    internal val sizes = ClmVideoSizes(app)
     private val disk = ClmCoverStore(File(app.filesDir, "clm-covers"))
     private val displaySide = (208 * app.resources.displayMetrics.density).roundToInt().coerceIn(384, 768)
     private val titles = object : LruCache<Revision, String>(4 * 1024 * 1024) {
@@ -113,6 +114,10 @@ class AudiobookCatalog(context: Context) {
             if (bitmap != null) return Preview(saved.title, bitmap)
         }
         return ClmArchiveReader.read(app, item.uri, CancellationSignal()).use { archive ->
+            if (sizes.preview(item) <= 0f) {
+                val ratio = sizes.probe(archive, 0)
+                if (ratio > 0) sizes.remember(item, archive, 0, ratio)
+            }
             val bitmap = CoverDecoder.decode(archive.cover, side)?.apply { prepareToDraw() }
             if (bitmap != null) disk.write(item, ClmCoverStore.Artwork(archive.title, archive.cover), replace = saved != null)
             Preview(archive.title, bitmap)

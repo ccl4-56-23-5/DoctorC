@@ -117,7 +117,13 @@ class ClmPlayback private constructor(context: Context) {
                 notifyChanged()
             }
         }
-        controller.onVideoChanged = ::notifyChanged
+        controller.onVideoChanged = {
+            val book = archive
+            val item = current
+            if (book != null && item != null && !opening)
+                catalog.sizes.remember(item, book, selected, controller.videoRatio)
+            notifyChanged()
+        }
         controller.onPlaybackIntentChanged = ::notifyChanged
         controller.onLoading = { loading -> preparing = loading; notifyChanged() }
         controller.onCompleted = { next() }
@@ -131,7 +137,12 @@ class ClmPlayback private constructor(context: Context) {
     }
 
     val audioOnly: Boolean get() = controller.audioOnly
-    val videoRatio: Float get() = controller.videoRatio
+    private var openingRatio = 0f
+    val videoRatio: Float get() {
+        if (opening) return openingRatio
+        if (controller.isActive()) return controller.videoRatio
+        return archive?.let { catalog.sizes.cached(it, selected).coerceAtLeast(0f) } ?: 0f
+    }
     fun attachVideo(view: android.view.TextureView) = controller.attach(view)
     fun detachVideo(view: android.view.TextureView) = controller.detach(view)
 
@@ -223,6 +234,7 @@ class ClmPlayback private constructor(context: Context) {
         saveCurrent()
         opening = true
         openingTitle = catalog.preview(item).title
+        openingRatio = catalog.sizes.preview(item)
         controller.stop()
         if (auto) {
             MusicPlayback.claimPodcast(app)
@@ -234,6 +246,17 @@ class ClmPlayback private constructor(context: Context) {
             val loaded = runCatching {
                 val book = ClmArchiveReader.read(app, item.uri, cancellation)
                 try {
+                    val previous = if (fresh) null else (prefs.getString("resume:" + book.id, null)
+                        ?: ModuleTransfer.resume(library.readableDatabase, book.id))?.split('|')
+                    val index = previous?.firstOrNull()?.toIntOrNull()?.coerceIn(book.tracks.indices) ?: 0
+                    val hint = catalog.sizes.probe(book, index)
+                    cancellation.throwIfCanceled()
+                    main.post {
+                        if (archiveRequest === cancellation && hint > 0) {
+                            openingRatio = hint
+                            notifyChanged()
+                        }
+                    }
                     Triple(book, CoverDecoder.decode(book.cover, 1200)?.apply { prepareToDraw() },
                         CoverDecoder.decode(book.cover, AudiobookCatalog.NOTIFICATION_SIDE)?.apply { prepareToDraw() })
                 } catch (error: Exception) {
@@ -322,7 +345,7 @@ class ClmPlayback private constructor(context: Context) {
         MusicPlayback.claimPodcast(app)
         AudioMediaService.ensureRunning(app)
         saveCurrent()
-        controller.stop()
+        controller.pause()
         val offset = if (!fresh && index == selected && hasResume) position else null
         selected = index
         position = offset ?: 0
@@ -330,7 +353,10 @@ class ClmPlayback private constructor(context: Context) {
         duration = 0
         error = null
         save()
-        controller.play(book, book.tracks[index], offset, speed, intro * 1000L, outro * 1000L)
+        controller.play(book, book.tracks[index], offset, speed, intro * 1000L, outro * 1000L, catalog.sizes.cached(book, index))
+        val neighbor = index + 1
+        if (neighbor in book.tracks.indices && catalog.sizes.cached(book, neighbor) < 0)
+            archiveIo.execute { catalog.sizes.probe(book, neighbor) }
         notifyChanged()
     }
 

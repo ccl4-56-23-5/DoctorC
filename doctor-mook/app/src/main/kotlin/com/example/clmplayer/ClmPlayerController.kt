@@ -58,9 +58,37 @@ internal class ClmPlayerController(private val context: Context) {
         AudioDiagnostics(media.playbackParameters.speed, media.playbackParameters.pitch, it.inputBytes, it.outputBytes)
     } }
 
-    fun play(archive: ClmArchive, track: ClmTrack, resumeMs: Long?, playbackSpeed: Float, introMs: Long, outroMs: Long) {
-        stop()
+    private var resumeMs: Long? = null
+    private var introMs = 0L
+    private var outroMs = 0L
+
+    fun play(archive: ClmArchive, track: ClmTrack, resumeMs: Long?, playbackSpeed: Float, introMs: Long, outroMs: Long, hint: Float) {
+        prepared = false
+        this.resumeMs = resumeMs
+        this.introMs = introMs
+        this.outroMs = outroMs
         speed = playbackSpeed.coerceIn(0.5f, 2f)
+        if (hint >= 0) {
+            videoRatio = hint
+            audioOnly = hint == 0f
+        }
+        try {
+            val media = player ?: createPlayer()
+            media.playbackParameters = PlaybackParameters(speed, 1f)
+            val item = MediaItem.Builder().setUri(Uri.parse("clm://${archive.id}/${track.entry.ordinal}"))
+                .setMimeType(track.entry.mime).build()
+            val factory = DataSource.Factory { ClmStreamDataSource(archive.container, track.entry) }
+            media.setMediaSource(ProgressiveMediaSource.Factory(factory, DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)).createMediaSource(item))
+            media.playWhenReady = true
+            onLoading?.invoke(true)
+            media.prepare()
+        } catch (exception: Exception) {
+            stop()
+            onError?.invoke(exception.message ?: "无法打开媒体")
+        }
+    }
+
+    private fun createPlayer(): ExoPlayer {
         val speech = SpeechAudioChain()
         chain = speech
         val renderers = object : DefaultRenderersFactory(context) {
@@ -74,12 +102,16 @@ internal class ClmPlayerController(private val context: Context) {
         output?.let { media.setVideoTextureView(it) }
         media.addListener(object : Player.Listener {
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
-                if (player !== media) return
+                if (player !== media || tracks.isEmpty) return
                 audioOnly = tracks.containsType(C.TRACK_TYPE_AUDIO) && !tracks.containsType(C.TRACK_TYPE_VIDEO)
-                onVideoChanged?.invoke()
+                if (audioOnly) {
+                    videoRatio = 0f
+                    onVideoChanged?.invoke()
+                }
             }
             override fun onVideoSizeChanged(size: androidx.media3.common.VideoSize) {
                 if (player !== media || size.width <= 0 || size.height <= 0) return
+                audioOnly = false
                 videoRatio = size.width * size.pixelWidthHeightRatio / size.height
                 onVideoChanged?.invoke()
             }
@@ -109,25 +141,14 @@ internal class ClmPlayerController(private val context: Context) {
                 stop(); onError?.invoke("媒体无法播放（${error.errorCodeName}）")
             }
         })
-        try {
-            media.setAudioAttributes(AudioAttributes.Builder().setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).setUsage(C.USAGE_MEDIA).build(), true)
-            media.setHandleAudioBecomingNoisy(true)
-            media.setWakeMode(C.WAKE_MODE_LOCAL)
-            media.setSeekParameters(SeekParameters.EXACT)
-            media.trackSelectionParameters = media.trackSelectionParameters.buildUpon().setAudioOffloadPreferences(
-                AudioOffloadPreferences.Builder().setAudioOffloadMode(AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED).build()).build()
-            media.playbackParameters = PlaybackParameters(speed, 1f)
-            media.skipSilenceEnabled = false
-            val item = MediaItem.Builder().setUri(Uri.parse("clm://${archive.id}/${track.entry.ordinal}"))
-                .setMimeType(track.entry.mime).build()
-            val factory = DataSource.Factory { ClmStreamDataSource(archive.container, track.entry) }
-            media.setMediaSource(ProgressiveMediaSource.Factory(factory, DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)).createMediaSource(item))
-            media.playWhenReady = true
-            onLoading?.invoke(true)
-            media.prepare()
-        } catch (exception: Exception) {
-            if (player === media) { stop(); onError?.invoke(exception.message ?: "无法打开音频") }
-        }
+        media.setAudioAttributes(AudioAttributes.Builder().setContentType(C.AUDIO_CONTENT_TYPE_SPEECH).setUsage(C.USAGE_MEDIA).build(), true)
+        media.setHandleAudioBecomingNoisy(true)
+        media.setWakeMode(C.WAKE_MODE_LOCAL)
+        media.setSeekParameters(SeekParameters.EXACT)
+        media.trackSelectionParameters = media.trackSelectionParameters.buildUpon().setAudioOffloadPreferences(
+            AudioOffloadPreferences.Builder().setAudioOffloadMode(AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED).build()).build()
+        media.skipSilenceEnabled = false
+        return media
     }
     fun isActive(): Boolean = player != null
     fun isEnded(): Boolean = player?.playbackState == Player.STATE_ENDED
@@ -156,6 +177,7 @@ internal class ClmPlayerController(private val context: Context) {
     fun release() = stop()
     private fun finish(media: ExoPlayer) {
         if (player !== media) return
-        stop(); onCompleted?.invoke()
+        media.pause()
+        onCompleted?.invoke()
     }
 }

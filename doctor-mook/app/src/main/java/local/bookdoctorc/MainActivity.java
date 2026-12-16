@@ -2171,6 +2171,13 @@ public final class MainActivity extends Activity {
                 private float start;
 
                 @Override public void onBackStarted(android.window.BackEvent event) {
+                    if (audioPage != null && audioPage.isFullscreen()) {
+                        surface = null;
+                        panel = null;
+                        alreadyClosing = false;
+                        readerGesture = false;
+                        return;
+                    }
                     panel = panels.peekLast();
                     alreadyClosing = panel != null && panel == closingPanel;
                     if (alreadyClosing) return;
@@ -2218,7 +2225,14 @@ public final class MainActivity extends Activity {
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
     }
 
+    @Override public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        // Keep the decoder window attached during fullscreen rotations only.
+        if (audioPage == null || !audioPage.isFullscreen()) recreate();
+    }
+
     private boolean goBack() {
+        if (audioPage != null && audioPage.exitFullscreen()) return true;
         if (!panels.isEmpty() && (readerFlight == null || panels.peekLast() != readerSourcePanel)) {
             panelBack();
             return true;
