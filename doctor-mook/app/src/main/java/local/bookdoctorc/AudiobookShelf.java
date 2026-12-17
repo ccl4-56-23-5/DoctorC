@@ -23,7 +23,51 @@ import java.util.Map;
 final class AudiobookShelf {
     private record Series(String id, String name, List<LibraryItem> entries) {}
 
-    private static final int PAGE_SIZE = 24;
+    private static final int PAGE_SIZE = 36;
+    private final Map<LibraryItem,ImageView> episodeArt=new LinkedHashMap<>();
+    private final PosterGrid wall;
+    /** Width comes from the measured episode pane, including split-window and tablet layouts. */
+    static final class PosterGrid extends android.view.ViewGroup {
+        private final int count, gap;
+        private int stride;
+        PosterGrid(ShelfUi ui,int count){
+            super(ui.context);
+            this.count=count;
+            gap=ui.dp(8);
+        }
+        int getColumnCount(){return count;}
+        @Override protected void onMeasure(int widthSpec,int heightSpec){
+            int width=MeasureSpec.getSize(widthSpec);
+            if(MeasureSpec.getMode(widthSpec)==MeasureSpec.UNSPECIFIED)width=count*gap;
+            int childWidth=Math.max(1,width/count-gap);
+            int exact=MeasureSpec.makeMeasureSpec(childWidth,MeasureSpec.EXACTLY);
+            stride=0;
+            for(int i=0;i<getChildCount();i++){
+                View child=getChildAt(i);
+                child.measure(exact,MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED));
+                stride=Math.max(stride,child.getMeasuredHeight()+gap*2);
+            }
+            setMeasuredDimension(width,resolveSize(stride*((getChildCount()+count-1)/count),heightSpec));
+        }
+        @Override protected void onLayout(boolean changed,int l,int t,int r,int b){
+            for(int i=0;i<getChildCount();i++){
+                View child=getChildAt(i);
+                int column=getLayoutDirection()==LAYOUT_DIRECTION_RTL?count-1-i%count:i%count;
+                int x=column*getWidth()/count+gap/2,y=i/count*stride+gap;
+                child.layout(x,y,x+child.getMeasuredWidth(),y+child.getMeasuredHeight());
+            }
+        }
+    }
+    private TrackViewport viewport;
+    private final int columns;
+    private int shown;
+    private boolean appending;
+    private final android.graphics.Rect area=new android.graphics.Rect();
+    static int episodeColumns(int width){
+        if(width<600)return 3;
+        if(width<840)return 4;
+        return width>=1100?5:4;
+    }
     private static final int[] STATIONS = {R.drawable.mook_station_0, R.drawable.mook_station_1, R.drawable.mook_station_2};
     private final MainActivity activity;
     private final ShelfUi ui;
@@ -52,6 +96,9 @@ final class AudiobookShelf {
         this.ui = ui;
         this.playback = playback;
         catalog = playback.getCatalog();
+        int window=activity.getResources().getConfiguration().screenWidthDp;
+        columns=episodeColumns(window);
+        wall=new PosterGrid(ui,columns);
         colors = DesignHome.podcast(ui.dark);
         boolean wide = TabletLayout.wide(ui);
         DesignHome.header(activity, ui, colors, root, "播客", false, "搜索播客", this::search);
@@ -96,6 +143,7 @@ final class AudiobookShelf {
         DesignHome.divider(ui, colors, root);
         ui.spacer(root, 13);
 
+        wide=window>=840;
         LinearLayout browser = wide ? ui.row() : ui.column();
         browser.setGravity(Gravity.TOP);
         LinearLayout left = ui.column();
@@ -108,7 +156,7 @@ final class AudiobookShelf {
         stations = ui.column();
         left.addView(stations);
         LinearLayout.LayoutParams leftSize = new LinearLayout.LayoutParams(wide ? 0 : ShelfUi.MATCH, ShelfUi.WRAP, wide ? 1.1f : 0);
-        if (wide) leftSize.rightMargin = ui.dp(34);
+        if (wide) leftSize.rightMargin = ui.dp(20);
         else leftSize.bottomMargin = ui.dp(15);
         browser.addView(left, leftSize);
 
@@ -132,7 +180,8 @@ final class AudiobookShelf {
 
     void bindLocator(FrameLayout host,TrackViewport viewport){
         TrackLocator locator=new TrackLocator(ui,MusicPlayback.get(activity),host,viewport,episodes,GlassDock.stripBottomPx(ui),null);
-        locator.podcasts(playback,episodes,()->true,()->{
+        this.viewport=viewport;
+        locator.podcasts(playback,wall,()->true,()->{
             LibraryItem now=playback.currentItem();
             for(Series group:series){
                 int index=-1;
@@ -158,6 +207,7 @@ final class AudiobookShelf {
     void onViewportChanged() {
         refresh();
         syncProgress();
+        loadVisible();
     }
 
     private void refresh() {
@@ -203,7 +253,8 @@ final class AudiobookShelf {
     }
 
     private void drawLists() {
-        boolean wide = TabletLayout.wide(ui);
+        int window=activity.getResources().getConfiguration().screenWidthDp;
+        boolean wide=window>=840;
         stations.removeAllViews();
         thumbnails.clear();
         for (int index = 0; index < series.size(); index++) {
@@ -237,7 +288,7 @@ final class AudiobookShelf {
                 Transitions.replace(episodes, v, this::drawLists);
 
             });
-            int columns=wide?2:activity.getResources().getConfiguration().screenWidthDp<360?2:3;
+            int columns=wide?2:episodeColumns(window);
             if(index%columns==0)stations.addView(ui.row());
             LinearLayout line=(LinearLayout)stations.getChildAt(stations.getChildCount()-1);
             LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(0,ShelfUi.WRAP,1f);
@@ -245,6 +296,9 @@ final class AudiobookShelf {
             line.addView(station,size);
             if(index==series.size()-1)while(line.getChildCount()<columns)line.addView(new View(activity),new LinearLayout.LayoutParams(size));
         }
+        wall.removeAllViews();
+        episodeArt.clear();
+        shown=0;
         syncArtwork();
         episodes.removeAllViews();
         names.clear();
@@ -262,17 +316,93 @@ final class AudiobookShelf {
         episodes.addView(heading);
         ui.spacer(episodes, 7);
         DesignHome.divider(ui, colors, episodes);
-        int end = Math.min(selected.entries().size(), visibleEpisodes);
-        for (LibraryItem item : selected.entries().subList(0, end)) addEpisode(episodes, item, true);
-        if (end < selected.entries().size()) {
-            episodes.addView(DesignHome.action(ui, "加载更多", colors.accent(), colors.paper(), 7, v -> {
-                visibleEpisodes += PAGE_SIZE;
-                drawLists();
-            }));
+        episodes.addView(wall,new LinearLayout.LayoutParams(ShelfUi.MATCH,ShelfUi.WRAP));
+        appendPosters();
+    }
+
+    private void appendPosters(){
+        int end=Math.min(selected.entries().size(),((visibleEpisodes+columns-1)/columns)*columns);
+        for(;shown<end;shown++)addPoster(selected.entries().get(shown),shown);
+        wall.post(this::loadVisible);
+    }
+    private void addPoster(LibraryItem item,int index){
+        LinearLayout tile=ui.column();
+        tile.setGravity(Gravity.TOP);
+        Transitions.attachPress(tile,.985f);
+        FrameLayout frame=new FrameLayout(activity){
+            @Override protected void onMeasure(int width,int height){
+                int side=MeasureSpec.getSize(width);
+                super.onMeasure(width,MeasureSpec.makeMeasureSpec(Math.round(side*1.22f),MeasureSpec.EXACTLY));
+            }
+        };
+        frame.setBackground(ui.rounded(colors.selected(),13));
+        frame.setClipToOutline(true);
+        ImageView photo=new ImageView(activity);
+        photo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        photo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        photo.setImageResource(STATIONS[index%STATIONS.length]);
+        frame.addView(photo,new FrameLayout.LayoutParams(-1,-1));
+        episodeArt.put(item,photo);
+        TextView number=ui.text(Integer.toString(index+1),10,0xffffffff,true);
+        number.setBackground(ui.rounded(0xb3201d1b,12));
+        number.setPadding(ui.dp(7),ui.dp(2),ui.dp(7),ui.dp(2));
+        FrameLayout.LayoutParams pos=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.START);
+        pos.setMargins(ui.dp(6),0,ui.dp(6),ui.dp(6));
+        frame.addView(number,pos);
+        tile.addView(frame,new LinearLayout.LayoutParams(-1,-2));
+        TextView name=ui.text(catalog.smallPreview(item).getTitle(),13,colors.ink(),true);
+        name.setSingleLine(false);
+        name.setLines(2);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        name.setPadding(ui.dp(2),ui.dp(6),ui.dp(2),0);
+        tile.addView(name,new LinearLayout.LayoutParams(-1,-2));
+        names.put(item,name);
+        LinearLayout badge=ui.row();
+        badge.setPadding(ui.dp(2),ui.dp(3),0,0);
+        setProgress(badge,playback.listenedPercent(item));
+        badges.put(item,badge);
+        tile.addView(badge);
+        tile.setTag(R.id.motion_heading,name);
+        tile.setTag(R.id.motion_key,item.getUri().toString());
+        tile.setOnClickListener(v->activity.openAudioItem(item,v,ui.dp(13)));
+        wall.addView(tile);
+    }
+
+    void loadVisible(){
+        if(viewport==null || !wall.isAttachedToWindow() || wall.getWidth()==0 || selected==null)return;
+        int top=viewport.getScrollY(), height=viewport.getHeight();
+        wall.getDrawingRect(area);
+        viewport.offsetDescendantRectToMyCoords(wall,area);
+        int origin=area.top;
+        if(shown<selected.entries().size() && area.bottom<top+height+ui.dp(250) && !appending){
+            appending=true;
+            wall.post(()->{
+                appending=false;
+                if(selected==null || !wall.isAttachedToWindow() || shown>=selected.entries().size())return;
+                visibleEpisodes=shown+PAGE_SIZE;
+                appendPosters();
+            });
+        }
+        int first=top-origin-height/2,last=first+2*height;
+        for(int i=0;i<shown;i++){
+            View tile=wall.getChildAt(i);
+            LibraryItem item=selected.entries().get(i);
+            ImageView photo=episodeArt.get(item);
+            if(tile.getBottom()<first || tile.getTop()>last){
+                if(photo.getTag()!=null){
+                    photo.setTag(null);
+                    photo.setImageResource(STATIONS[i%STATIONS.length]);
+                }
+                continue;
+            }
+            if(photo.getTag()!=null)continue;
+            android.graphics.Bitmap image=artwork(item,false);
+            if(image==null)catalog.requestSmallPreview(item);
+            else{photo.setImageBitmap(image);photo.setTag(image);}
         }
     }
 
-    private void addEpisode(LinearLayout parent, LibraryItem item, boolean observe) {
+    private void addEpisode(LinearLayout parent, LibraryItem item) {
         LinearLayout row = ui.row();
         row.setPadding(ui.dp(8), ui.dp(8), ui.dp(6), ui.dp(8));
         row.setMinimumHeight(ui.dp(56));
@@ -291,15 +421,10 @@ final class AudiobookShelf {
         TextView byline = ui.text(item.getFolder(), 11, colors.muted(), false);
         DesignHome.truncate(byline);
         words.addView(byline);
-        if (observe) {
-            names.put(item, name);
-            catalog.requestSmallPreview(item);
-        }
         row.addView(words, new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
         LinearLayout badge = ui.row();
         setProgress(badge, playback.listenedPercent(item));
         row.addView(badge);
-        if (observe) badges.put(item, badge);
         row.setTag(R.id.motion_heading, name);
         row.setTag(R.id.motion_key, item.getUri().toString());
         row.setOnClickListener(v -> activity.openAudioItem(item, v, ui.dp(9)));
@@ -357,6 +482,7 @@ final class AudiobookShelf {
 
     private void syncTitles() {
         syncArtwork();
+        loadVisible();
         names.forEach((item, label) -> label.setText(catalog.smallPreview(item).getTitle()));
     }
 
@@ -364,7 +490,7 @@ final class AudiobookShelf {
         LinearLayout body = ui.column();
         List<LibraryItem> recent = playback.getRecentEntries();
         if (recent.isEmpty()) body.addView(ui.text("收听节目后，最近记录会出现在这里。", 14, colors.muted(), false));
-        else recent.stream().limit(6).forEach(item -> addEpisode(body, item, false));
+        else recent.stream().limit(6).forEach(item -> addEpisode(body, item));
         activity.homeModal("最近收听", body, anchor, colors);
     }
 
@@ -384,7 +510,7 @@ final class AudiobookShelf {
                         (catalog.smallPreview(item).getTitle() + "\n" + item.getName() + "\n" + item.getFolder())
                                 .toLowerCase(Locale.ROOT).contains(query)).limit(80).collect(java.util.stream.Collectors.toList());
                 if (matched.isEmpty()) results.addView(ui.text("找不到匹配的节目", 14, colors.muted(), false));
-                else matched.forEach(item -> addEpisode(results, item, false));
+                else matched.forEach(item -> addEpisode(results, item));
             }
             @Override public void afterTextChanged(Editable s) {}
         });

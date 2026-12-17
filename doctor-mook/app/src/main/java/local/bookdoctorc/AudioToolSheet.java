@@ -95,7 +95,7 @@ final class AudioToolSheet extends LinearLayout {
         String count = titles.size() + " 章";
         AudioToolSheet sheet = new AudioToolSheet(ui, "章节目录",
                 TextUtils.isEmpty(name) ? count : name + "  ·  " + count, dismiss);
-        ListView list = new ListView(ui.context);
+        ListView list = new GentleEdge.Rows(ui.context);
         list.setDivider(null);
         list.setCacheColorHint(Color.TRANSPARENT);
         list.setSelector(sheet.press(Color.TRANSPARENT, 13));
@@ -176,7 +176,7 @@ final class AudioToolSheet extends LinearLayout {
     static void settings(ShelfUi ui, ClmPlayback playback, Runnable dismiss, Runnable hideKeyboard,
                          Function<LinearLayout, Consumer<Runnable>> present) {
         AudioToolSheet sheet = new AudioToolSheet(ui, "播放设置", "", dismiss);
-        ScrollView scroll = new ScrollView(ui.context);
+        ScrollView scroll = new GentleEdge.Scroll(ui.context);
         scroll.setVerticalScrollBarEnabled(false);
         LinearLayout body = ui.column();
         scroll.addView(body, new ScrollView.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP));

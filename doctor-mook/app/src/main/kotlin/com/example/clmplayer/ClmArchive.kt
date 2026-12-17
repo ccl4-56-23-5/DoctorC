@@ -14,7 +14,7 @@ import java.io.IOException
 import java.util.Base64
 import javax.crypto.AEADBadTagException
 
-internal data class ClmTrack(val name: String, val entry: ClmEntry)
+internal data class ClmTrack(val name: String, val entry: ClmEntry, val comments: JSONObject? = null)
 internal class ClmArchive(val id: String, val title: String, val cover: ByteArray, val tracks: List<ClmTrack>, val container: ClmContainer) : Closeable {
     override fun close() = container.close()
 }
@@ -84,7 +84,7 @@ internal object ClmArchiveReader {
             require(list.length() in 1..100000) { "CLM 音轨数量无效" }
             val tracks = (0 until list.length()).map { i ->
                 val value = list.getJSONObject(i)
-                ClmTrack(value.getString("name"), entry(value, i + 1))
+                ClmTrack(value.getString("name"), entry(value, i + 1), value.optJSONObject("danmaku"))
             }
             cancellation.throwIfCanceled()
             container.validate(listOf(cover) + tracks.map { it.entry })

@@ -27,6 +27,33 @@ final class PanelFlight extends FrameLayout {
     private final TurntableDeck deck;
     private final PlayerMorph player;
     private int anchorMargin = -1;
+    private final float[] displayCorners=new float[8];
+    boolean fromMini(){
+        return source!=null && source.getTag(R.id.track_parts) instanceof PlayerMorph.Row row && row.mini();
+    }
+    private void miniOutline(float p){
+        float start=Math.min(origin.width(),origin.height())*.5f;
+        float cap=Math.min(moving.width(),moving.height())*.5f;
+        float fallback=Math.min(Math.min(getWidth(),getHeight())*.14f,56*getResources().getDisplayMetrics().density);
+        android.view.WindowInsets insets=getRootWindowInsets();
+        for(int i=0;i<4;i++){
+            float end=0;
+            if(android.os.Build.VERSION.SDK_INT>=31 && insets!=null){
+                android.view.RoundedCorner corner=insets.getRoundedCorner(switch(i){
+                    case 0->android.view.RoundedCorner.POSITION_TOP_LEFT;
+                    case 1->android.view.RoundedCorner.POSITION_TOP_RIGHT;
+                    case 2->android.view.RoundedCorner.POSITION_BOTTOM_RIGHT;
+                    default->android.view.RoundedCorner.POSITION_BOTTOM_LEFT;
+                });
+                if(corner!=null)end=corner.getRadius();
+            }
+            // On square displays only relax the contour once it reaches the window.
+            float target=end>0?end:fallback*Math.min(1f,(1f-p)*30f);
+            float r=Math.min(cap,mix(start,target,p));
+            displayCorners[i*2]=displayCorners[i*2+1]=r;
+        }
+        outline.addRoundRect(moving,displayCorners,Path.Direction.CW);
+    }
 
     void placeNearAnchor(int margin) { anchorMargin = margin; }
 
@@ -133,7 +160,8 @@ final class PanelFlight extends FrameLayout {
                     moving.right + shadow, moving.bottom + shadow * 1.5f, radius + shadow, radius + shadow, paint);
         }
         outline.rewind();
-        outline.addRoundRect(moving, radius, radius, Path.Direction.CW);
+        if(fromMini())miniOutline(fraction);
+        else outline.addRoundRect(moving, radius, radius, Path.Direction.CW);
         int saved = canvas.save();
         canvas.clipPath(outline);
         canvas.drawColor(fallbackColor);

@@ -56,7 +56,10 @@ final class HazeDock {
             owner.getLocationInWindow(origin);
             source.getLocationInWindow(behind);
         }
-        int dx = origin[0] - behind[0] + x, dy = origin[1] - behind[1] + y;
+        // Calling draw() directly bypasses the parent display list's scroll translation.
+        // Capture content coordinates, including the source's own scroll (not its children's).
+        int dx = origin[0] - behind[0] + x + (available ? source.getScrollX() : 0);
+        int dy = origin[1] - behind[1] + y + (available ? source.getScrollY() : 0);
         if (Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated() && available) {
             if (capture == null) capture = new Capture(context, density);
             capture.record(source, dx, dy, w, h, radius, colors.dark, surface, refresh);

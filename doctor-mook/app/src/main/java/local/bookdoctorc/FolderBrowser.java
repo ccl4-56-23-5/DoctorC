@@ -60,7 +60,7 @@ final class FolderBrowser {
         all=ui.action("全选本层",this::selectCurrent);
         tools.addView(all);
         view.addView(tools);
-        list=new ListView(activity);
+        list=new GentleEdge.Rows(activity);
         list.setAdapter(adapter);
         list.setDivider(null);
         list.setSelector(android.R.color.transparent);

@@ -12,8 +12,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** Stop a programmatic scroll even when a clickable row receives DOWN. */
-internal open class TrackViewport(context: android.content.Context) : ScrollView(context) {
-    init { overScrollMode = OVER_SCROLL_NEVER }
+internal open class TrackViewport(context: android.content.Context) : GentleEdge.Scroll(context) {
     var interrupt: (() -> Unit)? = null
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) interrupt?.invoke()
@@ -38,7 +37,11 @@ internal class TrackLocator(
         // Rows can arrive during the first layout. Always measure this fixed overlay so
         // the first matching key gets a usable touch target in that same frame.
         visibility = View.INVISIBLE
-        setOnClickListener { locate() }
+        if(inset!=0)tag=this@TrackLocator
+        setOnClickListener {
+            val hostActivity=ui.context as? MainActivity
+            if(inset==0 || hostActivity==null)locate() else hostActivity.locateNowPlaying()
+        }
     }
     private var travel: MotionProgress? = null
     private var pulse: MotionProgress? = null
@@ -114,7 +117,7 @@ internal class TrackLocator(
         if (inset != 0) (ui.context as? MainActivity)?.alignPlayingStrip()
     }
 
-    private fun locate() {
+    fun locate() {
         cancel()
         if (podcastEnabled?.asBoolean == true) {
             val key=podcast?.currentItem()?.uri?.toString() ?: return

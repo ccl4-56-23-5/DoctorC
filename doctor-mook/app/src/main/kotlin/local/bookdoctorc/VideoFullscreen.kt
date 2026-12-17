@@ -83,6 +83,7 @@ internal class VideoFullscreen(
     // Keep the target measured and its texture attached, but hide the entire old frame.
     private val destination = inline.parent as FrameLayout
     private val video = TextureView(activity)
+    private val comments=DanmakuLayer(activity,playback)
     private val controlLayer = FrameLayout(activity)
     private val controls = FrameLayout(activity)
     private var velocity = 0f
@@ -163,6 +164,7 @@ internal class VideoFullscreen(
         video.clipToOutline = true
         root.addView(stage, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
         stage.addView(video, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+        stage.addView(comments, FrameLayout.LayoutParams(-1,-1,Gravity.CENTER))
         stage.setOnClickListener { reveal(!shown) }
         VideoTaps.bind(stage, playback)
         controls.setPadding(ui.dp(22f), ui.dp(18f), ui.dp(22f), ui.dp(20f))
@@ -420,6 +422,7 @@ internal class VideoFullscreen(
         stage.layoutParams = FrameLayout.LayoutParams(w, h, Gravity.CENTER)
         video.layoutParams = FrameLayout.LayoutParams(minOf(w, (h * ratio).roundToInt()),
             minOf(h, (w / ratio).roundToInt()), Gravity.CENTER)
+        comments.layoutParams=FrameLayout.LayoutParams(video.layoutParams.width,video.layoutParams.height,Gravity.CENTER)
         transform()
     }
 

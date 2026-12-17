@@ -114,9 +114,8 @@ final class PaperMenu {
         panel.addView(ui.divider());
         ui.spacer(panel, 9);
 
-        scroll = new ScrollView(ui.context);
+        scroll = new GentleEdge.Scroll(ui.context);
         scroll.setVerticalScrollBarEnabled(false);
-        scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         body = ui.column();
         scroll.addView(body, new ScrollView.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP));
         panel.addView(scroll, new LinearLayout.LayoutParams(ShelfUi.MATCH, compact ? 0 : ShelfUi.WRAP, 1));
@@ -143,7 +142,7 @@ final class PaperMenu {
     }
 
     void excerptList(String[] excerpts, IntConsumer action) {
-        ListView list = new ListView(ui.context);
+        ListView list = new GentleEdge.Rows(ui.context);
         list.setDivider(new ColorDrawable(ui.rule));
         list.setDividerHeight(ui.dp(1));
         list.setSelector(press(ui, Color.TRANSPARENT, 9));

@@ -28,6 +28,30 @@ class ClmPlayback private constructor(context: Context) {
     private val controller = ClmPlayerController(app)
     private val main = Handler(Looper.getMainLooper())
     private val archiveIo = Executors.newSingleThreadExecutor()
+    private val commentIo = Executors.newSingleThreadExecutor()
+    @Volatile private var requestId=0L
+    internal var comments: List<DanmakuLine> = emptyList()
+        private set
+    var commentStatus="当前章节没有内嵌弹幕"
+        private set
+    internal fun commentClock() = if(controller.isActive() && duration>0) controller.currentPosition() else position
+    private fun loadComments(track: com.example.clmplayer.ClmTrack) {
+        val ticket=++requestId
+        comments=emptyList()
+        val meta=track.comments
+        commentStatus=if(meta==null) "当前章节没有内嵌弹幕" else "正在读取弹幕…"
+        if(meta==null)return
+        commentIo.execute {
+            if(ticket!=requestId)return@execute
+            val result=runCatching { DanmakuLine.decode(meta) }
+            main.post {
+                if(ticket!=requestId)return@post
+                comments=result.getOrDefault(emptyList())
+                commentStatus=if(result.isFailure) "弹幕数据异常，视频仍可播放" else "当前章节 · "+comments.size+" 条弹幕"
+                notifyChanged()
+            }
+        }
+    }
     private val scanIo = Executors.newSingleThreadExecutor()
     private var archive: ClmArchive? = null
     private var current: LibraryItem? = null
@@ -298,7 +322,7 @@ class ClmPlayback private constructor(context: Context) {
                     position = previous?.getOrNull(1)?.toLongOrNull()?.coerceAtLeast(0) ?: 0
                     hasResume = previous != null && previous.getOrNull(2) == "saved"
                     duration = 0
-                    if (auto) playTrack(selected, fresh)
+                    if (auto) playTrack(selected, fresh) else loadComments(book.tracks[selected])
                 }, onFailure = { error = it.localizedMessage ?: "无法打开 CLM" })
                 notifyChanged()
             }
@@ -348,6 +372,7 @@ class ClmPlayback private constructor(context: Context) {
         controller.pause()
         val offset = if (!fresh && index == selected && hasResume) position else null
         selected = index
+        loadComments(book.tracks[index])
         position = offset ?: 0
         hasResume = offset != null
         duration = 0

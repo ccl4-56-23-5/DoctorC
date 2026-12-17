@@ -108,6 +108,8 @@ final class AudiobookPage {
         video.setClipToOutline(true);
         // Keep a live texture under the deck, even while waiting for the first format.
         screenFrame.addView(video, 0, new FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH, Gravity.CENTER));
+        screenFrame.addView(new DanmakuLayer(activity,playback),1,
+                new FrameLayout.LayoutParams(ShelfUi.MATCH,ShelfUi.MATCH,Gravity.CENTER));
         expand = ui.text("全屏", 14, Color.WHITE, true);
         expand.setGravity(Gravity.CENTER);
         expand.setBackground(ui.rounded(0xb81a2130, 16));

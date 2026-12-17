@@ -48,9 +48,9 @@ final class DanmakuOptions {
             panel.addView(slider,new LinearLayout.LayoutParams(-1,ui.dp(44)));
         }
         TextView hint=new TextView(a);
-        hint.setText("设置已自动保存。此版本暂未启用弹幕播放。");
+        hint.setText(ClmPlayback.get(a).getCommentStatus()+"\n屏蔽等级越高，仅保留权重更高的弹幕。");
         panel.addView(hint);
-        ScrollView scroll=new ScrollView(a);scroll.addView(panel);
+        ScrollView scroll=new GentleEdge.Scroll(a);scroll.addView(panel);
         new android.app.AlertDialog.Builder(a).setTitle("弹幕设置").setView(scroll).setPositiveButton("完成",null).show();
     }
 }

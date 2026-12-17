@@ -133,6 +133,7 @@ public final class MainActivity extends Activity {
         coverAtlas = BitmapFactory.decodeResource(getResources(), R.drawable.mook_cover_atlas);
         coverAtlas.prepareToDraw();
         root = new FrameLayout(this);
+        root.setClipToPadding(false);
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {
                 Insets inset = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
@@ -293,7 +294,7 @@ public final class MainActivity extends Activity {
         stage.addView(base, full());
         LinearLayout page = ui.column();
         base.addView(page, full());
-        int widthLimit = ui.dp(TabletLayout.wide(ui) ? 1200 : 720);
+        int widthLimit = ui.dp(pageIndex==ModuleTabs.PODCAST || TabletLayout.wide(ui) ? 1200 : 720);
         TrackViewport scroller = pageViewport(widthLimit);
         scroller.setVerticalScrollBarEnabled(false);
         scroller.setClipToPadding(false);
@@ -305,10 +306,9 @@ public final class MainActivity extends Activity {
         scroller.setOnScrollChangeListener((v, x, y, oldX, oldY) -> {
             if (dock != null) dock.backdropChanged();
             if(y!=oldY && nowPlayingMini!=null && page.getParent()==base){
-                View locator=base.findViewById(R.id.track_locator);
-                if(locator!=null)locator.invalidate();
                 nowPlayingMini.scrolling();
             }
+            if(page.getParent() instanceof View owner && owner.getTag() instanceof AudiobookShelf shelf)shelf.loadVisible();
             if (backdrop != null) backdrop.changed();
             if (v.isAttachedToWindow() && page.getParent() instanceof View owner && owner.getTag() instanceof MusicPage musicPage) musicPage.scrolled();
         });
@@ -321,6 +321,7 @@ public final class MainActivity extends Activity {
             var palette = DesignHome.profile(ui.dark);
             base.setBackground(palette.wall());
             new LibraryPages(this, new ShelfUi(this, ui.dark, ui.illustrations, palette), library).settings(content);
+            new TrackLocator(ui,music,base,scroller,content,GlassDock.stripBottomPx(ui),null);
         } else if (pageIndex == ModuleTabs.MUSIC) {
             base.setTag(new MusicPage(this, ui, content, scroller, music, base));
             musicShelfPage = base;
@@ -412,7 +413,27 @@ public final class MainActivity extends Activity {
         };
     }
 
+    private int locateAfterSlide=-1;
+    private int playingModule(){
+        if(music.isActive() && music.getCurrent()!=null)return ModuleTabs.MUSIC;
+        return playback.currentItem()!=null?ModuleTabs.PODCAST:-1;
+    }
+    void locateNowPlaying(){
+        int target=playingModule();
+        if(target<0 || !panels.isEmpty())return;
+        if(!moduleTabs.contains(target)){toast("请先在设置启用"+ModuleTabs.LABELS[target]);return;}
+        if(target!=pageIndex || tabMotion!=null){
+            locateAfterSlide=target;
+            if(target!=pageIndex)switchTab(target);
+            return;
+        }
+        locateAfterSlide=-1;
+        View locator=base.findViewById(R.id.track_locator);
+        if(locator!=null && locator.getTag() instanceof TrackLocator controller)controller.locate();
+    }
+
     private void switchTab(int index) {
+        if(index!=locateAfterSlide)locateAfterSlide=-1;
         if (!moduleTabs.contains(index)) return;
         if (!panels.isEmpty() || readerFlight != null || overlay != null) return;
         if (pageIndex == index) {
@@ -437,6 +458,13 @@ public final class MainActivity extends Activity {
         dock.backdropChanged();
         if (base.getTag() instanceof AudiobookShelf shelf) shelf.onViewportChanged();
         if (base.getTag() instanceof MusicPage musicPage) musicPage.scrolled();
+        if(locateAfterSlide==pageIndex){
+            final FrameLayout arrived=base;
+            locateAfterSlide=-1;
+            arrived.post(()->{
+                if(arrived==base && tabMotion==null && pageIndex==playingModule())locateNowPlaying();
+            });
+        }
         if (base.getTag() instanceof HistoryPage history) {
             FrameLayout current = base;
             current.postDelayed(() -> {
@@ -492,7 +520,7 @@ public final class MainActivity extends Activity {
         heading.addView(close);
         menu.addView(heading);
         ui.spacer(menu, 12);
-        ScrollView content = new ScrollView(this) {
+        ScrollView content = new GentleEdge.Scroll(this) {
             @Override protected void onMeasure(int width, int height) {
                 int limit = Math.max(ui.dp(100), root.getHeight() - ui.dp(182)
                         - root.getPaddingTop() - root.getPaddingBottom());
@@ -699,7 +727,7 @@ public final class MainActivity extends Activity {
 
     private Map<Long,View> addBoxGrid(Library.Box box, LinearLayout interior) {
         Map<Long,View> targets=new LinkedHashMap<>();
-        ScrollView scroll = new ScrollView(this);
+        ScrollView scroll = new GentleEdge.Scroll(this);
         scroll.setVerticalScrollBarEnabled(false);
         LinearLayout grid = ui.column();
         scroll.addView(grid, new ScrollView.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP));
@@ -1045,6 +1073,14 @@ public final class MainActivity extends Activity {
     void alignPlayingStrip() {
         if (nowPlayingMini == null || base == null) return;
         View locator = base.findViewById(R.id.track_locator);
+        if(locator!=null){
+            int target=playingModule();
+            boolean allowed=target>=0 && pageIndex!=ModuleTabs.BOOKS &&
+                    (pageIndex!=ModuleTabs.HISTORY || recordModule!=ModuleTabs.BOOKS);
+            locator.setVisibility(allowed?View.VISIBLE:View.INVISIBLE);
+            String label=target==ModuleTabs.MUSIC?"定位当前曲目":"定位当前播客";
+            if(!label.contentEquals(locator.getContentDescription()))locator.setContentDescription(label);
+        }
         int gap = locator != null && locator.getVisibility() == View.VISIBLE
                 ? GlassDock.locatorSpacePx(ui) : 0;
         View bar = nowPlayingMini.getView();
@@ -1894,7 +1930,15 @@ public final class MainActivity extends Activity {
 
     private void openFlight(PanelFlight flight, View focus, Runnable release, Runnable landed) {
         flight.setElevation(ui.dp(32 + panels.size() * 2));
-        root.addView(flight, full());
+        FrameLayout.LayoutParams placement=full();
+        if(flight.fromMini()){
+            // The backdrop fills the display. Foreground controls stay inside system insets.
+            placement.setMargins(-root.getPaddingLeft(),-root.getPaddingTop(),-root.getPaddingRight(),-root.getPaddingBottom());
+            FrameLayout.LayoutParams safe=full();
+            safe.setMargins(root.getPaddingLeft(),root.getPaddingTop(),root.getPaddingRight(),root.getPaddingBottom());
+            focus.setLayoutParams(safe);
+        }
+        root.addView(flight, placement);
         Runnable shown = landed == null ? null : () -> flight.postOnAnimation(() -> {
             if (flight.isAttachedToWindow() && flight.motion.progress() == 1
                     && (closingPanel == null || closingPanel.view != flight)) landed.run();

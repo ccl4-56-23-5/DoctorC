@@ -106,7 +106,7 @@ final class ContentMorph {
         // Only the children move. Repainting the card itself here would create a second border.
         View content = backdrop != null && panel instanceof ViewGroup host ? host.getChildAt(1) : panel;
         if (content instanceof ViewGroup group) {
-            c.translate(frame.centerX() - content.getWidth() * p / 2, frame.bottom - content.getHeight() * p);
+            c.translate(frame.centerX() + (content.getLeft() - panel.getWidth() * .5f) * p, frame.bottom - (content.getHeight() + panel.getHeight() - content.getBottom()) * p);
             c.scale(p, p);
             for (int i = 0; i < group.getChildCount(); i++) {
                 View child = group.getChildAt(i);
