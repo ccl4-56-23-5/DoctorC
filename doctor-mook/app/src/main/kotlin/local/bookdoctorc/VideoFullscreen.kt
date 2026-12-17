@@ -75,7 +75,13 @@ internal class VideoFullscreen(
     private val activity: MainActivity, private val ui: ShelfUi, private val playback: ClmPlayback,
     private val inline: TextureView
 ) : Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar_Fullscreen) {
-    private val root = FrameLayout(activity)
+    private val root = object : FrameLayout(activity) {
+        override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+            // Measure the final rotated stage in the first pass, before the texture exists.
+            sizeStage(MeasureSpec.getSize(widthSpec), MeasureSpec.getSize(heightSpec))
+            super.onMeasure(widthSpec, heightSpec)
+        }
+    }
     private val originalOrientation = activity.requestedOrientation
     private val originalRotation = activity.window.attributes.rotationAnimation
     private val startedWide = activity.resources.configuration.orientation ==
@@ -93,6 +99,12 @@ internal class VideoFullscreen(
     // Keep the target measured and its texture attached, but hide the entire old frame.
     private val destination = inline.parent as FrameLayout
     private val video = TextureView(activity)
+    private var handedOff = false
+    private val still = android.widget.ImageView(activity).apply {
+        scaleType = android.widget.ImageView.ScaleType.FIT_XY
+        outlineProvider = null
+        visibility = View.INVISIBLE
+    }
     private val comments=DanmakuLayer(activity,playback)
     private val controlLayer = FrameLayout(activity)
     private val controls = FrameLayout(activity)
@@ -119,7 +131,7 @@ internal class VideoFullscreen(
     private val radius = ui.dp(18f)
     private val outline = object : android.view.ViewOutlineProvider() {
         override fun getOutline(view: View, out: android.graphics.Outline) {
-            out.setRoundRect(0, 0, view.width, view.height, minOf(minOf(view.width, view.height) / 2f, radius * (1 - fraction) / stage.scaleX.coerceAtLeast(.01f)))
+            ContinuousShape.outline(out, 0, 0, view.width, view.height, minOf(minOf(view.width, view.height) / 2f, radius * (1 - fraction) / stage.scaleX.coerceAtLeast(.01f)))
         }
     }
     private val slider = SeekBar(activity)
@@ -156,25 +168,53 @@ internal class VideoFullscreen(
     private val next = icon(Symbol.NEXT, "下一节") { playback.next() }
     private val rate = ui.text("", 15, Color.WHITE, true)
     private var showingPause = false
+    private var displayedSpeed = -1f
+    private var rates: View? = null
+    private fun hideRates() {
+        val panel=rates ?: return
+        rates=null
+        panel.animate().alpha(0f).translationY(ui.dp(10f).toFloat()).setDuration(145)
+            .setInterpolator(Transitions.EASE).withEndAction { controlLayer.removeView(panel) }.start()
+        reveal(true)
+    }
+    private fun showRates() {
+        if (rates != null) return
+        root.removeCallbacks(hideControls)
+        val pane=FrameLayout(activity)
+        rates=pane
+        pane.setOnClickListener { hideRates() }
+        val row=ui.row()
+        row.background=ui.rounded(0xf0212b39.toInt(),20)
+        val pad=ui.dp(6f)
+        row.setPadding(pad,pad,pad,pad)
+        for (speed in listOf(.5f,.75f,1f,1.25f,1.5f,1.75f,2f)) {
+            val selected=speed==playback.speed
+            val item=ui.text(MusicRates.title(speed),14,if(selected) 0xff182634.toInt() else Color.WHITE,selected)
+            item.setSingleLine()
+            item.gravity=Gravity.CENTER
+            if (selected) item.background=ui.rounded(0xffffaa80.toInt(),15)
+            item.setOnClickListener {
+                playback.updateSettings(speed,playback.intro,playback.outro)
+                hideRates()
+            }
+            row.addView(item,LinearLayout.LayoutParams(0,ui.dp(44f),1f))
+        }
+        val size=FrameLayout.LayoutParams(minOf(stage.width-ui.dp(24f),ui.dp(482f)),-2,Gravity.BOTTOM or Gravity.END)
+        size.marginEnd=ui.dp(12f)
+        size.bottomMargin=ui.dp(112f)
+        pane.addView(row,size)
+        controlLayer.addView(pane,FrameLayout.LayoutParams(-1,-1))
+        pane.alpha=0f
+        pane.translationY=ui.dp(16f).toFloat()
+        pane.animate().alpha(1f).translationY(0f).setDuration(230).setInterpolator(Transitions.EASE).start()
+    }
 
     init {
         icon(Symbol.COLLAPSE, "退出全屏") { dismiss() }
         rate.gravity = Gravity.CENTER
         rate.setSingleLine()
         rate.contentDescription = "播放倍速"
-        rate.setOnClickListener {
-            val popup=android.widget.PopupMenu(context,rate)
-            val speeds=listOf(.5f,.75f,1f,1.25f,1.5f,1.75f,2f)
-            speeds.forEachIndexed { i,speed ->
-                popup.menu.add(0,i,i,(if(speed==playback.speed) "✓  " else "")+"${speed}×")
-            }
-            popup.setOnMenuItemClickListener {
-                playback.updateSettings(speeds[it.itemId],playback.intro,playback.outro)
-                true
-            }
-            popup.show()
-            reveal(true)
-        }
+        rate.setOnClickListener { showRates() }
         Transitions.attachPress(rate, .94f)
         shade.setBackgroundColor(Color.BLACK)
         root.addView(shade, FrameLayout.LayoutParams(-1, -1))
@@ -182,6 +222,9 @@ internal class VideoFullscreen(
         video.clipToOutline = true
         root.addView(stage, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
         stage.addView(video, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+        still.outlineProvider = outline
+        still.clipToOutline = true
+        stage.addView(still, FrameLayout.LayoutParams(-1,-1,Gravity.CENTER))
         stage.addView(comments, FrameLayout.LayoutParams(-1,-1,Gravity.CENTER))
         stage.setOnClickListener { reveal(!shown) }
         controls.background=android.graphics.drawable.GradientDrawable(
@@ -262,6 +305,34 @@ internal class VideoFullscreen(
         }
     }
 
+    // Hold a small asynchronous copy of just the source frame during the output change.
+    // Neither the UI thread nor the motion waits for a readback.
+    private fun bridgeFrame() {
+        val texture = inline.surfaceTexture ?: return
+        if (inline.width < 1 || inline.height < 1) return
+        val w = minOf(480, inline.width)
+        val image = android.graphics.Bitmap.createBitmap(w, maxOf(1, w * inline.height / inline.width),
+            android.graphics.Bitmap.Config.ARGB_8888)
+        val source = android.view.Surface(texture)
+        try {
+            android.view.PixelCopy.request(source, image, { result ->
+                source.release()
+                if (result == android.view.PixelCopy.SUCCESS && isShowing && !closing &&
+                    (!handedOff || !playback.videoFrameReady)) {
+                    still.setImageBitmap(image)
+                    still.visibility = View.VISIBLE
+                }
+            }, android.os.Handler(android.os.Looper.getMainLooper()))
+        } catch (_: IllegalArgumentException) { source.release() }
+    }
+    private fun startOutput() {
+        if (closing || handedOff || !video.isAvailable) return
+        video.surfaceTextureListener = null
+        handedOff = true
+        playback.attachVideo(video)
+        if (fraction == 0f && !trackingBack) animateTo(1f)
+    }
+
     override fun onStart() {
         super.onStart()
         if (Build.VERSION.SDK_INT >= 33) installBackHandler()
@@ -271,28 +342,21 @@ internal class VideoFullscreen(
         }
         inline.getLocationOnScreen(start)
         shade.alpha = 0f
-        stage.alpha = 0f
-        playback.attachVideo(video)
+        stage.alpha = .01f
+        bridgeFrame()
         playback.addObserver(observer)
         refresh()
-        if (!closing) {
-            reveal(true)
-            // Leave the source visible while this separate window is being
-            // attached. Start moving only after an aligned frame was submitted.
-            val begin = Runnable {
-                if (isShowing && !closing && !trackingBack && fraction == 0f) animateTo(1f)
+        if (closing) return
+        reveal(true)
+        // Media3 owns the listener after handoff. Never clear its listener on detach.
+        if (video.isAvailable) startOutput()
+        else video.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+            override fun onSurfaceTextureAvailable(t: android.graphics.SurfaceTexture,w: Int,h: Int) {
+                video.postOnAnimation { if (isShowing) startOutput() }
             }
-            root.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
-                override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int,
-                                            oldL: Int, oldT: Int, oldR: Int, oldB: Int) {
-                    if (r <= l || b <= t) return
-                    v.removeOnLayoutChangeListener(this)
-                    if (Build.VERSION.SDK_INT >= 29 && v.isHardwareAccelerated) {
-                        v.viewTreeObserver.registerFrameCommitCallback(begin)
-                    } else v.postOnAnimation { v.postOnAnimation(begin) }
-                    v.postDelayed(begin, 100)
-                }
-            })
+            override fun onSurfaceTextureSizeChanged(t: android.graphics.SurfaceTexture,w: Int,h: Int) {}
+            override fun onSurfaceTextureUpdated(t: android.graphics.SurfaceTexture) {}
+            override fun onSurfaceTextureDestroyed(t: android.graphics.SurfaceTexture) = true
         }
     }
 
@@ -308,6 +372,7 @@ internal class VideoFullscreen(
     @RequiresApi(34)
     private fun predictiveBack() = object : android.window.OnBackAnimationCallback {
         override fun onBackStarted(event: android.window.BackEvent) {
+            if (rates != null) return
             edgeSign = 0
             edgeDrag = false
             beginBack()
@@ -348,6 +413,7 @@ internal class VideoFullscreen(
     // can also be rotated relative to the system gesture coordinates.
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (closing) return true
+        if (rates != null) return super.dispatchTouchEvent(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 edgeX = event.x
@@ -419,7 +485,7 @@ internal class VideoFullscreen(
             .setInterpolator(Transitions.EASE).withEndAction {
                 if (!shown) controls.visibility = View.INVISIBLE
             }.start()
-        if (value) root.postDelayed(hideControls, 3200)
+        if (value && rates == null) root.postDelayed(hideControls, 3200)
     }
 
     private fun followVideoOrientation() {
@@ -449,16 +515,27 @@ internal class VideoFullscreen(
         }
     }
 
+    private fun sizeStage(width: Int, height: Int) {
+        if (width <= 0 || height <= 0 || ratio <= 0) return
+        val rotate = (ratio > 1) != (width > height)
+        val w = if (rotate) height else width
+        val h = if (rotate) width else height
+        fun size(view: View, x: Int, y: Int) {
+            val params = view.layoutParams
+            if (params.width == x && params.height == y) return
+            params.width = x
+            params.height = y
+        }
+        val vw = minOf(w, (h * ratio).roundToInt())
+        val vh = minOf(h, (w / ratio).roundToInt())
+        size(stage,w,h)
+        size(video,vw,vh)
+        size(still,vw,vh)
+        size(comments,vw,vh)
+    }
     private fun fit() {
         if (root.width == 0 || root.height == 0 || ratio <= 0) return
-        val rotate = (ratio > 1) != (root.width > root.height)
-        val w = if (rotate) root.height else root.width
-        val h = if (rotate) root.width else root.height
         root.getLocationOnScreen(origin)
-        stage.layoutParams = FrameLayout.LayoutParams(w, h, Gravity.CENTER)
-        video.layoutParams = FrameLayout.LayoutParams(minOf(w, (h * ratio).roundToInt()),
-            minOf(h, (w / ratio).roundToInt()), Gravity.CENTER)
-        comments.layoutParams=FrameLayout.LayoutParams(video.layoutParams.width,video.layoutParams.height,Gravity.CENTER)
         transform()
     }
 
@@ -475,10 +552,12 @@ internal class VideoFullscreen(
         stage.scaleY = scale
         stage.translationX = remaining * (start[0] - origin[0] + (inline.width - root.width) / 2f)
         stage.translationY = remaining * (start[1] - origin[1] + (inline.height - root.height) / 2f)
-        stage.alpha = 1f
-        if (fraction > 0f || closing || trackingBack) destination.alpha = 0f
+        val live = handedOff && (playback.videoFrameReady || still.visibility == View.VISIBLE)
+        stage.alpha = if (live || closing || fraction > .45f) 1f else .01f
+        if (stage.alpha == 1f && (fraction > 0f || closing || trackingBack)) destination.alpha = 0f
         controlLayer.visibility = if (controlLayer.alpha > .01f) View.VISIBLE else View.INVISIBLE
         video.invalidateOutline()
+        if (still.visibility == View.VISIBLE) still.invalidateOutline()
     }
 
     private fun sample(next: Float) {
@@ -534,6 +613,7 @@ internal class VideoFullscreen(
     }
 
     override fun dismiss() {
+        if (rates != null) return hideRates()
         if (closing) return
         closing = true
         if (!inline.isAttachedToWindow || fraction == 0f) closeImmediately()
@@ -581,12 +661,17 @@ internal class VideoFullscreen(
     private fun refresh() {
         if (ratio != playback.videoRatio && playback.videoRatio > 0) {
             ratio = playback.videoRatio
-            fit()
+            root.requestLayout()
             if (fraction == 1f && !trackingBack && motion == null) followVideoOrientation()
         }
         if (playback.audioOnly || playback.error != null) {
+            rates = null
             dismiss()
             return
+        }
+        if (handedOff && playback.videoFrameReady && still.visibility == View.VISIBLE) {
+            still.visibility = View.INVISIBLE
+            still.setImageDrawable(null)
         }
         video.keepScreenOn = playback.playing
         if (!playback.wantsPlayback && !shown) reveal(true)
@@ -599,7 +684,10 @@ internal class VideoFullscreen(
             play.setImageDrawable(glyph(if (showingPause) Symbol.PAUSE else Symbol.PLAY))
             play.contentDescription = if (showingPause) "暂停" else "播放"
         }
-        rate.text = context.getString(R.string.podcast_speed, java.text.NumberFormat.getNumberInstance().format(playback.speed))
+        if (displayedSpeed != playback.speed) {
+            displayedSpeed = playback.speed
+            rate.text = context.getString(R.string.podcast_speed, java.text.NumberFormat.getNumberInstance().format(displayedSpeed))
+        }
         slider.isEnabled = playback.canSeek
         if (!dragging) {
             slider.progress = (playback.position * 1000 / playback.duration.coerceAtLeast(1)).toInt()

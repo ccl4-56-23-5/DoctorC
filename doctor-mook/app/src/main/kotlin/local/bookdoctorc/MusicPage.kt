@@ -98,6 +98,7 @@ internal class MusicPage(
 
     fun scrolled() {
         refreshArtwork()
+        if (visibleRows.size > 240) scheduleTrim()
         if (locator.busy || pendingAppend || viewport.scrollY <= 0 || music.tracks.size < 2) return
         val remaining = content.height - viewport.height - viewport.scrollY
         if (remaining < ui.px(180)) {
@@ -139,7 +140,7 @@ internal class MusicPage(
                 tracks[row.song.key]?.let { song ->
                     if (row.song.revision == song.revision && row.song.folderId == song.folderId) row else songRow(song)
                 }
-            }.take(160).forEach(::addRow)
+            }.forEach(::addRow)
             bag = emptyList()
             index = 0
             if (visibleRows.isEmpty()) append()
@@ -253,11 +254,30 @@ internal class MusicPage(
             addRow(songRow(song))
             last = song.key
         }
+        if (visibleRows.size > 240) scheduleTrim()
+        refreshArtwork()
+    }
+
+    // Never rebase scrollY while OverScroller still publishes absolute offsets from the old list.
+    private fun scheduleTrim() {
+        content.removeCallbacks(trimRows)
+        content.postDelayed(trimRows, 200)
+    }
+    private val trimRows = object : Runnable {
+        override fun run() {
+            if (!content.isAttachedToWindow) return
+            if (viewport.touching || locator.busy) { scheduleTrim(); return }
+            trimOffscreen()
+        }
+    }
+    private fun trimOffscreen() {
         val trim = visibleRows.size - 240
         if (trim > 0) {
             val before = viewport.scrollY
             var height = 0
-            repeat(trim) {
+            for (i in 0 until trim) {
+                val head = visibleRows.first().view
+                if (head.height == 0 || height + head.height > before) break
                 val removed = visibleRows.removeAt(0)
                 height += removed.view.height
                 songs.removeViewAt(0)
@@ -479,7 +499,7 @@ internal class MusicPage(
             animator=android.animation.ValueAnimator.ofFloat(fold,if(ball)1f else 0f).apply{
                 duration=if(ball)210L else 420L
                 interpolator=if(ball)android.view.animation.DecelerateInterpolator(1.7f)
-                    else android.view.animation.OvershootInterpolator(.85f)
+                    else android.view.animation.DecelerateInterpolator(1.65f)
                 addUpdateListener{
                     fold=it.animatedValue as Float
                     val t=fold.coerceIn(0f,1f)
@@ -510,6 +530,7 @@ internal class MusicPage(
             target.addView(text, LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1f).apply { marginStart = ui.px(10) })
             view.addView(target, LinearLayout.LayoutParams(0, ShelfUi.MATCH, 1f))
             view.setTag(R.id.motion_heading, title)
+            view.setTag(R.id.motion_art, artworkView)
             view.setTag(R.id.track_parts, PlayerMorph.Row(artworkView, title, source, play, ui.dp(19f), true))
             target.setContentDescription("展开播放器")
             target.setOnClickListener { activity.showNowPlaying(view) }
@@ -523,9 +544,10 @@ internal class MusicPage(
             }
         }
         fun sync() {
-            val isMusic = music.isActive && music.current != null
+            val playing = activity.playingModule()
+            val isMusic = playing == ModuleTabs.MUSIC
             val item: LibraryItem? = podcast.currentItem()
-            val visible = isMusic || item != null || podcast.openingTitle != null
+            val visible = playing >= 0
             view.visibility = if (visible) View.VISIBLE else View.GONE
             if (!visible) return
             if (stripMusic != isMusic) {

@@ -146,7 +146,7 @@ final class ReaderFlight extends FrameLayout {
                 mix(origin.right, getWidth(), fraction), mix(origin.bottom, getHeight(), fraction));
         outline.rewind();
         float radius = sourceRadius * (1 - fraction);
-        outline.addRoundRect(bounds, radius, radius, Path.Direction.CW);
+        ContinuousShape.add(outline, bounds, radius);
         int clip = canvas.save();
         canvas.clipPath(outline);
         canvas.drawColor(ui.paper);

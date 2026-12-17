@@ -59,11 +59,11 @@ final class CdCrateSurface extends Drawable {
         paint.setShader(brushing);
         canvas.drawRect(outer, paint);
         paint.setShader(facing);
-        canvas.drawRoundRect(face, radius, radius, paint);
+        ContinuousShape.draw(canvas, face, radius, paint);
         paint.setShader(bevel);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(ui.dp(1));
-        canvas.drawRoundRect(face, radius, radius, paint);
+        ContinuousShape.draw(canvas, face, radius, paint);
         paint.setShader(null);
         paint.setStyle(Paint.Style.FILL);
     }
@@ -92,7 +92,7 @@ final class CdCrateSurface extends Drawable {
     }
 
     private static GradientDrawable material(ShelfUi ui, int radius, int stroke, int... shades) {
-        GradientDrawable result = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, shades);
+        GradientDrawable result = new ContinuousShape(GradientDrawable.Orientation.TOP_BOTTOM, shades);
         result.setCornerRadius(ui.dp(radius));
         result.setStroke(ui.dp(1), stroke);
         return result;

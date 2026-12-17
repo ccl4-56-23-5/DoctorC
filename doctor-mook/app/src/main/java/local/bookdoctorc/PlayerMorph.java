@@ -72,7 +72,7 @@ final class PlayerMorph {
         float radius = mix(row.radius, player.radius, p);
         int saved = c.save();
         outline.rewind();
-        outline.addRoundRect(art, radius, radius, Path.Direction.CW);
+        ContinuousShape.add(outline, art, radius);
         c.clipPath(outline);
         drawAt(c, player.art, left, top, size, size);
         c.restoreToCount(saved);

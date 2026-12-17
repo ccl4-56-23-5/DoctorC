@@ -1,4 +1,5 @@
 <resources>
+    <item name="podcast_screen" type="id"/>
     <item name="track_parts" type="id"/>
     <item name="player_parts" type="id"/>
     <item name="motion_heading" type="id"/>

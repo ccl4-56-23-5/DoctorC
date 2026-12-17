@@ -26,6 +26,11 @@ final class PanelFlight extends FrameLayout {
     private OnLayoutChangeListener pendingLayout;
     private final TurntableDeck deck;
     private final PlayerMorph player;
+    private final View media;
+    private final View cover;
+    private final RectF artwork=new RectF();
+    private final int[] here=new int[2];
+    boolean rise;
     private int anchorMargin = -1;
     private final float[] displayCorners=new float[8];
     boolean fromMini(){
@@ -52,7 +57,8 @@ final class PanelFlight extends FrameLayout {
             float r=Math.min(cap,mix(start,target,p));
             displayCorners[i*2]=displayCorners[i*2+1]=r;
         }
-        outline.addRoundRect(moving,displayCorners,Path.Direction.CW);
+        ContinuousShape.add(outline,moving.left,moving.top,moving.right,moving.bottom,
+                displayCorners[0],displayCorners[2],displayCorners[4],displayCorners[6]);
     }
 
     void placeNearAnchor(int margin) { anchorMargin = margin; }
@@ -97,8 +103,12 @@ final class PanelFlight extends FrameLayout {
         player = source != null && source.getTag(R.id.track_parts) instanceof PlayerMorph.Row row
                 && panel.getTag(R.id.player_parts) instanceof PlayerMorph.Player parts
                 ? new PlayerMorph(row, parts) : null;
-        shared = source != null && deck == null && player == null ? new ContentMorph(source, panel) : null;
-        motion = new MotionProgress(duration, Transitions.OPEN_CLOSE, this::frame);
+        media=source!=null && player==null && deck==null &&
+                panel.getTag(R.id.podcast_screen) instanceof View v ? v:null;
+        cover=media!=null && source.getTag(R.id.motion_art) instanceof View v?v:source;
+        shared = source != null && deck == null && player == null && media==null ? new ContentMorph(source, panel) : null;
+        motion = media!=null ? new MotionProgress(400,260,t->FullscreenMotion.INSTANCE.position(0,1,t,0),this::frame)
+                :new MotionProgress(duration, Transitions.OPEN_CLOSE, this::frame);
     }
 
     void move(float target, Runnable finish) {
@@ -137,6 +147,20 @@ final class PanelFlight extends FrameLayout {
         if (fraction <= 0 || panel.getWidth() <= 0 || panel.getHeight() <= 0) return;
         long time = getDrawingTime();
         if (dim != null) drawChild(canvas, dim, time);
+        if (rise) {
+            int save=canvas.save();
+            float offset=(getHeight()-panel.getTop())*(1-fraction);
+            moving.set(panel.getLeft(),panel.getTop()+offset,panel.getRight(),getHeight()+offset);
+            canvas.translate(0,offset);
+            outline.rewind();
+            ContinuousShape.add(outline,panel.getLeft(),panel.getTop(),panel.getRight(),panel.getBottom(),
+                    targetRadius,targetRadius,0,0);
+            canvas.clipPath(outline);
+            canvas.drawColor(fallbackColor);
+            drawChild(canvas,panel,time);
+            canvas.restoreToCount(save);
+            return;
+        }
         if (fraction >= 1 && targetRadius == 0) {
             drawChild(canvas, panel, time);
             return;
@@ -152,19 +176,18 @@ final class PanelFlight extends FrameLayout {
         float initialRadius = deck == null ? sourceRadius
                 : Math.min(sourceRadius, Math.min(origin.width(), origin.height()) / 2f);
         float radius = mix(initialRadius, targetRadius, fraction);
-        if (targetRadius > 0) {
-            float shadow = mix(0, targetRadius * .27f, fraction);
-            paint.setColor(0x48061119);
-            paint.setAlpha(Math.round(72 * fraction));
-            canvas.drawRoundRect(moving.left - shadow, moving.top,
-                    moving.right + shadow, moving.bottom + shadow * 1.5f, radius + shadow, radius + shadow, paint);
-        }
+        if (targetRadius > 0) shadow(canvas,radius,fraction);
         outline.rewind();
         if(fromMini())miniOutline(fraction);
-        else outline.addRoundRect(moving, radius, radius, Path.Direction.CW);
+        else ContinuousShape.add(outline, moving, radius);
         int saved = canvas.save();
         canvas.clipPath(outline);
         canvas.drawColor(fallbackColor);
+        if(media!=null && fraction<1) {
+            drawPodcast(canvas,time,fraction);
+            canvas.restoreToCount(saved);
+            return;
+        }
         if (player != null) {
             player.draw(canvas, moving, window, fraction);
             canvas.restoreToCount(saved);
@@ -194,6 +217,60 @@ final class PanelFlight extends FrameLayout {
         drawChild(canvas, panel, time);
         canvas.restoreToCount(content);
         canvas.restoreToCount(saved);
+    }
+
+    // Keep the poster on the moving panel throughout. The live page and its video
+    // have one geometry and timeline, even if the decoder becomes ready mid-flight.
+    private void drawPodcast(Canvas canvas,long time,float p) {
+        if(cover==null || cover.getWidth()==0 || media.getWidth()==0){
+            drawChild(canvas,panel,time);
+            return;
+        }
+        cover.getLocationInWindow(here);
+        float x=here[0]-window[0], y=here[1]-window[1];
+        media.getLocationInWindow(here);
+        float left=here[0]-window[0], top=here[1]-window[1];
+        float w=mix(cover.getWidth(),media.getWidth(),p);
+        float scale=w/media.getWidth();
+        float cx=mix(x+cover.getWidth()*.5f,left+media.getWidth()*.5f,p);
+        float cy=mix(y+cover.getHeight()*.5f,top+media.getHeight()*.5f,p);
+        // Resolve the aspect difference while the old art is still opaque. Once it
+        // starts revealing live video both layers have exactly the same four edges.
+        float h=mix(mix(cover.getHeight(),media.getHeight(),p),media.getHeight()*scale,
+                FullscreenMotion.INSTANCE.ramp(p/.52f));
+        artwork.set(cx-w*.5f,cy-h*.5f,cx+w*.5f,cy+h*.5f);
+        int save=canvas.save();
+        canvas.translate(cx,cy);
+        canvas.scale(scale,scale);
+        canvas.translate(-left-media.getWidth()*.5f,-top-media.getHeight()*.5f);
+        drawChild(canvas,panel,time);
+        canvas.restoreToCount(save);
+        save=canvas.save();
+        outline.rewind();
+        ContinuousShape.add(outline,artwork,mix(sourceRadius,18*getResources().getDisplayMetrics().density*scale,FullscreenMotion.INSTANCE.ramp(p/.52f)));
+        canvas.clipPath(outline);
+        float a=1-FullscreenMotion.INSTANCE.ramp((p-.52f)/.42f);
+        if(a>0){
+            if(a<1)canvas.saveLayerAlpha(artwork,Math.round(255*a));
+            scale=Math.max(artwork.width()/cover.getWidth(),artwork.height()/cover.getHeight());
+            canvas.translate(artwork.centerX()-cover.getWidth()*scale*.5f,artwork.centerY()-cover.getHeight()*scale*.5f);
+            canvas.scale(scale,scale);
+            cover.draw(canvas);
+        }
+        canvas.restoreToCount(save);
+    }
+
+    // Taper the penumbra below the card. No elevation outline or solid offset copy.
+    private void shadow(Canvas c,float radius,float p) {
+        float dp=getResources().getDisplayMetrics().density*p;
+        paint.setColor(0xff071527);
+        for (int i=16;i>=1;i--) {
+            float u=i/16f;
+            float spread=(u*7-4)*dp;
+            paint.setAlpha(Math.round((1-u*u)*5*p));
+            ContinuousShape.draw(c,moving.left-spread,moving.top+5*dp-spread,
+                    moving.right+spread,moving.bottom+5*dp+spread,Math.max(0,radius+spread),paint);
+        }
     }
 
     private void locateDisc(float fraction) {

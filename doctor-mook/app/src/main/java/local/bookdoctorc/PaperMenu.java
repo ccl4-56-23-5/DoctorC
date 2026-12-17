@@ -58,7 +58,7 @@ final class PaperMenu {
         } : ui.column();
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(ui.dp(20), ui.dp(16), ui.dp(20), ui.dp(18));
-        GradientDrawable paper = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+        GradientDrawable paper = new ContinuousShape(GradientDrawable.Orientation.TOP_BOTTOM,
                 ui.dark ? new int[]{0xff202f42, 0xff162130} : new int[]{0xffffffff, 0xfff4f8fc});
         paper.setCornerRadius(ui.dp(26));
         paper.setStroke(ui.dp(1), ui.dark ? 0xff32465e : 0xffd7e2ee);

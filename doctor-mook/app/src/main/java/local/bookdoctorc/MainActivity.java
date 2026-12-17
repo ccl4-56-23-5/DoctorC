@@ -335,7 +335,7 @@ public final class MainActivity extends Activity {
                         recordsPage.setBackground(module == ModuleTabs.BOOKS ? ui.wall()
                                 : module == ModuleTabs.MUSIC ? MusicPage.wall(ui)
                                 : new ColorDrawable(AudiobookPage.Colors.forMode(ui.dark).paper()));
-                        if (base == recordsPage && dock != null) applyPagePalette(module != ModuleTabs.BOOKS);
+                        if (base == recordsPage && dock != null) { applyPagePalette(module != ModuleTabs.BOOKS); alignPlayingStrip(); }
                     }, (id, face) -> {
                         Library.Book book = library.book(id);
                         if (book != null) openReader(book, face);
@@ -414,9 +414,9 @@ public final class MainActivity extends Activity {
     }
 
     private int locateAfterSlide=-1;
-    private int playingModule(){
+    int playingModule(){
         if(music.isActive() && music.getCurrent()!=null)return ModuleTabs.MUSIC;
-        return playback.currentItem()!=null?ModuleTabs.PODCAST:-1;
+        return playback.currentItem()!=null || playback.getOpeningTitle()!=null?ModuleTabs.PODCAST:-1;
     }
     void locateNowPlaying(){
         int target=playingModule();
@@ -506,6 +506,10 @@ public final class MainActivity extends Activity {
     }
 
     void homeModal(String title, LinearLayout body, View anchor, DesignHome.Palette colors) {
+        if(title.startsWith("搜索")) {
+            present(title,body,anchor,true,()->{},null,AudiobookPage.Colors.forMode(ui.dark),null,0,null,null);
+            return;
+        }
         LinearLayout menu = ui.column();
         menu.setBackground(ui.rounded(colors.paper(), 17));
         menu.setPadding(ui.dp(15), ui.dp(13), ui.dp(15), ui.dp(15));
@@ -530,7 +534,7 @@ public final class MainActivity extends Activity {
         content.setVerticalScrollBarEnabled(false);
         content.addView(body, new ScrollView.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP));
         menu.addView(content, new LinearLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP));
-        showMenuLayer(menu, anchor, () -> { if (title.startsWith("搜索")) hideKeyboard(); },
+        showMenuLayer(menu, anchor, () -> {},
                 false, ui.dp(9), ui.dp(17), ui.dark ? 0x8a101318 : 0x67131f30);
     }
 
@@ -636,7 +640,7 @@ public final class MainActivity extends Activity {
         interior.setBackground(new BoxMotion.Surface(interior, frame));
         interior.setOutlineProvider(new ViewOutlineProvider() {
             @Override public void getOutline(View view, Outline outline) {
-                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), ui.dp(16));
+                ContinuousShape.outline(outline, 0, 0, view.getWidth(), view.getHeight(), ui.dp(16));
             }
         });
         FrameLayout.LayoutParams trayParams = new FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP, Gravity.CENTER);
@@ -722,7 +726,7 @@ public final class MainActivity extends Activity {
             field.requestFocus();
             InputMethodManager keyboard = getSystemService(InputMethodManager.class);
             if (keyboard != null) keyboard.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT);
-        }, Transitions.PANEL_MS);
+        }, search!=null && search.view instanceof PanelFlight f && f.motion.progress()>=1 ? 0 : Transitions.atRate(345));
     }
 
     private Map<Long,View> addBoxGrid(Library.Box box, LinearLayout interior) {
@@ -1075,7 +1079,10 @@ public final class MainActivity extends Activity {
         View locator = base.findViewById(R.id.track_locator);
         if(locator!=null){
             int target=playingModule();
-            boolean allowed=target>=0 && pageIndex!=ModuleTabs.BOOKS &&
+            if(locator.getTag() instanceof TrackLocator controller)
+                controller.theme(pageIndex==ModuleTabs.HISTORY ? recordModule : pageIndex);
+            boolean allowed=target>=0 && nowPlayingMini.getView().getVisibility()==View.VISIBLE &&
+                    reader==null && overlay==null && pageIndex!=ModuleTabs.BOOKS &&
                     (pageIndex!=ModuleTabs.HISTORY || recordModule!=ModuleTabs.BOOKS);
             locator.setVisibility(allowed?View.VISIBLE:View.INVISIBLE);
             String label=target==ModuleTabs.MUSIC?"定位当前曲目":"定位当前播客";
@@ -1097,8 +1104,8 @@ public final class MainActivity extends Activity {
     private void syncNowPlaying() {
         if (nowPlayingMini == null) return;
         nowPlayingMini.sync();
-        alignPlayingStrip();
         if (reader != null || overlay != null) nowPlayingMini.getView().setVisibility(View.GONE);
+        alignPlayingStrip();
     }
 
     void showNowPlaying(View anchor) {
@@ -1882,6 +1889,26 @@ public final class MainActivity extends Activity {
             bodySize.gravity = Gravity.CENTER_HORIZONTAL;
             shell.addView(body, bodySize);
         }
+        if (title.startsWith("搜索")) {
+            int surface=audio==null?ui.paper:audio.paper();
+            shell.setBackground(ui.rounded(surface,24));
+            View shade=new View(this);
+            shade.setBackgroundColor(ui.dark?0x65101822:0x3b112036);
+            shade.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            shade.setOnClickListener(v->closePanel());
+            Rect button=panelOrigin(anchor);
+            int[] pos=new int[2];root.getLocationInWindow(pos);
+            int top=button.isEmpty()?ui.dp(78):button.bottom-pos[1]-root.getPaddingTop()+ui.dp(10);
+            int available=root.getHeight()-root.getPaddingTop()-root.getPaddingBottom();
+            FrameLayout.LayoutParams size=new FrameLayout.LayoutParams(
+                    Math.min(ui.dp(760),Math.max(1,root.getWidth()-root.getPaddingLeft()-root.getPaddingRight())),
+                    ShelfUi.MATCH,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
+            size.topMargin=Math.max(ui.dp(12),Math.min(top,Math.max(ui.dp(76),available/3)));
+            PanelFlight sheet=new PanelFlight(ui,shell,size,shade,null,null,0,ui.dp(24),surface,345,null,null);
+            sheet.rise=true;
+            openFlight(sheet,shell,()->{hideKeyboard();release.run();},playerReady);
+            return;
+        }
         Rect anchorBounds = panelOrigin(anchor);
         boolean anchored = !anchorBounds.isEmpty();
         if (audio != null) {
@@ -1895,13 +1922,14 @@ public final class MainActivity extends Activity {
             enclosure.setTag(R.id.motion_heading, body.getTag(R.id.motion_heading) != null
                     ? body.getTag(R.id.motion_heading) : shell.getTag(R.id.motion_heading));
             enclosure.setTag(R.id.motion_art, body.getTag(R.id.motion_art));
+            enclosure.setTag(R.id.podcast_screen, body.getTag(R.id.podcast_screen));
             enclosure.addView(background, full());
             enclosure.addView(shell, full());
             // Never flash a second copy of a just-tapped song below its expanding row.
             java.util.function.Consumer<Float> frame = playerReady == null ? null : this::applyPlayerPalette;
             if (musicPlayer && nowPlayingMini != null && anchor != nowPlayingMini.getView()) {
                 View mini = nowPlayingMini.getView();
-                int travel = ui.dp(GlassDock.trayHeight(ui) + 84);
+                int travel = GlassDock.stripBottomPx(ui) + GlassDock.stripSizePx(ui) + root.getPaddingBottom() + ui.dp(12);
                 mini.setTranslationY(travel);
                 frame = new java.util.function.Consumer<>() {
                     private boolean returning;

@@ -33,10 +33,10 @@ final class HistoryPage {
 
     private final Library library;
     private final ShelfUi ui;
-    private final PageMorph area;
+    private final HistoryDissolve area;
     private final Face readingFace, cdFace, musicFace;
     private final TextView brand, pageTitle;
-    private final ImageButton change;
+    private final LinearLayout change;
     private View activeFace;
     private MotionProgress changeMotion;
     private final BiConsumer<Long, View> open;
@@ -88,16 +88,30 @@ final class HistoryPage {
         pageTitle = heading("", TabletLayout.wide(ui) ? 32 : 28, ui.ink);
         titleCol.addView(pageTitle);
         header.addView(titleCol, new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
-        change = MusicPage.iconButton(ui, ui.ink);
-        change.setImageResource(R.drawable.history_switch);
-        change.setBackground(DesignHome.surface(ui, ui.paper, ui.rule, 14));
-        Transitions.attachPress(change, 0.93f);
-        change.setVisibility(tabs.modules().length > 1 ? View.VISIBLE : View.GONE);
-        change.setOnClickListener(view -> cycle());
-        header.addView(change, new LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)));
+        change = ui.row();
+        change.setGravity(Gravity.CENTER_VERTICAL);
+        int pad=ui.dp(3);
+        change.setPadding(pad,pad,pad,pad);
+        for(int id:tabs.modules()){
+            ImageButton button=MusicPage.iconButton(ui,ui.ink);
+            button.setTag(id);
+            button.setImageResource(ModuleTabs.ICONS[id]);
+            button.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+            button.setPadding(ui.dp(10),ui.dp(9),ui.dp(10),ui.dp(9));
+            button.setContentDescription(ModuleTabs.LABELS[id]+"记录");
+            button.setTooltipText(ModuleTabs.LABELS[id]);
+            button.setOnClickListener(v->{
+                if(this.module==id)return;
+                this.module=id;
+                mount(true);
+            });
+            change.addView(button,new LinearLayout.LayoutParams(ui.dp(44),ui.dp(40)));
+        }
+        change.setVisibility(change.getChildCount()>1?View.VISIBLE:View.GONE);
+        header.addView(change,new LinearLayout.LayoutParams(ShelfUi.WRAP,ShelfUi.WRAP));
         root.addView(header);
         ui.spacer(root, 13);
-        area = new PageMorph(ui.context, true);
+        area = new HistoryDissolve(ui.context);
         area.setClipChildren(false);
         root.addView(area);
         mount(false);
@@ -128,13 +142,16 @@ final class HistoryPage {
         if (locator != null) locator.refresh(true);
     }
 
-    private void cycle() {
-        int[] enabled = tabs.modules();
-        if (enabled.length < 2) return;
-        int current = 0;
-        while (current < enabled.length && enabled[current] != module) current++;
-        module = enabled[(current + 1) % enabled.length];
-        mount(true);
+    private void tintSwitch() {
+        var palette=DesignHome.module(module,ui.dark);
+        change.setBackground(DesignHome.surface(ui,palette.paper(),palette.rule(),24));
+        for(int i=0;i<change.getChildCount();i++){
+            ImageButton button=(ImageButton)change.getChildAt(i);
+            boolean active=(Integer)button.getTag()==module;
+            button.setSelected(active);
+            button.setBackground(PaperMenu.press(ui,active?palette.selected():Color.TRANSPARENT,21));
+            button.setImageTintList(android.content.res.ColorStateList.valueOf(active?palette.accent():palette.muted()));
+        }
     }
 
     private void mount(boolean animate) {
@@ -149,18 +166,15 @@ final class HistoryPage {
         pageTitle.setText(ModuleTabs.LABELS[module] + "记录");
         pageTitle.setTextColor(face.ink());
         brand.setTextColor(face.isMusic || face.listening ? face.palette().accent() : ui.accent);
-        change.setBackground(DesignHome.surface(ui, face.isMusic || face.listening ? face.palette().card() : ui.paper,
-                face.isMusic || face.listening ? face.palette().border() : ui.rule, 14));
-        change.setImageTintList(android.content.res.ColorStateList.valueOf(face.ink()));
-        change.setContentDescription("切换记录模块 · " + ModuleTabs.LABELS[module]);
+        tintSwitch();
         selectedModule.accept(module);
         refresh();
         if (!animate || outgoing == null) {
             finishChange();
             return;
         }
-        area.prepare(activeFace, change, module == ModuleTabs.BOOKS ? ui.paper : face.palette().paper());
-        changeMotion = new MotionProgress(Transitions.ANCHORED_MENU_MS, Transitions.OPEN_CLOSE, area::frame);
+        area.prepare(activeFace);
+        changeMotion = new MotionProgress(360, Transitions.OPEN_CLOSE, area::frame);
         changeMotion.move(1, this::finishChange);
     }
 
@@ -578,7 +592,7 @@ final class HistoryPage {
         @Override protected void onDraw(Canvas canvas) {
             float radius = getHeight() / 2f;
             paint.setColor(track);
-            canvas.drawRoundRect(0, 0, getWidth(), getHeight(), radius, radius, paint);
+            ContinuousShape.draw(canvas, 0, 0, getWidth(), getHeight(), radius, paint);
             float filled = (float) (getWidth() * share);
             if (filled <= 0) return;
             float left = getLayoutDirection() == LAYOUT_DIRECTION_RTL ? getWidth() - filled : 0;

@@ -141,7 +141,7 @@ final class ShelfUi {
     }
 
     GradientDrawable rounded(int color, int radius) {
-        GradientDrawable shape = new GradientDrawable();
+        GradientDrawable shape = new ContinuousShape();
         shape.setColor(color);
         shape.setCornerRadius(dp(radius));
         return shape;
@@ -290,7 +290,7 @@ final class ShelfUi {
         FrameLayout board = new FrameLayout(context);
         board.setTag(BOOK_FACE);
         int tone = SPINES[art];
-        GradientDrawable base = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+        GradientDrawable base = new ContinuousShape(GradientDrawable.Orientation.TL_BR,
                 new int[]{tone, mix(tone, Color.BLACK, .26f)});
         base.setCornerRadius(dp(3));
         board.setBackground(base);
@@ -440,7 +440,7 @@ final class ShelfUi {
             float radius = rail ? dp(3) : dp(6);
             paint.setColor(Color.WHITE);
             paint.setShader(reflection);
-            canvas.drawRoundRect(0, 0, w, face, radius, radius, paint);
+            ContinuousShape.draw(canvas, 0, 0, w, face, radius, paint);
             paint.setShader(null);
             paint.setColor(dark ? 0x8ad5e4fb : 0xafffffff);
             canvas.drawRect(dp(5), dp(1), w - dp(5), dp(2), paint);
@@ -472,7 +472,7 @@ final class ShelfUi {
             surface.set(0, 0, getWidth(), rail ? dp(6) : getHeight());
             float radius = dp(rail ? 3 : 7);
             edge.rewind();
-            edge.addRoundRect(surface, radius, radius, Path.Direction.CW);
+            ContinuousShape.add(edge, surface, radius);
             canvas.save();
             canvas.clipPath(edge);
             if (dark) paint.setColorFilter(night);

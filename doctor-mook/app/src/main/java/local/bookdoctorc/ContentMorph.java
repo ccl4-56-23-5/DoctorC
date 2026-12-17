@@ -190,7 +190,7 @@ final class ContentMorph {
         c.translate(x, y);
         clip.rewind();
         float radius = Math.min(Math.min(w, h) / 2, 13 * panel.getResources().getDisplayMetrics().density);
-        clip.addRoundRect(0, 0, w, h, radius, radius, Path.Direction.CW);
+        ContinuousShape.add(clip, 0, 0, w, h, radius);
         c.clipPath(clip);
         if (toArt instanceof ImageView image && image.getDrawable() != null
                 && !image.getDrawable().getBounds().isEmpty()) {

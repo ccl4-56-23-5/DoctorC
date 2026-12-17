@@ -141,6 +141,7 @@ class ClmPlayback private constructor(context: Context) {
                 notifyChanged()
             }
         }
+        controller.onFrame = ::notifyChanged
         controller.onVideoChanged = {
             val book = archive
             val item = current
@@ -167,6 +168,7 @@ class ClmPlayback private constructor(context: Context) {
         if (controller.isActive()) return controller.videoRatio
         return archive?.let { catalog.sizes.cached(it, selected).coerceAtLeast(0f) } ?: 0f
     }
+    val videoFrameReady: Boolean get() = controller.frameReady
     fun attachVideo(view: android.view.TextureView) = controller.attach(view)
     fun detachVideo(view: android.view.TextureView) = controller.detach(view)
 

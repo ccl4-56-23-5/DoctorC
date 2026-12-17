@@ -23,11 +23,11 @@ import java.time.Instant
 import java.time.ZoneId
 import kotlin.random.Random
 
-internal fun musicResumePosition(saved: Long, duration: Long): Long {
-    if (duration <= 0 || saved <= 0) return 0
-    val ending = minOf(1_000L, duration / 10)
-    return if (saved < duration - ending) saved else 0
-}
+/** Only the live decoder has a position. Imported records never seed a new session. */
+internal fun musicPosition(live: Long?): Long = live?.coerceAtLeast(0L) ?: 0L
+
+internal fun previousTrack(keys: Sequence<String>, current: String?, exists: (String) -> Boolean) =
+    keys.firstOrNull { it != current && exists(it) }
 
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class MusicPlayback private constructor(context: Context) {
@@ -82,7 +82,6 @@ internal class MusicPlayback private constructor(context: Context) {
     private var scan: CancellationSignal? = null
     private var source = prefs.getString("tree", null)?.let(Uri::parse)
     private var counted = false
-    private var pendingStart: Long? = null
     private var statsAt = 0L
     private var restoredInitial = false
     private var restoreIndexedSongs = true
@@ -117,7 +116,7 @@ internal class MusicPlayback private constructor(context: Context) {
     val wantsPlayback: Boolean get() = engine?.let { it.playWhenReady && it.playbackState != Player.STATE_ENDED && it.playbackState != Player.STATE_IDLE } == true
     val busy: Boolean get() = engine?.playbackState == Player.STATE_BUFFERING
     val duration: Long get() = engine?.duration?.takeIf { it > 0 } ?: current?.let { cachedPreview(it)?.duration } ?: 0
-    val position: Long get() = engine?.currentPosition ?: current?.let { stats[it.key]?.position ?: it.position } ?: 0
+    val position: Long get() = musicPosition(engine?.currentPosition)
     val cover: Bitmap? get() = current?.let { cachedArtwork(it) ?: cachedPreview(it)?.thumbnail }
     val notificationArtwork: Bitmap? get() {
         val source = cover
@@ -135,7 +134,8 @@ internal class MusicPlayback private constructor(context: Context) {
     val artist: String get() = current?.let { cachedPreview(it)?.artist ?: it.folder.substringAfterLast('/') }.orEmpty()
     val album: String get() = current?.folder?.substringAfterLast('/').orEmpty()
     val canSkipNext: Boolean get() = chooseNext(false) != null
-    val canSkipPrevious: Boolean get() = position > 3000 || previous.isNotEmpty() || listPosition() > 0
+    private fun previousKey() = previousTrack(previous.asReversed().asSequence(), current?.key) { find(it) != null }
+    val canSkipPrevious: Boolean get() = listPosition() > 0 || previousKey() != null
 
     fun addObserver(observer: Runnable) { observers.add(observer) }
     fun removeObserver(observer: Runnable) { observers.remove(observer) }
@@ -159,7 +159,6 @@ internal class MusicPlayback private constructor(context: Context) {
         scan = null
         pause()
         current = null
-        pendingStart = null
         engine?.release()
         engine = null
         return true
@@ -417,14 +416,6 @@ internal class MusicPlayback private constructor(context: Context) {
 
             override fun onPlaybackStateChanged(state: Int) {
                 if (state != player.playbackState || !isSelectedMedia(player)) return
-                if (state == Player.STATE_READY) {
-                    val saved = pendingStart
-                    pendingStart = null
-                    if (saved != null && player.isCurrentMediaItemSeekable) {
-                        val start = musicResumePosition(saved, player.duration)
-                        if (start > 0) player.seekTo(start)
-                    }
-                }
                 if (state == Player.STATE_ENDED && isActive && counted) {
                     save()
                     if (!next()) pause()
@@ -450,14 +441,14 @@ internal class MusicPlayback private constructor(context: Context) {
     fun open(key: String): Boolean {
         if (moving) return false
         val song = find(key) ?: return false
-        if (song.key != current?.key || !wantsPlayback) select(song, resume = true, push = true)
+        select(song, push = true)
         return true
     }
 
     private fun isSelectedMedia(player: Player): Boolean =
         current?.let { player.currentMediaItem?.mediaId == it.key } == true
 
-    private fun select(song: MusicStore.Song, resume: Boolean, push: Boolean) {
+    private fun select(song: MusicStore.Song, push: Boolean) {
         if (moving) return
         activate()
         val old = current
@@ -468,7 +459,6 @@ internal class MusicPlayback private constructor(context: Context) {
             engine?.release()
             engine = null
         }
-        pendingStart = null
         current = song
         problem = null
         counted = false
@@ -486,8 +476,6 @@ internal class MusicPlayback private constructor(context: Context) {
             player.setMediaSource(source.createMediaSource(item))
         } else player.setMediaItem(item)
         player.setPlaybackSpeed(speed)
-        // Prepare from the start so a stale position cannot end this item before its duration is known.
-        pendingStart = if (resume) (stats[song.key]?.position ?: song.position).takeIf { it > 0 } else null
         player.prepare()
         AudioMediaService.ensureRunning(app)
         player.play()
@@ -515,7 +503,7 @@ internal class MusicPlayback private constructor(context: Context) {
         }
         val player = engine
         if (player == null || player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) {
-            select(song, resume = player?.playbackState != Player.STATE_ENDED, push = false)
+            select(song, push = false)
         } else {
             activate()
             AudioMediaService.ensureRunning(app)
@@ -530,9 +518,8 @@ internal class MusicPlayback private constructor(context: Context) {
         val song = current ?: return
         if (engine == null) {
             if (song.isDsd && !hasCable(app)) return blockDsd()
-            select(song, resume = false, push = false)
+            select(song, push = false)
         }
-        pendingStart = null
         engine?.seekTo(position.coerceIn(0, duration.takeIf { it > 0 } ?: Long.MAX_VALUE))
         save()
         changed()
@@ -540,20 +527,21 @@ internal class MusicPlayback private constructor(context: Context) {
 
     fun next(): Boolean {
         val next = chooseNext(true) ?: return false
-        select(next, resume = false, push = true)
+        select(next, push = true)
         return true
     }
 
     fun previous() {
-        if (position > 3000) { seekTo(0); return }
+        val key = previousKey()
         while (previous.isNotEmpty()) {
-            val song = find(previous.removeLast()) ?: continue
-            select(song, resume = false, push = false)
+            if (previous.removeLast() != key) continue
+            val song = find(key) ?: break
+            select(song, push = false)
             return
         }
         val list = currentList()
         val song = list.getOrNull(listPosition() - 1) ?: return
-        select(song, resume = false, push = false)
+        select(song, push = false)
     }
 
     fun currentList(): List<MusicStore.Song> = catalog.byFolder[current?.folderId]?.songs.orEmpty()
@@ -573,8 +561,8 @@ internal class MusicPlayback private constructor(context: Context) {
         val song = current ?: return
         val player = engine ?: return
         saveListening()
-        if (!isSelectedMedia(player) || pendingStart != null) return
-        val at = if (player.playbackState == Player.STATE_ENDED) 0L else player.currentPosition.coerceAtLeast(0)
+        if (!isSelectedMedia(player)) return
+        val at = 0L // Keep plays and listening time, never a song bookmark.
         val previous = stats[song.key] ?: song
         stats[song.key] = previous.copy(plays = previous.plays + if (started) 1 else 0,
             position = at, lastPlayed = if (started) System.currentTimeMillis() else previous.lastPlayed)

@@ -35,6 +35,19 @@ final class AudiobookPage {
     final TurntableDeck deck;
     private final android.view.TextureView video;
     private final FrameLayout screenFrame;
+    private final android.widget.ImageView waitingCover;
+    private Bitmap waitingBitmap;
+    private boolean waitingShown;
+    private VideoFullscreen warmed;
+    private final Runnable warmFullscreen=this::warmFullscreen;
+    private void warmFullscreen() {
+        if (settled && ratio>0 && warmed==null && !isFullscreen() && video.isAttachedToWindow())
+            warmed=new VideoFullscreen((MainActivity)view.getContext(),ui,playback,video);
+    }
+    private void scheduleFullscreen(){
+        view.removeCallbacks(warmFullscreen);
+        if(settled && ratio>0 && warmed==null && !isFullscreen()) view.postOnAnimation(warmFullscreen);
+    }
     private float ratio;
     private final TextView expand;
     private VideoFullscreen fullscreen;
@@ -49,7 +62,8 @@ final class AudiobookPage {
 
     void enterFullscreen() {
         if (isFullscreen() || ratio <= 0 || !view.isAttachedToWindow()) return;
-        fullscreen = new VideoFullscreen((MainActivity) view.getContext(), ui, playback, video);
+        fullscreen = warmed!=null ? warmed : new VideoFullscreen((MainActivity) view.getContext(), ui, playback, video);
+        warmed=null;
         fullscreen.show();
     }
 
@@ -94,9 +108,10 @@ final class AudiobookPage {
         android.view.ViewOutlineProvider roundedVideo = new android.view.ViewOutlineProvider() {
             @Override public void getOutline(View target, Outline outline) {
                 int w = target.getWidth(), h = target.getHeight();
-                outline.setRoundRect(0, 0, w, h, Math.min(ui.dp(18), Math.min(w, h) / 2f));
+                ContinuousShape.outline(outline, 0, 0, w, h, Math.min(ui.dp(18), Math.min(w, h) / 2f));
             }
         };
+        view.setTag(R.id.podcast_screen,screenFrame);
         screenFrame.setOutlineProvider(roundedVideo);
         screenFrame.addView(deck);
         video = new android.view.TextureView(activity);
@@ -107,6 +122,11 @@ final class AudiobookPage {
         screenFrame.addView(video, 0, new FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH, Gravity.CENTER));
         screenFrame.addView(new DanmakuLayer(activity,playback),1,
                 new FrameLayout.LayoutParams(ShelfUi.MATCH,ShelfUi.MATCH,Gravity.CENTER));
+        waitingCover = new android.widget.ImageView(activity);
+        waitingCover.setVisibility(View.INVISIBLE);
+        waitingCover.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+        waitingCover.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        screenFrame.addView(waitingCover,2,new FrameLayout.LayoutParams(-1,-1));
         expand = ui.text("全屏", 14, Color.WHITE, true);
         expand.setGravity(Gravity.CENTER);
         expand.setBackground(ui.rounded(0xb81a2130, 16));
@@ -205,6 +225,8 @@ final class AudiobookPage {
         view.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             @Override public void onViewAttachedToWindow(View view) { attach(); }
             @Override public void onViewDetachedFromWindow(View view) {
+                view.removeCallbacks(warmFullscreen);
+                warmed=null;
                 playback.removeObserver(observer);
                 if (isFullscreen()) fullscreen.closeImmediately();
                 playback.detachVideo(video);
@@ -230,6 +252,7 @@ final class AudiobookPage {
     void settled(boolean value) {
         if (settled == value) return;
         settled = value;
+        scheduleFullscreen();
         deck.settled(value);
         transport.invalidate();
         tools.invalidate();
@@ -261,9 +284,10 @@ final class AudiobookPage {
         Bitmap preview = entranceCover != null ? entranceCover
                 : selectionPreview == null ? null : selectionPreview.getCover();
         float nextRatio = playback.getVideoRatio();
-        if (!ready && nextRatio <= 0 && openingTitle != null) nextRatio = ratio;
+        if (!ready && nextRatio <= 0 && openingTitle != null) nextRatio = ratio>0 ? ratio : 16f/9f;
         if (ratio != nextRatio) {
             ratio = nextRatio;
+            scheduleFullscreen();
             screenFrame.requestLayout();
         }
         // A missing video size may just mean that the decoder has not delivered a frame yet.
@@ -273,6 +297,22 @@ final class AudiobookPage {
             screenFrame.setClipToOutline(!audioOnly);
             screenFrame.setBackgroundColor(audioOnly ? Color.TRANSPARENT : Color.BLACK);
         }
+        if(preview==null && ready)preview=playback.getCover();
+        if(preview!=waitingBitmap) {
+            waitingBitmap=preview;
+            waitingCover.setImageBitmap(preview);
+        }
+        boolean waiting=!isFullscreen() && !audioOnly && preview!=null && (!ready || !playback.getVideoFrameReady());
+        if(waiting && !waitingShown) {
+            waitingCover.animate().cancel();
+            waitingCover.setAlpha(1f);
+            waitingCover.setVisibility(View.VISIBLE);
+        } else if(!waiting && waitingShown){
+            if(audioOnly || preview==null)waitingCover.setVisibility(View.INVISIBLE);
+            else waitingCover.animate().alpha(0).setDuration(125).setInterpolator(Transitions.EASE)
+                    .withEndAction(()->waitingCover.setVisibility(View.INVISIBLE)).start();
+        }
+        waitingShown=waiting;
         expand.setVisibility(ready && ratio > 0 ? View.VISIBLE : View.GONE);
         video.setAlpha(ready && ratio > 0 ? 1f : 0f);
         video.setKeepScreenOn(ratio > 0 && playback.getPlaying());
@@ -338,7 +378,7 @@ final class AudiobookPage {
     }
 
     private GradientDrawable gradient(GradientDrawable.Orientation direction, int top, int bottom, int radius) {
-        GradientDrawable background = new GradientDrawable(direction, new int[]{top, bottom});
+        GradientDrawable background = new ContinuousShape(direction, new int[]{top, bottom});
         background.setCornerRadius(ui.dp(radius));
         return background;
     }

@@ -14,7 +14,6 @@ internal class DanmakuLayer(context:Context,private val playback:ClmPlayback):Vi
     private val prefs=context.getSharedPreferences("embedded_comments",0)
     private val ink=Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
-        strokeJoin=Paint.Join.ROUND
     }
     private data class Visible(val line:DanmakuLine,val y:Float,val width:Float,val until:Long)
     private val active=ArrayList<Visible>()
@@ -55,7 +54,6 @@ internal class DanmakuLayer(context:Context,private val playback:ClmPlayback):Vi
         opacity=(255*(100-prefs.getInt("transparency",20))/100).coerceIn(0,255)
         ink.textSize=android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,
             prefs.getInt("size",18).toFloat(),resources.displayMetrics)
-        ink.strokeWidth=ink.textSize*.115f
         pitch=ink.descent()-ink.ascent()+ink.textSize*.24f
         baseline=-ink.ascent()+ink.textSize*.12f
         val rows=(height*prefs.getInt("area",50)/100f/pitch).toInt().coerceIn(1,100)
@@ -90,7 +88,7 @@ internal class DanmakuLayer(context:Context,private val playback:ClmPlayback):Vi
         }
     }
     override fun onDraw(canvas:Canvas){
-        if(!enabledByUser || lines.isEmpty() || opacity==0 || width<=0 || playback.openingTitle!=null ||
+        if((parent as? View)?.alpha==0f || !enabledByUser || lines.isEmpty() || opacity==0 || width<=0 || playback.openingTitle!=null ||
             playback.videoRatio<=0 || playback.duration<=0 || playback.error!=null)return
         val now=playback.commentClock()
         if(previous<0 || now<previous || now-previous>650)reset(now)
@@ -107,10 +105,6 @@ internal class DanmakuLayer(context:Context,private val playback:ClmPlayback):Vi
                 6->dx-item.width
                 else->width-dx
             }
-            ink.style=Paint.Style.STROKE
-            ink.color=if((line.color and 0xffffff)<0x101010)0xffffffff.toInt() else 0xff101010.toInt()
-            ink.alpha=opacity
-            canvas.drawText(line.text,x,item.y,ink)
             ink.style=Paint.Style.FILL
             ink.color=line.color
             ink.alpha=opacity

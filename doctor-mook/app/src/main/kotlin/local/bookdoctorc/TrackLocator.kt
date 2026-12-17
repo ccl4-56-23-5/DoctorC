@@ -1,7 +1,6 @@
 package local.bookdoctorc
 
 import android.graphics.Rect
-import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -13,8 +12,11 @@ import kotlin.math.roundToInt
 
 /** Stop a programmatic scroll even when a clickable row receives DOWN. */
 internal open class TrackViewport(context: android.content.Context) : GentleEdge.Scroll(context) {
+    var touching = false
+        private set
     var interrupt: (() -> Unit)? = null
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        touching = event.actionMasked != MotionEvent.ACTION_UP && event.actionMasked != MotionEvent.ACTION_CANCEL
         if (event.actionMasked == MotionEvent.ACTION_DOWN) interrupt?.invoke()
         return super.dispatchTouchEvent(event)
     }
@@ -26,13 +28,13 @@ internal class TrackLocator(
     private val viewport: TrackViewport, private val rows: ViewGroup,
     private val inset: Int = 0, private val materialize: ((MusicStore.Song) -> Unit)? = null
 ) {
-    private val color = DesignHome.music(ui.dark)
+    private var color = DesignHome.music(ui.dark)
     private val size = if (inset == 0) 48 else GlassDock.stripSize(ui)
     private val button = MusicPage.iconButton(ui, if (ui.dark) color.canvas() else color.accent()).apply {
         id = R.id.track_locator
         contentDescription = "定位当前曲目"
         setImageResource(R.drawable.locate_track)
-        background = FloatingGlass(this, ui, { viewport }, if (ui.dark) color.accent() else 0xffd5e4ff.toInt(), false)
+        background = FloatingGlass(this, ui, { viewport }, if (ui.dark) color.accent() else color.selected(), false)
         elevation = ui.px(3).toFloat()
         // Rows can arrive during the first layout. Always measure this fixed overlay so
         // the first matching key gets a usable touch target in that same frame.
@@ -84,23 +86,22 @@ internal class TrackLocator(
         })
     }
 
+    fun theme(module: Int) {
+        val palette = DesignHome.module(module, ui.dark)
+        if (color == palette) return
+        color = palette
+        (button.background as FloatingGlass).color(if (ui.dark) color.accent() else color.selected(), false)
+        button.imageTintList = android.content.res.ColorStateList.valueOf(if (ui.dark) color.canvas() else color.accent())
+    }
+
     fun refresh(force: Boolean = false) {
-        if (podcastEnabled?.asBoolean == true) {
-            val key = podcast?.currentItem()?.uri?.toString()
-            if (!force && key == selected) return
-            selected=key
-            button.contentDescription="定位当前播客"
-            val palette=DesignHome.podcast(ui.dark)
-            (button.background as FloatingGlass).color(if(ui.dark) palette.accent() else palette.selected(),false)
-            button.imageTintList=android.content.res.ColorStateList.valueOf(if(ui.dark) palette.canvas() else palette.accent())
-            button.visibility=if(key!=null) View.VISIBLE else View.INVISIBLE
+        if (inset != 0) {
+            val key = if (podcastEnabled?.asBoolean == true) podcast?.currentItem()?.uri?.toString() else music.current?.key
+            if (selected != key || revision != music.revision) cancel()
+            selected = key
+            revision = music.revision
             (ui.context as? MainActivity)?.alignPlayingStrip()
             return
-        }
-        if(button.contentDescription=="定位当前播客"){
-            button.contentDescription="定位当前曲目"
-            (button.background as FloatingGlass).color(if(ui.dark) color.accent() else 0xffd5e4ff.toInt(),false)
-            button.imageTintList=android.content.res.ColorStateList.valueOf(if(ui.dark) color.canvas() else color.accent())
         }
         val song = music.currentInLibrary()
         val key = song?.key
@@ -114,7 +115,6 @@ internal class TrackLocator(
         val present = key != null && (materialize != null || rows.isAttachedToWindow &&
             (0 until rowCount).any { rows.getChildAt(it).getTag(R.id.track_key) == key })
         button.visibility = if (present) View.VISIBLE else View.INVISIBLE
-        if (inset != 0) (ui.context as? MainActivity)?.alignPlayingStrip()
     }
 
     fun locate() {
@@ -179,7 +179,7 @@ internal class TrackLocator(
         onTarget?.invoke(row)
         val limit = viewport.getChildAt(0).height + viewport.paddingBottom + viewport.paddingTop - viewport.height
         val end = MotionGeometry.centeredScroll(top, row.height, viewport.height, reserve, limit)
-        val ring = GradientDrawable().apply {
+        val ring = ContinuousShape().apply {
             cornerRadius = ui.px(16).toFloat()
             setStroke(ui.px(2), this@TrackLocator.color.accent())
         }

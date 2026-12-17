@@ -35,9 +35,9 @@ final class MorphSurface {
             @Override public void getOutline(View view, Outline outline) {
                 float progress = motion.progress();
                 if (progress == 1) {
-                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), finalRadius);
+                    ContinuousShape.outline(outline, 0, 0, view.getWidth(), view.getHeight(), finalRadius);
                 } else if (!clipped.isEmpty()) {
-                    outline.setRoundRect(clipped, lerp(sourceRadius, finalRadius, progress));
+                    ContinuousShape.outline(outline, clipped, lerp(sourceRadius, finalRadius, progress));
                 }
             }
         });

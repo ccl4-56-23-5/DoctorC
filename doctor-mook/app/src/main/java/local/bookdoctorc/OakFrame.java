@@ -24,16 +24,16 @@ final class OakFrame extends Drawable {
         paint.setColor(fill);
         paint.setAlpha(opacity);
         paint.setStyle(Paint.Style.FILL);
-        canvas.drawRoundRect(bounds.left, bounds.top, bounds.right, bounds.bottom, radius, radius, paint);
+        ContinuousShape.draw(canvas, bounds.left, bounds.top, bounds.right, bounds.bottom, radius, paint);
         paint.setColor(edge);
         paint.setAlpha(opacity);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(1);
-        canvas.drawRoundRect(bounds.left + 1, bounds.top + 1, bounds.right - 1, bounds.bottom - 1, radius, radius, paint);
+        ContinuousShape.draw(canvas, bounds.left + 1, bounds.top + 1, bounds.right - 1, bounds.bottom - 1, radius, paint);
     }
 
     @Override public void getOutline(Outline outline) {
-        outline.setRoundRect(getBounds(), radius);
+        ContinuousShape.outline(outline, getBounds(), radius);
     }
 
     @Override public void setAlpha(int alpha) { opacity = alpha; invalidateSelf(); }

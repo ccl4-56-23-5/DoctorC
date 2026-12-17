@@ -29,10 +29,14 @@ internal class ClmPlayerController(private val context: Context) {
         private set
     var videoRatio = 0f
         private set
+    var frameReady = false
+        private set
+    var onFrame: (() -> Unit)? = null
     var onVideoChanged: (() -> Unit)? = null
 
     fun attach(view: android.view.TextureView) {
         if (output === view) return
+        frameReady = false
         output = view
         player?.setVideoTextureView(view)
     }
@@ -64,6 +68,7 @@ internal class ClmPlayerController(private val context: Context) {
 
     fun play(archive: ClmArchive, track: ClmTrack, resumeMs: Long?, playbackSpeed: Float, introMs: Long, outroMs: Long, hint: Float) {
         prepared = false
+        frameReady = false
         this.resumeMs = resumeMs
         this.introMs = introMs
         this.outroMs = outroMs
@@ -101,6 +106,11 @@ internal class ClmPlayerController(private val context: Context) {
         player = media
         output?.let { media.setVideoTextureView(it) }
         media.addListener(object : Player.Listener {
+            override fun onRenderedFirstFrame() {
+                if (player !== media || output == null) return
+                frameReady = true
+                onFrame?.invoke()
+            }
             override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
                 if (player !== media || tracks.isEmpty) return
                 audioOnly = tracks.containsType(C.TRACK_TYPE_AUDIO) && !tracks.containsType(C.TRACK_TYPE_VIDEO)

@@ -14,10 +14,10 @@ class PosterWallTest {
     }
     @Test fun boundedDrag(){
         for(density in listOf(1f,2.75f,4f)){
-            val limit=4*density
+            val limit=density
             assertEquals(limit,GentleEdge.pull(0f,10000f,limit),0f)
             assertEquals(-limit,GentleEdge.pull(0f,-10000f,limit),0f)
-            assertEquals(.45f,GentleEdge.pull(0f,10f,limit),.001f)
+            assertEquals(.18f,GentleEdge.pull(0f,10f,limit),.001f)
         }
     }
 }

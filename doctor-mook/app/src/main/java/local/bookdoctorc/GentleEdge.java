@@ -17,11 +17,11 @@ final class GentleEdge {
     private ValueAnimator returnMotion;
     GentleEdge(View list){
         this.list=list;
-        limit=4f*list.getResources().getDisplayMetrics().density;
+        limit=1f*list.getResources().getDisplayMetrics().density;
         list.setOverScrollMode(View.OVER_SCROLL_NEVER);
     }
     static float pull(float current,float delta,float limit){
-        return Math.max(-limit,Math.min(limit,current+delta*.045f));
+        return Math.max(-limit,Math.min(limit,current+delta*.018f));
     }
     private void set(float y){
         if(offset==y)return;
@@ -64,6 +64,12 @@ final class GentleEdge {
     static class Scroll extends ScrollView {
         private final GentleEdge edge=new GentleEdge(this);
         Scroll(Context c){super(c);}
+        // Some platform ScrollViews still pass an overfling position after OVER_SCROLL_NEVER.
+        @Override protected void onOverScrolled(int x,int y,boolean cx,boolean cy){
+            int end=getChildCount()==0?0:Math.max(0,getChildAt(0).getHeight()+getPaddingTop()+getPaddingBottom()-getHeight());
+            int bounded=Math.max(0,Math.min(y,end));
+            super.onOverScrolled(x,bounded,cx,cy || bounded!=y);
+        }
         @Override public boolean dispatchTouchEvent(MotionEvent e){edge.touch(e);return super.dispatchTouchEvent(e);}
         @Override protected void dispatchDraw(Canvas c){
             int saved=c.save();edge.translate(c);super.dispatchDraw(c);c.restoreToCount(saved);
@@ -76,6 +82,9 @@ final class GentleEdge {
     static final class Rows extends ListView {
         private final GentleEdge edge=new GentleEdge(this);
         Rows(Context c){super(c);}
+        @Override protected boolean overScrollBy(int dx,int dy,int x,int y,int rx,int ry,int mx,int my,boolean touch){
+            return super.overScrollBy(dx,dy,x,y,rx,ry,0,0,touch);
+        }
         @Override public boolean dispatchTouchEvent(MotionEvent e){edge.touch(e);return super.dispatchTouchEvent(e);}
         @Override protected void dispatchDraw(Canvas c){
             int saved=c.save();edge.translate(c);super.dispatchDraw(c);c.restoreToCount(saved);

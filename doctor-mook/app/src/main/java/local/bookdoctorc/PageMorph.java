@@ -77,7 +77,7 @@ class PageMorph extends FrameLayout {
         float r = Math.min(corner, from.height() / 2) * (1 - p);
         int save = c.save();
         clip.rewind();
-        clip.addRoundRect(bounds, r, r, Path.Direction.CW);
+        ContinuousShape.add(clip, bounds, r);
         c.clipPath(clip);
         c.drawColor(paper);
         float scale = Math.min(bounds.width() / page.getWidth(), bounds.height() / page.getHeight());

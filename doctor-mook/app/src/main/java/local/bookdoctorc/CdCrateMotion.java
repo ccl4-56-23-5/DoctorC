@@ -114,7 +114,7 @@ final class CdCrateMotion extends FrameLayout {
                 mix(origin.bottom-window[1], panel.getBottom(), p));
         float radius = ui.dp(mix(6,17,p));
         clip.rewind();
-        clip.addRoundRect(moving, radius, radius, Path.Direction.CW);
+        ContinuousShape.add(clip, moving, radius);
         int saved = canvas.save();
         canvas.clipPath(clip);
         moving.round(target);
@@ -143,10 +143,10 @@ final class CdCrateMotion extends FrameLayout {
     private void drawRecord(Canvas canvas, Entry entry, VinylFace face, float p) {
         float radius = recordBounds.width() * mix(.024f, .5f, p);
         paint.setColor(0xff15171c);
-        canvas.drawRoundRect(recordBounds, radius, radius, paint);
+        ContinuousShape.draw(canvas, recordBounds, radius, paint);
         int saved = canvas.save();
         recordClip.rewind();
-        recordClip.addRoundRect(recordBounds, radius, radius, Path.Direction.CW);
+        ContinuousShape.add(recordClip, recordBounds, radius);
         canvas.clipPath(recordClip);
         face.drawRecord(canvas, recordBounds);
         if (entry.cover != null) {

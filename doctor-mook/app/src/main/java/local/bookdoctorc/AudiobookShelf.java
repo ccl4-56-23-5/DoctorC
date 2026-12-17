@@ -135,6 +135,7 @@ final class AudiobookShelf {
                 ShelfUi.MATCH, Gravity.CENTER_VERTICAL | Gravity.END);
         art.setMargins(0, ui.dp(14), ui.dp(14), ui.dp(14));
         spotlight.addView(poster, art);
+        spotlight.setTag(R.id.motion_art,poster);
         LinearLayout copy = headlineCopy = DesignHome.heroText(ui, spotlight, 18);
         title = ui.text("暂无播放记录", 23, 0xfffff1e9, true);
         chapter=ui.text("我的播客",12,0xffffca99,true);
@@ -150,7 +151,7 @@ final class AudiobookShelf {
         resume = DesignHome.action(ui, "▶  继续收听", 0xff182634, 0xfffff8ea, 20, anchor -> {
             ClmPlayback.LastListened last = playback.lastListened();
             if (last != null) {
-                activity.openAudioItem(last.getItem(), anchor, ui.dp(19));
+                activity.openAudioItem(last.getItem(), spotlight, ui.dp(23));
             }
         });
         copy.addView(resume, new LinearLayout.LayoutParams(ShelfUi.WRAP, ShelfUi.WRAP));
@@ -373,7 +374,6 @@ final class AudiobookShelf {
     private void addPoster(LibraryItem item,int index){
         LinearLayout tile=ui.column();
         tile.setGravity(Gravity.TOP);
-        Transitions.attachPress(tile,.985f);
         FrameLayout frame=new FrameLayout(activity){
             @Override protected void onMeasure(int width,int height){
                 int side=MeasureSpec.getSize(width);
@@ -407,6 +407,7 @@ final class AudiobookShelf {
         setProgress(badge,playback.listenedPercent(item));
         badges.put(item,badge);
         tile.addView(badge);
+        tile.setTag(R.id.motion_art,photo);
         tile.setTag(R.id.motion_heading,name);
         tile.setTag(R.id.motion_key,item.getUri().toString());
         tile.setOnClickListener(v->activity.openAudioItem(item,v,ui.dp(13)));
@@ -475,6 +476,7 @@ final class AudiobookShelf {
         LinearLayout badge = ui.row();
         setProgress(badge, playback.listenedPercent(item));
         row.addView(badge);
+        row.setTag(R.id.motion_art, play);
         row.setTag(R.id.motion_heading, name);
         row.setTag(R.id.motion_key, item.getUri().toString());
         row.setOnClickListener(v -> activity.openAudioItem(item, v, ui.dp(9)));
