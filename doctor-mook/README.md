@@ -2,7 +2,7 @@ MookDoctorC 1.1.9+47与[CLM Studio 0.2.2+6](clm-studio/README.md)支持多视频
 
 # MookDoctorC
 
-MookDoctorC是Android TXT／EPUB阅读器、CLM 2播客和音乐播放器，通过FileDoctorC迁移本地资料。包名为`local.bookdoctorc`，当前版本为1.1.8+46，版本码为46，支持Android 8.0（API 26）及以上。
+MookDoctorC是Android TXT／EPUB阅读器、CLM 2播客和音乐播放器，通过FileDoctorC迁移本地资料。包名为`local.bookdoctorc`，当前版本为1.2.1+52，版本码为52，支持Android 8.0（API 26）及以上。
 
 [维护文档](维护文档.md) · [设定记录](设定记录.md) · [FileDoctorC 迁移接口](FileDoctorC迁移接口.md)
 
@@ -59,7 +59,13 @@ Android使用`MookDoctorC-1.1.8+46.apk`安装。Windows的CLM Studio 0.2.1+5可�
 
 Android 文档 URI 是书籍入口。TXT 读取源流，EPUB 通过可定位的描述符读取原 ZIP。可写来源支持将文字编辑写回。写回前生成可从阅读页导出的修改前备份。EPUB 仅替换所选文字范围，逐条核对未改条目的压缩数据。带数字签名的 EPUB 拒绝编辑。TXT 上限 24 MB、EPUB 上限 256 MB、单页 XHTML 上限 8 MB。
 
-封面从本机导入。编辑信息更新应用内的书籍资料，源 TXT／EPUB 保留原有字节。正文浏览器屏蔽远程请求。书源、联网正文、RSS、云同步及原版深链已剔除。
+封面从本机导入。编辑信息更新应用内的书籍资料，源 TXT／EPUB 保留原有字节。正文浏览器屏蔽远程请求。书源、联网正文、RSS及原版深链已剔除。
+
+在「我的 → 坚果云同步」输入邮箱与第三方应用密码，首次连接即同步。每天按本机日期首次进入前台自动同步，失败后下次打开重试。在已绑定时留空点「开始同步」可手动重试。解除绑定会删除本机加密凭据，云端文件与已合并历史保留。
+
+仅向坚果云根目录的MookDoctorC-records-v1.json读写记录。文件为明文JSON，包含标题、作者、音乐文件名与所属歌单名、每日时长、播放次数、进度等，不上传原文件、封面、设置或本机URI。不同设备独立保留条目，同步记录不自动连接到同名本地文件。建议只用本人账号，避免同时在多端操作。
+
+播客按系列展示海报，点击定位按钮跳转到当前节目。页内及全屏播放器可预设弹幕显示区域、字号、透明度和屏蔽等级，暂不渲染弹幕。
 
 ## Windows · CLM Studio 制作器
 

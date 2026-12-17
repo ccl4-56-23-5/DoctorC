@@ -304,6 +304,11 @@ public final class MainActivity extends Activity {
         if (pageIndex == 1) cdBackdrop = backdrop;
         scroller.setOnScrollChangeListener((v, x, y, oldX, oldY) -> {
             if (dock != null) dock.backdropChanged();
+            if(y!=oldY && nowPlayingMini!=null && page.getParent()==base){
+                View locator=base.findViewById(R.id.track_locator);
+                if(locator!=null)locator.invalidate();
+                nowPlayingMini.scrolling();
+            }
             if (backdrop != null) backdrop.changed();
             if (v.isAttachedToWindow() && page.getParent() instanceof View owner && owner.getTag() instanceof MusicPage musicPage) musicPage.scrolled();
         });
@@ -338,6 +343,7 @@ public final class MainActivity extends Activity {
             history.bindLocator(recordsPage, scroller, GlassDock.stripBottomPx(ui));
         } else if (pageIndex == 1) {
             base.setTag(new AudiobookShelf(this, ui, content, playback));
+            ((AudiobookShelf)base.getTag()).bindLocator(base,scroller);
             audioShelfPage = base;
         } else {
             shelfScroll = scroller;
@@ -1035,6 +1041,7 @@ public final class MainActivity extends Activity {
         toast(done.getAlreadyRestored() ? "此迁移文件已恢复" : "已恢复 " + done.getCount() + " 个源文件及记录");
     }
 
+    View glassStage(){return stage;}
     void alignPlayingStrip() {
         if (nowPlayingMini == null || base == null) return;
         View locator = base.findViewById(R.id.track_locator);
@@ -1042,7 +1049,9 @@ public final class MainActivity extends Activity {
                 ? GlassDock.locatorSpacePx(ui) : 0;
         View bar = nowPlayingMini.getView();
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) bar.getLayoutParams();
-        int width = GlassDock.trayWidthPx(ui) - gap;
+        int fullWidth=GlassDock.trayWidthPx(ui)-gap;
+        int width=Math.round(fullWidth+(GlassDock.stripSizePx(ui)-fullWidth)*nowPlayingMini.getFold());
+        gap+=fullWidth-width;
         if (lp.width == width && lp.rightMargin == gap / 2) return;
         lp.width = width;
         lp.rightMargin = gap / 2;
@@ -2249,6 +2258,15 @@ public final class MainActivity extends Activity {
     @android.annotation.SuppressLint("GestureBackNavigation")
     @Override public void onBackPressed() {
         if (!goBack()) super.onBackPressed();
+    }
+
+    @Override protected void onStart(){
+        super.onStart();
+        RecordCloud.daily(this,library);
+    }
+    void recordsUpdated(){
+        music.refresh(true);
+        if(historyPage!=null && historyPage.getTag() instanceof HistoryPage history) history.refresh();
     }
 
     @Override protected void onResume() {

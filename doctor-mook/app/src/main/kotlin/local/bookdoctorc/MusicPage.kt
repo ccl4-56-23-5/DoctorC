@@ -459,10 +459,45 @@ internal class MusicPage(
         private var bitmap: Bitmap? = null
         private var artKey: String? = null
         private var stripMusic: Boolean? = null
+        private val glass=FloatingGlass(view,ui,{activity.glassStage()},0xff253653.toInt(),true)
+        var fold=0f
+            private set
+        private var compact=false
+        private var animator: android.animation.ValueAnimator?=null
+        private val expand=Runnable { morph(false) }
+        fun scrolling(){
+            if(view.visibility!=View.VISIBLE)return
+            view.invalidate()
+            view.removeCallbacks(expand)
+            morph(true)
+            view.postDelayed(expand,155)
+        }
+        private fun morph(ball:Boolean){
+            if(compact==ball)return
+            compact=ball
+            animator?.cancel()
+            animator=android.animation.ValueAnimator.ofFloat(fold,if(ball)1f else 0f).apply{
+                duration=if(ball)210L else 420L
+                interpolator=if(ball)android.view.animation.DecelerateInterpolator(1.7f)
+                    else android.view.animation.OvershootInterpolator(.85f)
+                addUpdateListener{
+                    fold=it.animatedValue as Float
+                    val t=fold.coerceIn(0f,1f)
+                    val inner=(GlassDock.stripSizePx(ui)-ui.px(38))/2
+                    view.setPadding((ui.px(7)*(1-t)+inner*t).toInt(),0,(ui.px(4)*(1-t)+inner*t).toInt(),0)
+                    play.layoutParams=play.layoutParams.apply{width=(ui.px(44)*(1-t)).toInt()}
+                    play.alpha=(1-2*t).coerceAtLeast(0f)
+                    play.isEnabled=t<.6f
+                    title.alpha=play.alpha;source.alpha=play.alpha
+                    activity.alignPlayingStrip()
+                }
+                start()
+            }
+        }
         init {
             view.gravity = Gravity.CENTER_VERTICAL
             view.setPadding(ui.px(7), 0, ui.px(4), 0)
-            view.background = ui.rounded(if (ui.dark) 0xff303e57.toInt() else 0xff253653.toInt(), GlassDock.stripSize(ui) / 2 + 1)
+            view.background = glass
             view.elevation = ui.px(3).toFloat()
             val target = ui.row()
             target.gravity = Gravity.CENTER_VERTICAL
@@ -496,7 +531,7 @@ internal class MusicPage(
             if (stripMusic != isMusic) {
                 stripMusic = isMusic
                 val color = if (isMusic) DesignHome.music(true) else DesignHome.podcast(true)
-                view.background = ui.rounded(color.selected(), GlassDock.stripSize(ui) / 2 + 1)
+                glass.color(color.selected(),true)
                 play.setTextColor(color.accent())
                 source.setTextColor(color.muted())
             }
@@ -550,7 +585,7 @@ internal class MusicPage(
                                songs: List<MusicStore.Song>, times: Map<String, Long>) {
             val colors = colors(ui)
             if (songs.isEmpty()) target.addView(ui.text("暂无音乐记录", 15, colors.muted(), false))
-            for (song in songs.asSequence().withCurrent(100, music.current?.key)) {
+            for (song in songs) {
                 val row = Row(ui, colors, song) { item, origin -> playSong(activity, music, item, origin) }
                 row.listened = times[song.key]
                 target.addView(row.view)

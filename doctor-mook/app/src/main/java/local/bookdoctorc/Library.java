@@ -72,6 +72,14 @@ final class Library extends SQLiteOpenHelper {
 
     @Override public void onConfigure(SQLiteDatabase db) { db.setForeignKeyConstraintsEnabled(true); }
 
+    @Override public void onOpen(SQLiteDatabase db) {
+        super.onOpen(db);
+        db.execSQL("CREATE TABLE IF NOT EXISTS record_authors(uri TEXT PRIMARY KEY,author TEXT NOT NULL)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS record_progress(uri TEXT PRIMARY KEY,chapter INTEGER,position REAL,text_offset INTEGER,read_at INTEGER)");
+        db.execSQL("CREATE TRIGGER IF NOT EXISTS retain_progress BEFORE DELETE ON books BEGIN INSERT OR REPLACE INTO record_progress VALUES(OLD.uri,OLD.chapter,OLD.position,OLD.text_offset,OLD.read_at); UPDATE reading_time SET title=OLD.title WHERE uri=OLD.uri; END");
+        db.execSQL("CREATE TRIGGER IF NOT EXISTS retain_author BEFORE DELETE ON books BEGIN INSERT OR REPLACE INTO record_authors VALUES(OLD.uri,OLD.author); END");
+    }
+
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE boxes (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, book_order TEXT NOT NULL DEFAULT 'IMPORTED')");
         db.execSQL("CREATE TABLE books (id INTEGER PRIMARY KEY AUTOINCREMENT, box INTEGER NOT NULL REFERENCES boxes(id) ON DELETE CASCADE,"
@@ -165,7 +173,7 @@ final class Library extends SQLiteOpenHelper {
                 + " FROM listening_time " + where + " GROUP BY album)"
                 + " SELECT a.album,r.uri,r.title,a.duration,(SELECT SUM(duration) FROM totals)"
                 + " FROM totals a JOIN listening_time r ON r.album=a.album AND r.day=a.last_day"
-                + " ORDER BY " + order + ", a.album LIMIT 20";
+                + " ORDER BY " + order + ", a.album";
         try (Cursor c = getReadableDatabase().rawQuery(sql, day == null ? null : new String[]{day})) {
             while (c.moveToNext()) result.add(new Listening(c.getString(0), c.getString(1), c.getString(2), c.getLong(3), c.getLong(4)));
         }
@@ -207,11 +215,11 @@ final class Library extends SQLiteOpenHelper {
         String order = day == null ? "a.last_day DESC, b.read_at DESC, a.duration DESC" : "a.duration DESC, b.read_at DESC";
         String sql = "WITH totals AS (SELECT uri, MAX(day) AS last_day, SUM(ms) AS duration"
                 + " FROM reading_time " + where + " GROUP BY uri)"
-                + " SELECT COALESCE(b.id,0), COALESCE(b.title,r.title), COALESCE(b.author,''),"
+                + " SELECT COALESCE(b.id,0), COALESCE(b.title,r.title), COALESCE(b.author,(SELECT author FROM record_authors WHERE uri=a.uri),''),"
                 + " a.duration, (SELECT SUM(duration) FROM totals), COALESCE(b.cover_name, '')"
                 + " FROM totals a JOIN reading_time r ON r.uri=a.uri AND r.day=a.last_day"
                 + " LEFT JOIN books b ON b.id=(SELECT id FROM books WHERE uri=a.uri ORDER BY read_at DESC,id DESC LIMIT 1)"
-                + " ORDER BY " + order + ", a.uri LIMIT 20";
+                + " ORDER BY " + order + ", a.uri";
         try (Cursor c = getReadableDatabase().rawQuery(sql, day == null ? null : new String[]{day})) {
             while (c.moveToNext()) result.add(new Reading(c.getLong(0), c.getString(1), c.getString(2), c.getLong(3), c.getLong(4), c.getString(5)));
         }

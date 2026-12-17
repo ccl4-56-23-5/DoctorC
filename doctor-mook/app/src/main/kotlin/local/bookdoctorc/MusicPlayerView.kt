@@ -32,9 +32,9 @@ import local.bookdoctorc.MusicPage.Row
 internal class MusicPlayerView(private val activity: MainActivity, private val ui: ShelfUi, private val music: MusicPlayback) {
     val view = ui.column()
     val backdrop = MusicPlayerBackdrop(ui)
-    private val cover = image(ui, 22)
+    private val cover = image(ui, 30)
     private val colors = colors(ui)
-    private val title = label(ui, "", 29, colors.ink(), true).apply {
+    private val title = label(ui, "", 26, colors.ink(), true).apply {
         letterSpacing = -.026f
         maxLines = 2
     }
@@ -99,7 +99,7 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
             minOf(346, config.screenWidthDp - 64, (config.screenHeightDp * .45f).roundToInt()).coerceAtLeast(132))
         coverFace.addView(cover, FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH))
         artStage.addView(coverFace, FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH))
-        coverFace.elevation = ui.px(3).toFloat()
+        coverFace.elevation = ui.px(10).toFloat()
         cover.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         cover.contentDescription = "显示歌词"
         cover.setOnClickListener { toggleLyrics() }
@@ -127,11 +127,15 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
             val controlWidth = ui.px(minOf(346, config.screenWidthDp - 64).coerceAtLeast(166))
             view.addView(controls, LinearLayout.LayoutParams(controlWidth, ShelfUi.WRAP, 1f).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
-                topMargin = ui.px(26)
+                topMargin = ui.px(18)
             })
         }
         val track = ui.row().apply { gravity = Gravity.CENTER_VERTICAL }
         if (Build.VERSION.SDK_INT >= 28) title.isAccessibilityHeading = true
+        val caption = ui.text("正在播放", 11, colors.accent(), true)
+        caption.letterSpacing = .16f
+        caption.setPadding(0,0,0,ui.px(6))
+        controls.addView(caption)
         controls.addView(title)
         sub.maxLines = 2
         track.addView(sub, LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1f))
@@ -182,9 +186,11 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
             if (item === action) buttons.addView(item, LinearLayout.LayoutParams(primary, primary))
             else buttons.addView(item, LinearLayout.LayoutParams(0, ui.px(48), 1f))
         }
+        buttons.background = ui.rounded(colors.card(), 40)
+        buttons.setPadding(ui.px(4),ui.px(5),ui.px(4),ui.px(5))
         controls.addView(buttons)
         view.setTag(R.id.player_parts, PlayerMorph.Player(backdrop, artStage, title, sub,
-            rateButton, seek, position, duration, buttons, ui.dp(22f)))
+            rateButton, seek, position, duration, buttons, ui.dp(30f)))
         lyricFrame(0f)
         observe(view, music, listener)
         sync()

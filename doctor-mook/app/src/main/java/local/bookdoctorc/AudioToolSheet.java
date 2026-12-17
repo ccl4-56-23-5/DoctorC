@@ -100,7 +100,21 @@ final class AudioToolSheet extends LinearLayout {
         list.setCacheColorHint(Color.TRANSPARENT);
         list.setSelector(sheet.press(Color.TRANSPARENT, 13));
         list.setAdapter(sheet.new Chapters(titles, selected));
-        sheet.addView(list, new LayoutParams(ShelfUi.MATCH, 0, 1));
+        FrameLayout chapterHost=new FrameLayout(ui.context);
+        chapterHost.addView(list);
+        list.setPadding(0,0,0,ui.dp(56));
+        list.setClipToPadding(false);
+        android.widget.ImageButton locate=new android.widget.ImageButton(ui.context);
+        locate.setImageResource(R.drawable.locate_track);
+        locate.setImageTintList(ColorStateList.valueOf(sheet.accent));
+        locate.setContentDescription("定位当前章节");
+        locate.setBackground(new FloatingGlass(locate,ui,()->list,sheet.field,false));
+        locate.setOnClickListener(v->{
+            if(Objects.equals(album,playback.getAlbumId()))
+                list.smoothScrollToPositionFromTop(playback.getSelected(),list.getHeight()/2-ui.dp(40),280);
+        });
+        chapterHost.addView(locate,new FrameLayout.LayoutParams(ui.dp(48),ui.dp(48),Gravity.END|Gravity.BOTTOM));
+        sheet.addView(chapterHost, new LayoutParams(ShelfUi.MATCH, 0, 1));
         Consumer<Runnable> close = present.apply(sheet);
         list.setOnItemClickListener((parent, row, index, id) -> close.accept(() -> {
             if (Objects.equals(album, playback.getAlbumId())) playback.selectTrack(index);

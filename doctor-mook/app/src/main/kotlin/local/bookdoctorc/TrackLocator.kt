@@ -13,6 +13,7 @@ import kotlin.math.roundToInt
 
 /** Stop a programmatic scroll even when a clickable row receives DOWN. */
 internal open class TrackViewport(context: android.content.Context) : ScrollView(context) {
+    init { overScrollMode = OVER_SCROLL_NEVER }
     var interrupt: (() -> Unit)? = null
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) interrupt?.invoke()
@@ -32,7 +33,7 @@ internal class TrackLocator(
         id = R.id.track_locator
         contentDescription = "定位当前曲目"
         setImageResource(R.drawable.locate_track)
-        background = PaperMenu.press(ui, if (ui.dark) color.accent() else 0xffd5e4ff.toInt(), size / 2 + 1)
+        background = FloatingGlass(this, ui, { viewport }, if (ui.dark) color.accent() else 0xffd5e4ff.toInt(), false)
         elevation = ui.px(3).toFloat()
         // Rows can arrive during the first layout. Always measure this fixed overlay so
         // the first matching key gets a usable touch target in that same frame.
@@ -42,6 +43,20 @@ internal class TrackLocator(
     private var travel: MotionProgress? = null
     private var pulse: MotionProgress? = null
     private var pulsing: View? = null
+    private var podcast: ClmPlayback? = null
+    private var podcastRows: ViewGroup? = null
+    private var preparePodcast: Runnable? = null
+    private var podcastEnabled: java.util.function.BooleanSupplier? = null
+    fun podcasts(player: ClmPlayback, list: ViewGroup, enabled: java.util.function.BooleanSupplier, prepare: Runnable) {
+        podcast=player; podcastRows=list; preparePodcast=prepare; podcastEnabled=enabled
+        val observer = Runnable { refresh() }
+        button.addOnAttachStateChangeListener(object: View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v:View) { player.addObserver(observer); refresh(true) }
+            override fun onViewDetachedFromWindow(v:View) { player.removeObserver(observer) }
+        })
+        if(button.isAttachedToWindow) player.addObserver(observer)
+        refresh(true)
+    }
     private var selected: String? = null
     private var revision = -1
     private var rowCount = -1
@@ -67,6 +82,23 @@ internal class TrackLocator(
     }
 
     fun refresh(force: Boolean = false) {
+        if (podcastEnabled?.asBoolean == true) {
+            val key = podcast?.currentItem()?.uri?.toString()
+            if (!force && key == selected) return
+            selected=key
+            button.contentDescription="定位当前播客"
+            val palette=DesignHome.podcast(ui.dark)
+            (button.background as FloatingGlass).color(if(ui.dark) palette.accent() else palette.selected(),false)
+            button.imageTintList=android.content.res.ColorStateList.valueOf(if(ui.dark) palette.canvas() else palette.accent())
+            button.visibility=if(key!=null) View.VISIBLE else View.INVISIBLE
+            (ui.context as? MainActivity)?.alignPlayingStrip()
+            return
+        }
+        if(button.contentDescription=="定位当前播客"){
+            button.contentDescription="定位当前曲目"
+            (button.background as FloatingGlass).color(if(ui.dark) color.accent() else 0xffd5e4ff.toInt(),false)
+            button.imageTintList=android.content.res.ColorStateList.valueOf(if(ui.dark) color.canvas() else color.accent())
+        }
         val song = music.currentInLibrary()
         val key = song?.key
         if (!force && selected == key && revision == music.revision && rowCount == rows.childCount &&
@@ -84,6 +116,24 @@ internal class TrackLocator(
 
     private fun locate() {
         cancel()
+        if (podcastEnabled?.asBoolean == true) {
+            val key=podcast?.currentItem()?.uri?.toString() ?: return
+            viewport.fling(0)
+            preparePodcast?.run()
+            val list=podcastRows ?: return
+            val task=Runnable {
+                if (podcast?.currentItem()?.uri?.toString()==key && list.isAttachedToWindow)
+                    center(key,list,R.id.motion_key)
+            }
+            if(list.isLayoutRequested) {
+                list.addOnLayoutChangeListener(object:View.OnLayoutChangeListener{
+                    override fun onLayoutChange(v:View,l:Int,t:Int,r:Int,b:Int,ol:Int,ot:Int,oright:Int,ob:Int){
+                        v.removeOnLayoutChangeListener(this);task.run()
+                    }
+                })
+            } else task.run()
+            return
+        }
         val song = music.currentInLibrary() ?: return
         // End any native fling before taking over the scroll position.
         viewport.fling(0)
@@ -101,7 +151,7 @@ internal class TrackLocator(
         } else center(song.key)
     }
 
-    private fun center(key: String) {
+    private fun center(key: String, rows:ViewGroup=this.rows, tag:Int=R.id.track_key) {
         if (!rows.isAttachedToWindow || !viewport.isAttachedToWindow) return
         val start = viewport.scrollY
         val reserve = if (inset == 0) ui.px(65) else inset + GlassDock.stripSizePx(ui) + ui.px(8)
@@ -112,7 +162,7 @@ internal class TrackLocator(
         var target: View? = null
         for (i in 0 until rows.childCount) {
             val row = rows.getChildAt(i)
-            if (row.getTag(R.id.track_key) != key) continue
+            if (row.getTag(tag) != key) continue
             row.getDrawingRect(bounds)
             viewport.offsetDescendantRectToMyCoords(row, bounds)
             val distance = abs(bounds.centerY() - middle)

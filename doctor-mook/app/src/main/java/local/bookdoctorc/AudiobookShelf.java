@@ -105,14 +105,8 @@ final class AudiobookShelf {
         navHeader.addView(label, new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
         left.addView(navHeader);
         ui.spacer(left, 7);
-        stations = wide ? ui.column() : ui.row();
-        if (wide) left.addView(stations);
-        else {
-            HorizontalScrollView scroll = new HorizontalScrollView(activity);
-            scroll.setHorizontalScrollBarEnabled(false);
-            scroll.addView(stations, new HorizontalScrollView.LayoutParams(ShelfUi.WRAP, ShelfUi.WRAP));
-            left.addView(scroll);
-        }
+        stations = ui.column();
+        left.addView(stations);
         LinearLayout.LayoutParams leftSize = new LinearLayout.LayoutParams(wide ? 0 : ShelfUi.MATCH, ShelfUi.WRAP, wide ? 1.1f : 0);
         if (wide) leftSize.rightMargin = ui.dp(34);
         else leftSize.bottomMargin = ui.dp(15);
@@ -134,6 +128,23 @@ final class AudiobookShelf {
         });
         if (root.isAttachedToWindow()) attach();
         else refresh();
+    }
+
+    void bindLocator(FrameLayout host,TrackViewport viewport){
+        TrackLocator locator=new TrackLocator(ui,MusicPlayback.get(activity),host,viewport,episodes,GlassDock.stripBottomPx(ui),null);
+        locator.podcasts(playback,episodes,()->true,()->{
+            LibraryItem now=playback.currentItem();
+            for(Series group:series){
+                int index=-1;
+                for(int i=0;i<group.entries().size();i++)if(group.entries().get(i).getUri().equals(now.getUri())){index=i;break;}
+                if(index<0)continue;
+                selected=group;
+                visibleEpisodes=Math.max(PAGE_SIZE,index+1);
+                activity.settings().edit().putString("home_podcast_series",group.id()).apply();
+                drawLists();return;
+            }
+            activity.toast("当前节目不在播客目录中");
+        });
     }
 
     private void attach() {
@@ -198,7 +209,7 @@ final class AudiobookShelf {
         for (int index = 0; index < series.size(); index++) {
             Series group = series.get(index);
             boolean active = group == selected;
-            LinearLayout station = ui.row();
+            LinearLayout station = ui.column();
             station.setPadding(ui.dp(7), ui.dp(7), ui.dp(8), ui.dp(7));
             station.setBackground(DesignHome.surface(ui, active ? colors.selected() : colors.paper(),
                     active ? colors.accent() : colors.rule(), 14));
@@ -208,15 +219,15 @@ final class AudiobookShelf {
             photo.setScaleType(ImageView.ScaleType.FIT_CENTER);
             photo.setBackground(ui.rounded(colors.selected(), 7));
             photo.setClipToOutline(true);
-            int side = ui.dp(wide ? 37 : 32);
-            station.addView(photo, new LinearLayout.LayoutParams(side, side));
+            int side = ui.dp(wide ? 126 : 138);
+            station.addView(photo, new LinearLayout.LayoutParams(ShelfUi.MATCH, side));
             LinearLayout words = ui.column();
-            words.setPadding(ui.dp(7), 0, 0, 0);
+            words.setPadding(ui.dp(3),ui.dp(8),ui.dp(3),ui.dp(3));
             TextView name = ui.text(group.name(), wide ? 13 : 12, active ? colors.accent() : colors.ink(), true);
             DesignHome.truncate(name);
             words.addView(name);
             words.addView(ui.text(group.entries().size() + " 集", 10, colors.muted(), false));
-            station.addView(words, new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
+            station.addView(words);
             station.setSelected(active);
             station.setOnClickListener(v -> {
                 if (active) return;
@@ -224,11 +235,15 @@ final class AudiobookShelf {
                 visibleEpisodes = PAGE_SIZE;
                 activity.settings().edit().putString("home_podcast_series", group.id()).apply();
                 Transitions.replace(episodes, v, this::drawLists);
-                if (!wide) stations.getChildAt(series.indexOf(group)).requestFocus();
+
             });
-            LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(wide ? ShelfUi.MATCH : ui.dp(112), ShelfUi.WRAP);
-            if (wide) size.bottomMargin = ui.dp(5); else size.rightMargin = ui.dp(4);
-            stations.addView(station, size);
+            int columns=wide?2:activity.getResources().getConfiguration().screenWidthDp<360?2:3;
+            if(index%columns==0)stations.addView(ui.row());
+            LinearLayout line=(LinearLayout)stations.getChildAt(stations.getChildCount()-1);
+            LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(0,ShelfUi.WRAP,1f);
+            size.setMargins(ui.dp(3),ui.dp(4),ui.dp(3),ui.dp(6));
+            line.addView(station,size);
+            if(index==series.size()-1)while(line.getChildCount()<columns)line.addView(new View(activity),new LinearLayout.LayoutParams(size));
         }
         syncArtwork();
         episodes.removeAllViews();

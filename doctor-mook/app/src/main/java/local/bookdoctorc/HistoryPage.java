@@ -10,6 +10,7 @@ import android.widget.LinearLayout;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.TextView;
+import android.widget.Toast;
 import java.text.NumberFormat;
 import com.example.clmplayer.LibraryItem;
 import java.time.LocalDate;
@@ -117,6 +118,9 @@ final class HistoryPage {
     private TrackLocator locator;
     void bindLocator(FrameLayout host, TrackViewport viewport, int inset) {
         locator = new TrackLocator(ui, music, host, viewport, musicFace.books, inset, null);
+        locator.podcasts(playback,cdFace.books,()->module==ModuleTabs.PODCAST,()->{
+            filterByDay=false;cdFace.drawBooks();
+        });
         updateLocator();
     }
 
@@ -505,7 +509,9 @@ final class HistoryPage {
                 title.setEllipsize(TextUtils.TruncateAt.END);
                 copy.addView(title);
                 addShare(copy, entry.millis(), entry.total());
-                row.setOnClickListener(v -> openAudio.accept(playback.historyItem(entry.uri(), entry.title()), disc));
+                row.setTag(R.id.motion_key,entry.uri());
+                if (!entry.uri().startsWith("record:")) row.setOnClickListener(v -> openAudio.accept(playback.historyItem(entry.uri(), entry.title()), disc));
+                else row.setOnClickListener(v -> Toast.makeText(ui.context,"仅有同步记录，未关联本地文件",Toast.LENGTH_SHORT).show());
                 books.addView(row);
             }
         }
@@ -541,6 +547,7 @@ final class HistoryPage {
         private void refreshCovers(List<AlbumCover> albums) {
             for (AlbumCover album : albums) {
                 Library.Listening entry = album.entry();
+                if (entry.uri().startsWith("record:")) continue;
                 LibraryItem item = playback.historyItem(entry.uri(), entry.title());
                 var cover = catalog.smallPreview(item).getCover();
                 if (cover != null) album.face().setCover(cover);

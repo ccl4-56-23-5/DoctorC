@@ -68,7 +68,8 @@ final class AudiobookPage {
         view = ui.column();
         background = new View(activity);
         colors = Colors.forMode(ui.dark);
-        background.setBackground(ui.room(ShelfUi.Room.PLAYER));
+        background.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                ui.dark ? new int[]{0xff25384b,0xff121e2c,0xff0b111c}:new int[]{0xff506b83,0xff30485e,0xff1b2b40}));
         var screen = activity.getResources().getConfiguration();
         boolean landscape = screen.screenWidthDp >= 600 && screen.screenWidthDp > screen.screenHeightDp;
         LinearLayout console = landscape ? ui.row() : ui.column();
@@ -125,11 +126,14 @@ final class AudiobookPage {
         if (landscape) controlsSize.setMarginStart(ui.dp(12));
         console.addView(controls, controlsSize);
         LinearLayout metadata = ui.column();
-        metadata.setPadding(ui.dp(10), ui.dp(5), ui.dp(10), ui.dp(4));
-        metadata.setBackground(ui.rounded(0x9e18253a, 15));
+        metadata.setPadding(ui.dp(12), ui.dp(18), ui.dp(12), ui.dp(6));
+        TextView eyebrow=ui.text("播 客    /    正在播放",11,PHOTO_ACCENT,true);
+        eyebrow.setLetterSpacing(.12f);
+        metadata.addView(eyebrow);
+        ui.spacer(metadata,6);
         controls.addView(metadata);
-        album = metadataText(29, PHOTO_INK, true);
-        album.setTypeface(Typeface.create("serif", Typeface.BOLD));
+        album = metadataText(24, PHOTO_INK, true);
+        album.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         album.setLetterSpacing(-.018f);
         if (Build.VERSION.SDK_INT >= 28) album.setAccessibilityHeading(true);
         view.setTag(R.id.motion_heading, album);
@@ -193,6 +197,7 @@ final class AudiobookPage {
         tools.addView(chapters, new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
         View split = new View(activity);
         split.setBackgroundColor(colors.border());
+        tools.addView(DanmakuOptions.button(activity,ui),new LinearLayout.LayoutParams(ui.dp(62),ui.dp(42)));
         tools.addView(split, new LinearLayout.LayoutParams(ui.dp(1), ui.dp(19)));
         tools.addView(utility("播放设置", Symbol.SETTINGS, activity::showAudioSettings),
                 new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
@@ -371,7 +376,7 @@ final class AudiobookPage {
         action.setMaxLines(2);
         action.setGravity(Gravity.CENTER);
         action.setMinHeight(ui.dp(44));
-        action.setPadding(ui.dp(10), ui.dp(4), ui.dp(10), ui.dp(4));
+        action.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4));
         action.setCompoundDrawablePadding(ui.dp(8));
         action.setCompoundDrawablesRelativeWithIntrinsicBounds(glyph(symbol, 15, colors.accent()), null, null, null);
         action.setBackground(press(ui, ui.rounded(Color.TRANSPARENT, 24), 24));

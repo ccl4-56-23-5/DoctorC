@@ -178,6 +178,7 @@ internal class VideoFullscreen(
         val actions = ui.row()
         actions.gravity = Gravity.CENTER_VERTICAL
         actions.addView(buttons, LinearLayout.LayoutParams(0, -2, 1f))
+        actions.addView(DanmakuOptions.button(activity,ui),LinearLayout.LayoutParams(ui.dp(68f),ui.dp(48f)).apply { marginEnd=ui.dp(10f) })
         actions.addView(rate, LinearLayout.LayoutParams(ui.dp(74f), ui.dp(48f)))
         val bottom = ui.column()
         bottom.addView(timeline, LinearLayout.LayoutParams(-1, -2))
