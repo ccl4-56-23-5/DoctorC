@@ -2,7 +2,7 @@ MookDoctorC 1.1.9+47与[CLM Studio 0.2.2+6](clm-studio/README.md)支持多视频
 
 # MookDoctorC
 
-MookDoctorC是Android TXT／EPUB阅读器、CLM 2播客和音乐播放器，通过FileDoctorC迁移本地资料。包名为`local.bookdoctorc`，当前版本为1.2.2+53，版本码为53，支持Android 8.0（API 26）及以上。
+MookDoctorC是Android TXT／EPUB阅读器、CLM 2播客和音乐播放器，通过FileDoctorC迁移本地资料。包名为`local.bookdoctorc`，当前版本为1.2.3+54，版本码为54，支持Android 8.0（API 26）及以上。
 
 [维护文档](维护文档.md) · [设定记录](设定记录.md) · [FileDoctorC 迁移接口](FileDoctorC迁移接口.md)
 

@@ -29,11 +29,22 @@ final class AudiobookShelf {
     /** Width comes from the measured episode pane, including split-window and tablet layouts. */
     static final class PosterGrid extends android.view.ViewGroup {
         private final int count, gap;
-        private int stride;
+        private final int[] bottoms;
+        private int[] offsets=new int[0], lanes=new int[0];
         PosterGrid(ShelfUi ui,int count){
             super(ui.context);
             this.count=count;
-            gap=ui.dp(8);
+            bottoms=new int[count];
+            gap=ui.dp(10);
+        }
+        @Override public void onViewAdded(View child){
+            super.onViewAdded(child);
+            int size=getChildCount();
+            if(offsets.length<size){
+                int capacity=Math.max(PAGE_SIZE,2*size);
+                offsets=new int[capacity];
+                lanes=new int[capacity];
+            }
         }
         int getColumnCount(){return count;}
         @Override protected void onMeasure(int widthSpec,int heightSpec){
@@ -41,23 +52,32 @@ final class AudiobookShelf {
             if(MeasureSpec.getMode(widthSpec)==MeasureSpec.UNSPECIFIED)width=count*gap;
             int childWidth=Math.max(1,width/count-gap);
             int exact=MeasureSpec.makeMeasureSpec(childWidth,MeasureSpec.EXACTLY);
-            stride=0;
-            for(int i=0;i<getChildCount();i++){
+            int n=getChildCount();
+            java.util.Arrays.fill(bottoms,0);
+            int height=0;
+            for(int i=0;i<n;i++){
                 View child=getChildAt(i);
                 child.measure(exact,MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED));
-                stride=Math.max(stride,child.getMeasuredHeight()+gap*2);
+                int lane=PosterLayout.shortest(bottoms);
+                lanes[i]=lane;
+                offsets[i]=bottoms[lane]+gap;
+                bottoms[lane]=offsets[i]+child.getMeasuredHeight()+gap;
+                height=Math.max(height,bottoms[lane]);
             }
-            setMeasuredDimension(width,resolveSize(stride*((getChildCount()+count-1)/count),heightSpec));
+            setMeasuredDimension(width,resolveSize(height,heightSpec));
         }
         @Override protected void onLayout(boolean changed,int l,int t,int r,int b){
             for(int i=0;i<getChildCount();i++){
                 View child=getChildAt(i);
-                int column=getLayoutDirection()==LAYOUT_DIRECTION_RTL?count-1-i%count:i%count;
-                int x=column*getWidth()/count+gap/2,y=i/count*stride+gap;
+                int column=getLayoutDirection()==LAYOUT_DIRECTION_RTL?count-1-lanes[i]:lanes[i];
+                int x=column*getWidth()/count+gap/2,y=offsets[i];
                 child.layout(x,y,x+child.getMeasuredWidth(),y+child.getMeasuredHeight());
             }
         }
     }
+    private final Map<LibraryItem,Float> aspect=new java.util.WeakHashMap<>();
+    private final android.widget.ProgressBar progress;
+    private final TextView chapter;
     private TrackViewport viewport;
     private final int columns;
     private int shown;
@@ -99,33 +119,49 @@ final class AudiobookShelf {
         int window=activity.getResources().getConfiguration().screenWidthDp;
         columns=episodeColumns(window);
         wall=new PosterGrid(ui,columns);
+        wall.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            if(b-t!=ob-ot || r-l!=or-ol)wall.post(this::loadVisible);
+        });
         colors = DesignHome.podcast(ui.dark);
-        boolean wide = TabletLayout.wide(ui);
+        boolean wide = window>=840;
         DesignHome.header(activity, ui, colors, root, "播客", false, "搜索播客", this::search);
 
-        FrameLayout spotlight = DesignHome.hero(ui, R.drawable.mook_podcast_hero, wide ? 198 : 204, .65f, 0xed301f18, 20);
+        LinearLayout left=ui.column();
+        LinearLayout intro=wide?left:root;
+        FrameLayout spotlight = DesignHome.hero(ui, R.drawable.podcast_coast, 200, .76f, 0xc4102036, 23);
         poster = new ImageView(activity);
         poster.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        FrameLayout.LayoutParams art = new FrameLayout.LayoutParams(ui.dp(wide ? 158 : 108),
+        FrameLayout.LayoutParams art = new FrameLayout.LayoutParams(ui.dp(108),
                 ShelfUi.MATCH, Gravity.CENTER_VERTICAL | Gravity.END);
         art.setMargins(0, ui.dp(14), ui.dp(14), ui.dp(14));
         spotlight.addView(poster, art);
-        LinearLayout copy = headlineCopy = DesignHome.heroText(ui, spotlight, wide ? 38 : 20);
-        title = ui.text("暂无播放记录", wide ? 36 : 23, 0xfffff1e9, true);
-        title.setMaxLines(3);
+        LinearLayout copy = headlineCopy = DesignHome.heroText(ui, spotlight, 18);
+        title = ui.text("暂无播放记录", 23, 0xfffff1e9, true);
+        chapter=ui.text("我的播客",12,0xffffca99,true);
+
+        DesignHome.truncate(chapter);
+        copy.addView(chapter);
+        ui.spacer(copy,7);
+        title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
         title.setMaxWidth(ui.dp(wide ? Math.max(320, activity.getResources().getConfiguration().screenWidthDp / 2) : 245));
         copy.addView(title, new LinearLayout.LayoutParams(ShelfUi.WRAP, ShelfUi.WRAP));
         ui.spacer(copy, 13);
-        resume = DesignHome.action(ui, "▶  继续收听", 0xff422436, 0xffffc4a6, 20, anchor -> {
+        resume = DesignHome.action(ui, "▶  继续收听", 0xff182634, 0xfffff8ea, 20, anchor -> {
             ClmPlayback.LastListened last = playback.lastListened();
             if (last != null) {
                 activity.openAudioItem(last.getItem(), anchor, ui.dp(19));
             }
         });
         copy.addView(resume, new LinearLayout.LayoutParams(ShelfUi.WRAP, ShelfUi.WRAP));
-        root.addView(spotlight);
-        ui.spacer(root, 4);
+        progress=new android.widget.ProgressBar(activity,null,android.R.attr.progressBarStyleHorizontal);
+        progress.setProgressTintList(android.content.res.ColorStateList.valueOf(0xffff9867));
+        progress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x55ffffff));
+        FrameLayout.LayoutParams bar=new FrameLayout.LayoutParams(-1,ui.dp(8),Gravity.BOTTOM);
+        bar.setMargins(ui.dp(19),0,ui.dp(19),ui.dp(4));
+        spotlight.addView(progress,bar);
+        intro.addView(spotlight);
+        ui.spacer(intro, 4);
 
         LinearLayout strip = ui.row();
         time = ui.text("", 12, colors.accent(), true);
@@ -139,29 +175,35 @@ final class AudiobookShelf {
         recent.setTextSize(12);
         recent.setPadding(ui.dp(5), 0, ui.dp(2), 0);
         strip.addView(recent);
-        root.addView(strip, new LinearLayout.LayoutParams(ShelfUi.MATCH, ui.dp(49)));
-        DesignHome.divider(ui, colors, root);
-        ui.spacer(root, 13);
+        intro.addView(strip, new LinearLayout.LayoutParams(ShelfUi.MATCH, ui.dp(49)));
+
+
 
         wide=window>=840;
         LinearLayout browser = wide ? ui.row() : ui.column();
         browser.setGravity(Gravity.TOP);
-        LinearLayout left = ui.column();
+
         LinearLayout navHeader = ui.row();
         TextView label = ui.text("节目系列", 18, colors.ink(), true);
         androidx.core.view.ViewCompat.setAccessibilityHeading(label, true);
         navHeader.addView(label, new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
         left.addView(navHeader);
         ui.spacer(left, 7);
-        stations = ui.column();
-        left.addView(stations);
-        LinearLayout.LayoutParams leftSize = new LinearLayout.LayoutParams(wide ? 0 : ShelfUi.MATCH, ShelfUi.WRAP, wide ? 1.1f : 0);
+        stations = wide ? ui.column() : ui.row();
+        if(wide)left.addView(stations);
+        else{
+            HorizontalScrollView rail=new HorizontalScrollView(activity);
+            rail.setHorizontalScrollBarEnabled(false);
+            rail.addView(stations);
+            left.addView(rail);
+        }
+        LinearLayout.LayoutParams leftSize = new LinearLayout.LayoutParams(wide ? 0 : ShelfUi.MATCH, ShelfUi.WRAP, wide ? 1.48f : 0);
         if (wide) leftSize.rightMargin = ui.dp(20);
         else leftSize.bottomMargin = ui.dp(15);
         browser.addView(left, leftSize);
 
         episodes = ui.column();
-        browser.addView(episodes, new LinearLayout.LayoutParams(wide ? 0 : ShelfUi.MATCH, ShelfUi.WRAP, wide ? 2.9f : 0));
+        browser.addView(episodes, new LinearLayout.LayoutParams(wide ? 0 : ShelfUi.MATCH, ShelfUi.WRAP, wide ? 2.52f : 0));
         root.addView(browser);
         status = ui.text("", 13, colors.muted(), false);
         status.setPadding(0, ui.dp(12), 0, 0);
@@ -212,9 +254,16 @@ final class AudiobookShelf {
 
     private void refresh() {
         ClmPlayback.LastListened last = playback.lastListened();
-        String headline = last == null ? "暂无播放记录" : last.getTitle() + "·第" + (last.getIndex() + 1) + "集";
+        String headline = last == null ? "暂无播放记录" : last.getTitle();
         if (!TextUtils.equals(title.getText(), headline)) title.setText(headline);
         LibraryItem latest = last == null ? null : last.getItem();
+        String context=last==null?"我的播客":latest.getFolder()+"  /  第"+(last.getIndex()+1)+"集";
+        if(!TextUtils.equals(context,chapter.getText()))chapter.setText(context);
+        progress.setVisibility(last==null?View.INVISIBLE:View.VISIBLE);
+        if(last!=null && (latest!=featured || android.os.SystemClock.elapsedRealtime()>=nextStats)){
+            Integer pct=playback.listenedPercent(latest);
+            progress.setProgress(pct==null?0:pct);
+        }
         if (!java.util.Objects.equals(featured, latest)) {
             featured = latest;
             syncArtwork();
@@ -225,7 +274,7 @@ final class AudiobookShelf {
         if (now >= nextStats || !today.equals(statsDay)) {
             long millis = Library.get(activity).dailyTotals(today.toString(), today.plusDays(1).toString(), true)
                     .getOrDefault(today.toString(), 0L);
-            time.setText("今日已收听 " + millis / 60_000 + " 分钟");
+            time.setText(activity.getString(R.string.podcast_today,millis/60000));
             nextStats = now + 5_000;
             statsDay = today;
             if (activity.isAudioShelfCurrent()) syncProgress();
@@ -242,7 +291,7 @@ final class AudiobookShelf {
             series = List.copyOf(grouped.values());
             String id = selected == null ? activity.settings().getString("home_podcast_series", "") : selected.id();
             selected = grouped.getOrDefault(id, series.isEmpty() ? null : series.get(0));
-            totals.setText(series.size() + " 档节目 · " + sources.size() + " 集");
+            totals.setText(activity.getString(R.string.podcast_stats,series.size(),sources.size()));
             drawLists();
         }
         String note = playback.getScanError() != null ? "无法扫描文件夹，请重新选择目录"
@@ -260,25 +309,25 @@ final class AudiobookShelf {
         for (int index = 0; index < series.size(); index++) {
             Series group = series.get(index);
             boolean active = group == selected;
-            LinearLayout station = ui.column();
-            station.setPadding(ui.dp(7), ui.dp(7), ui.dp(8), ui.dp(7));
-            station.setBackground(DesignHome.surface(ui, active ? colors.selected() : colors.paper(),
-                    active ? colors.accent() : colors.rule(), 14));
-            Transitions.attachPress(station, 0.96f);
-            ImageView photo = new ImageView(activity);
-            thumbnails.put(group, photo);
+            LinearLayout station=ui.row();
+            station.setGravity(Gravity.CENTER_VERTICAL);
+            station.setPadding(ui.dp(8),ui.dp(6),ui.dp(12),ui.dp(6));
+            int selectedColor=ui.dark?0xffffeece:0xff1c2c39;
+            station.setBackground(ui.rounded(active&&!wide?selectedColor:active||!wide?colors.selected():0,wide?16:24));
+            Transitions.attachPress(station,.97f);
+            ImageView photo=new ImageView(activity);
+            thumbnails.put(group,photo);
             photo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            photo.setBackground(ui.rounded(colors.selected(), 7));
+            photo.setBackground(ui.rounded(colors.paper(),wide?10:15));
             photo.setClipToOutline(true);
-            int side = ui.dp(wide ? 126 : 138);
-            station.addView(photo, new LinearLayout.LayoutParams(ShelfUi.MATCH, side));
-            LinearLayout words = ui.column();
-            words.setPadding(ui.dp(3),ui.dp(8),ui.dp(3),ui.dp(3));
-            TextView name = ui.text(group.name(), wide ? 13 : 12, active ? colors.accent() : colors.ink(), true);
+            int side=ui.dp(wide?44:30);
+            station.addView(photo,new LinearLayout.LayoutParams(side,side));
+            TextView name=ui.text(group.name(),wide?15:13,active?(wide?colors.accent():ui.dark?0xff19232a:0xffffffff):colors.ink(),true);
+            name.setPadding(ui.dp(9),0,ui.dp(6),0);
             DesignHome.truncate(name);
-            words.addView(name);
-            words.addView(ui.text(group.entries().size() + " 集", 10, colors.muted(), false));
-            station.addView(words);
+            if(!wide)name.setMaxWidth(ui.dp(175));
+            station.addView(name,new LinearLayout.LayoutParams(wide?0:-2,-2,wide?1:0));
+            if(wide)station.addView(ui.text(group.entries().size()+"集",12,colors.muted(),false));
             station.setSelected(active);
             station.setOnClickListener(v -> {
                 if (active) return;
@@ -288,13 +337,9 @@ final class AudiobookShelf {
                 Transitions.replace(episodes, v, this::drawLists);
 
             });
-            int columns=wide?2:episodeColumns(window);
-            if(index%columns==0)stations.addView(ui.row());
-            LinearLayout line=(LinearLayout)stations.getChildAt(stations.getChildCount()-1);
-            LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(0,ShelfUi.WRAP,1f);
-            size.setMargins(ui.dp(3),ui.dp(4),ui.dp(3),ui.dp(6));
-            line.addView(station,size);
-            if(index==series.size()-1)while(line.getChildCount()<columns)line.addView(new View(activity),new LinearLayout.LayoutParams(size));
+            LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(wide?-1:-2,-2);
+            size.setMargins(0,ui.dp(3),wide?0:ui.dp(9),ui.dp(3));
+            stations.addView(station,size);
         }
         wall.removeAllViews();
         episodeArt.clear();
@@ -332,7 +377,7 @@ final class AudiobookShelf {
         FrameLayout frame=new FrameLayout(activity){
             @Override protected void onMeasure(int width,int height){
                 int side=MeasureSpec.getSize(width);
-                super.onMeasure(width,MeasureSpec.makeMeasureSpec(Math.round(side*1.22f),MeasureSpec.EXACTLY));
+                super.onMeasure(width,MeasureSpec.makeMeasureSpec(PosterLayout.height(side,aspect.getOrDefault(item,1f)),MeasureSpec.EXACTLY));
             }
         };
         frame.setBackground(ui.rounded(colors.selected(),13));
@@ -343,16 +388,16 @@ final class AudiobookShelf {
         photo.setImageResource(STATIONS[index%STATIONS.length]);
         frame.addView(photo,new FrameLayout.LayoutParams(-1,-1));
         episodeArt.put(item,photo);
-        TextView number=ui.text(Integer.toString(index+1),10,0xffffffff,true);
+        TextView number=ui.text("EP. "+(index+1),10,0xffffffff,true);
         number.setBackground(ui.rounded(0xb3201d1b,12));
         number.setPadding(ui.dp(7),ui.dp(2),ui.dp(7),ui.dp(2));
         FrameLayout.LayoutParams pos=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.START);
         pos.setMargins(ui.dp(6),0,ui.dp(6),ui.dp(6));
         frame.addView(number,pos);
         tile.addView(frame,new LinearLayout.LayoutParams(-1,-2));
-        TextView name=ui.text(catalog.smallPreview(item).getTitle(),13,colors.ink(),true);
+        TextView name=ui.text(catalog.smallPreview(item).getTitle(),14,colors.ink(),true);
         name.setSingleLine(false);
-        name.setLines(2);
+        name.setMaxLines(2);
         name.setEllipsize(TextUtils.TruncateAt.END);
         name.setPadding(ui.dp(2),ui.dp(6),ui.dp(2),0);
         tile.addView(name,new LinearLayout.LayoutParams(-1,-2));
@@ -398,7 +443,12 @@ final class AudiobookShelf {
             if(photo.getTag()!=null)continue;
             android.graphics.Bitmap image=artwork(item,false);
             if(image==null)catalog.requestSmallPreview(item);
-            else{photo.setImageBitmap(image);photo.setTag(image);}
+            else{
+                float ratio=image.getHeight()/(float)image.getWidth();
+                Float old=aspect.put(item,ratio);
+                photo.setImageBitmap(image);photo.setTag(image);
+                if(old==null||old!=ratio)((View)photo.getParent()).requestLayout();
+            }
         }
     }
 
@@ -440,7 +490,8 @@ final class AudiobookShelf {
         if (badge.getChildCount() != 0 && java.util.Objects.equals(badge.getTag(), percent)) return;
         badge.setTag(percent);
         badge.removeAllViews();
-        badge.addView(DesignHome.percentage(ui, colors, percent, "已听"));
+        if(percent!=null && percent>0)badge.addView(DesignHome.percentage(ui, colors, percent, "已听"));
+        else badge.addView(ui.text("未收听",11,colors.muted(),false));
     }
 
     private void syncArtwork() {
@@ -452,10 +503,9 @@ final class AudiobookShelf {
         if (poster.getTag() != image) {
             poster.setTag(image);
             poster.setImageBitmap(image);
-            boolean wide = TabletLayout.wide(ui);
-            headlineCopy.setPadding(ui.dp(wide ? 38 : 20), 0,
-                    ui.dp(image == null ? 20 : wide ? 184 : 130), 0);
-            ((View) poster.getParent()).setBackground(ui.rounded(0xff301f18, 24));
+            headlineCopy.setPadding(ui.dp(18), 0,
+                    ui.dp(image == null ? 20 : 130), 0);
+            ((View) poster.getParent()).setBackground(ui.rounded(0xff102036, 24));
             ((FrameLayout) poster.getParent()).getChildAt(0).setVisibility(image == null ? View.VISIBLE : View.INVISIBLE);
         }
         int index = 0;

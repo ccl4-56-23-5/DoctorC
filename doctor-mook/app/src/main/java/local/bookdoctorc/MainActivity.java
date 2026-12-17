@@ -1832,7 +1832,7 @@ public final class MainActivity extends Activity {
         shell.setPadding(ui.dp(18),ui.dp(5),ui.dp(18),ui.dp(12));
         LinearLayout header=ui.row();
         boolean musicPlayer = background instanceof MusicPlayerBackdrop;
-        boolean photo = audio != null && !audio.equals(MusicPage.colors(ui));
+
         if (musicPlayer) {
             android.widget.ImageButton back = MusicPage.iconButton(ui, audio.ink());
             back.setImageResource(R.drawable.player_back_glyph);
@@ -1846,12 +1846,11 @@ public final class MainActivity extends Activity {
             header.addView(new View(this), new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
         } else {
             TextView back = ui.back(this::panelBack);
-            if (photo) AudiobookPage.onPhoto(back, ui, AudiobookPage.PHOTO_ACCENT);
-            else if (audio != null) back.setTextColor(audio.accent());
+            if (audio != null) back.setTextColor(audio.accent());
             header.addView(back);
             if(!title.isEmpty()){
-                TextView name=ui.text(title,19,audio == null ? ui.ink : photo ? AudiobookPage.PHOTO_INK : audio.ink(),true);
-                if (photo) AudiobookPage.onPhoto(name, ui, AudiobookPage.PHOTO_INK);
+                TextView name=ui.text(title,19,audio == null ? ui.ink : audio.ink(),true);
+
                 name.setSingleLine(true);
                 name.setEllipsize(TextUtils.TruncateAt.END);
                 name.setGravity(Gravity.CENTER_VERTICAL);
@@ -1864,7 +1863,7 @@ public final class MainActivity extends Activity {
         shell.addView(header);
         if (!musicPlayer) {
             View divider = ui.divider();
-            if (audio != null) divider.setBackgroundColor(photo ? 0x7cbbc9ee : audio.border());
+            if (audio != null) divider.setBackgroundColor(audio.border());
             shell.addView(divider);
             ui.spacer(shell,10);
         }

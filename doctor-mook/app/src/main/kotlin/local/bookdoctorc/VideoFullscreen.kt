@@ -43,7 +43,7 @@ internal object FullscreenMotion {
 
 internal object VideoTaps {
     @JvmStatic
-    fun bind(view: View, playback: ClmPlayback) {
+    @JvmOverloads fun bind(view: View, playback: ClmPlayback, swipe: VideoSwipe?=null) {
         val detector = GestureDetector(view.context, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent) = true
             override fun onDoubleTap(e: MotionEvent): Boolean {
@@ -56,7 +56,17 @@ internal object VideoTaps {
             }
         })
         detector.setIsLongpressEnabled(false)
-        view.setOnTouchListener { _, event -> detector.onTouchEvent(event) }
+        view.setOnTouchListener { _, event ->
+            if(swipe?.handle(view,event)==true){
+                if(event.actionMasked==MotionEvent.ACTION_MOVE){
+                    val cancel=MotionEvent.obtain(event)
+                    cancel.action=MotionEvent.ACTION_CANCEL
+                    detector.onTouchEvent(cancel)
+                    cancel.recycle()
+                }
+                true
+            } else detector.onTouchEvent(event)
+        }
     }
 }
 
@@ -127,7 +137,7 @@ internal class VideoFullscreen(
         val button = ImageButton(context)
         button.contentDescription = label
         button.setImageDrawable(glyph(symbol))
-        button.background = ui.rounded(0x99101620.toInt(), 24)
+        button.background = null
         button.setPadding(0, 0, 0, 0)
         button.scaleType = android.widget.ImageView.ScaleType.CENTER
         button.setOnClickListener { action(); if (!closing) reveal(true) }
@@ -151,10 +161,18 @@ internal class VideoFullscreen(
         icon(Symbol.COLLAPSE, "退出全屏") { dismiss() }
         rate.gravity = Gravity.CENTER
         rate.setSingleLine()
-        rate.background = ui.rounded(0x99101620.toInt(), 24)
+        rate.contentDescription = "播放倍速"
         rate.setOnClickListener {
-            val speed = listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f).firstOrNull { it > playback.speed } ?: .5f
-            playback.updateSettings(speed, playback.intro, playback.outro)
+            val popup=android.widget.PopupMenu(context,rate)
+            val speeds=listOf(.5f,.75f,1f,1.25f,1.5f,1.75f,2f)
+            speeds.forEachIndexed { i,speed ->
+                popup.menu.add(0,i,i,(if(speed==playback.speed) "✓  " else "")+"${speed}×")
+            }
+            popup.setOnMenuItemClickListener {
+                playback.updateSettings(speeds[it.itemId],playback.intro,playback.outro)
+                true
+            }
+            popup.show()
             reveal(true)
         }
         Transitions.attachPress(rate, .94f)
@@ -166,29 +184,47 @@ internal class VideoFullscreen(
         stage.addView(video, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
         stage.addView(comments, FrameLayout.LayoutParams(-1,-1,Gravity.CENTER))
         stage.setOnClickListener { reveal(!shown) }
-        VideoTaps.bind(stage, playback)
-        controls.setPadding(ui.dp(22f), ui.dp(18f), ui.dp(22f), ui.dp(20f))
-        clock.background = ui.rounded(0x99101620.toInt(), 16)
-        clock.setPadding(ui.dp(12f), ui.dp(6f), ui.dp(12f), ui.dp(6f))
+        controls.background=android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(0x99000000.toInt(),0,0,0,0))
+        (controls.getChildAt(0).layoutParams as FrameLayout.LayoutParams).apply {
+            marginStart=ui.dp(18f); topMargin=ui.dp(10f)
+        }
+        clock.setPadding(ui.dp(6f),0,0,0)
         val timeline = ui.row()
         timeline.gravity = Gravity.CENTER_VERTICAL
         timeline.addView(clock, LinearLayout.LayoutParams(-2, -2))
         timeline.addView(slider, LinearLayout.LayoutParams(0, ui.dp(48f), 1f))
-        slider.progressTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+        slider.progressTintList = android.content.res.ColorStateList.valueOf(0xffff9968.toInt())
         slider.thumbTintList = slider.progressTintList
         slider.progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x66ffffff)
         val actions = ui.row()
         actions.gravity = Gravity.CENTER_VERTICAL
         actions.addView(buttons, LinearLayout.LayoutParams(0, -2, 1f))
-        actions.addView(DanmakuOptions.button(activity,ui),LinearLayout.LayoutParams(ui.dp(68f),ui.dp(48f)).apply { marginEnd=ui.dp(10f) })
-        actions.addView(rate, LinearLayout.LayoutParams(ui.dp(74f), ui.dp(48f)))
+        actions.addView(DanmakuOptions.button(activity,ui).apply { setTextColor(Color.WHITE) },LinearLayout.LayoutParams(ui.dp(68f),ui.dp(48f)).apply { marginEnd=ui.dp(10f) })
+        actions.addView(rate, LinearLayout.LayoutParams(ui.dp(94f), ui.dp(48f)))
         val bottom = ui.column()
+        bottom.background=android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(0,0x84000000.toInt(),0xdb000000.toInt()))
+        bottom.setPadding(ui.dp(18f),ui.dp(17f),ui.dp(18f),ui.dp(12f))
+        bottom.setOnClickListener { reveal(true) }
         bottom.addView(timeline, LinearLayout.LayoutParams(-1, -2))
         bottom.addView(actions, LinearLayout.LayoutParams(-1, -2))
         controls.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         controlLayer.alpha = 0f
         controlLayer.addView(controls, FrameLayout.LayoutParams(-1, -1))
         stage.addView(controlLayer, FrameLayout.LayoutParams(-1, -1))
+        val hint=ui.text("",16,Color.WHITE,true).apply {
+            gravity=Gravity.CENTER
+            setPadding(ui.dp(20f),ui.dp(12f),ui.dp(20f),ui.dp(12f))
+            background=ui.rounded(0xcc172636.toInt(),20)
+            visibility=View.GONE
+        }
+        controlLayer.addView(hint,FrameLayout.LayoutParams(-2,-2,Gravity.CENTER))
+        VideoTaps.bind(stage,playback,VideoSwipe(activity,window!!,playback,hint){
+            !trackingBack && !edgeDrag && fraction>=.99f && !closing && !dragging
+        })
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             fit()
             if (returnPending && (root.width > root.height) == startedWide) {
@@ -563,7 +599,7 @@ internal class VideoFullscreen(
             play.setImageDrawable(glyph(if (showingPause) Symbol.PAUSE else Symbol.PLAY))
             play.contentDescription = if (showingPause) "暂停" else "播放"
         }
-        rate.text = context.getString(R.string.video_speed, java.text.NumberFormat.getNumberInstance().format(playback.speed))
+        rate.text = context.getString(R.string.podcast_speed, java.text.NumberFormat.getNumberInstance().format(playback.speed))
         slider.isEnabled = playback.canSeek
         if (!dragging) {
             slider.progress = (playback.position * 1000 / playback.duration.coerceAtLeast(1)).toInt()

@@ -1,4 +1,9 @@
 <resources>
     <string name="video_time">%1$s / %2$s</string>
     <string name="video_speed">%1$s×</string>
+    <string name="podcast_today">今日已收听 %1$d 分钟</string>
+    <string name="podcast_stats">%1$d 档节目 · %2$d 集</string>
+    <string name="comment_value">%1$d%2$s</string>
+    <string name="comment_status">%1$s\n屏蔽等级越高，仅保留权重更高的弹幕。</string>
+    <string name="podcast_speed">倍速 %1$s×</string>
 </resources>

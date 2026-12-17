@@ -29,10 +29,10 @@ final class DesignHome {
             0xff576d67, 0xffdfe7e1, 0xffd9eee5, 0xff12634f);
     private static final Palette NIGHT = new Palette(0xff0e1818, 0xff142120, 0xff1c2b2a, 0xffecf4ed,
             0xffadc1bb, 0xff314340, 0xff234b43, 0xff92e0c2);
-    private static final Palette RADIO = new Palette(0xfff6f2ef, 0xfffcf9f5, 0xfffffdf9, 0xff352825,
-            0xff75645f, 0xffe6dad2, 0xfff2dfd3, 0xff90472d);
-    private static final Palette RADIO_NIGHT = new Palette(0xff1e1919, 0xff271f1c, 0xff302623, 0xfffff3e9,
-            0xffcdbab0, 0xff473933, 0xff553729, 0xffffb693);
+    private static final Palette RADIO = new Palette(0xfffaf9f5,0xfffaf9f5,0xfffffefa,0xff19232a,
+            0xff63696b,0xffe2e2dd,0xffeeede7,0xffb8431e);
+    private static final Palette RADIO_NIGHT = new Palette(0xff151b22,0xff151b22,0xff1c242e,0xfff6f2e9,
+            0xffadb3bb,0xff354150,0xff293039,0xffff976b);
     private static final Palette PROFILE_DAY = new Palette(0xfff4f2f6, 0xfffbf9fc, 0xfffffdff, 0xff332d3d,
             0xff6b6276, 0xffe5dfea, 0xffe8e1ef, 0xff67527d);
     private static final Palette PROFILE_NIGHT = new Palette(0xff1b1821, 0xff231e2a, 0xff2c2634, 0xfff4eff9,
@@ -75,6 +75,20 @@ final class DesignHome {
                        String title, boolean serif, String search, View.OnClickListener action) {
         LinearLayout row = ui.row();
         LinearLayout names = heading(ui, colors, serif ? "LIBRARY" : title.equals("音乐") ? "MUSIC" : "PODCASTS", title);
+        if ("播客".equals(title)) {
+            names.removeAllViews();
+            LinearLayout brand=ui.row();
+            brand.setGravity(Gravity.CENTER_VERTICAL);
+            brand.addView(ui.text(title,31,colors.ink(),true));
+            for(int h:new int[]{7,16,24,13,6}){
+                View stroke=new View(activity);
+                stroke.setBackground(ui.rounded(colors.accent(),2));
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(ui.dp(3),ui.dp(h));
+                lp.leftMargin=ui.dp(brand.getChildCount()==1?10:3);
+                brand.addView(stroke,lp);
+            }
+            names.addView(brand);
+        }
         row.addView(names, new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
         ImageView searchButton = iconAction(activity, ui, colors, R.drawable.mook_search, search, action);
         LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(ui.dp(46), ui.dp(46));

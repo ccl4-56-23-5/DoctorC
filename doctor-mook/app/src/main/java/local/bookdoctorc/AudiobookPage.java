@@ -15,8 +15,6 @@ import java.util.List;
 import java.util.Locale;
 
 final class AudiobookPage {
-    static final int PHOTO_INK = 0xfff7f8ff, PHOTO_MUTED = 0xffe1e8fb, PHOTO_ACCENT = 0xffd2dfff;
-
     record Colors(int paper, int card, int ink, int muted, int accent, int border, int control) {
         static Colors forMode(boolean dark) {
             return DesignHome.audio(DesignHome.podcast(dark));
@@ -68,8 +66,7 @@ final class AudiobookPage {
         view = ui.column();
         background = new View(activity);
         colors = Colors.forMode(ui.dark);
-        background.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                ui.dark ? new int[]{0xff25384b,0xff121e2c,0xff0b111c}:new int[]{0xff506b83,0xff30485e,0xff1b2b40}));
+        background.setBackgroundColor(colors.paper());
         var screen = activity.getResources().getConfiguration();
         boolean landscape = screen.screenWidthDp >= 600 && screen.screenWidthDp > screen.screenHeightDp;
         LinearLayout console = landscape ? ui.row() : ui.column();
@@ -129,18 +126,19 @@ final class AudiobookPage {
         console.addView(controls, controlsSize);
         LinearLayout metadata = ui.column();
         metadata.setPadding(ui.dp(12), ui.dp(18), ui.dp(12), ui.dp(6));
-        TextView eyebrow=ui.text("播 客    /    正在播放",11,PHOTO_ACCENT,true);
+        TextView eyebrow=ui.text("播客   /   正在播放",11,colors.accent(),true);
         eyebrow.setLetterSpacing(.12f);
-        metadata.addView(eyebrow);
+        eyebrow.setGravity(Gravity.CENTER);
+        metadata.addView(eyebrow,new LinearLayout.LayoutParams(-1,-2));
         ui.spacer(metadata,6);
         controls.addView(metadata);
-        album = metadataText(24, PHOTO_INK, true);
+        album = metadataText(24, colors.ink(), true);
         album.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         album.setLetterSpacing(-.018f);
         if (Build.VERSION.SDK_INT >= 28) album.setAccessibilityHeading(true);
         view.setTag(R.id.motion_heading, album);
         metadata.addView(album);
-        track = metadataText(15, PHOTO_MUTED, false);
+        track = metadataText(15, colors.muted(), false);
         track.setPadding(0, ui.dp(6), 0, 0);
         metadata.addView(track);
         ui.spacer(metadata, 4);
@@ -149,9 +147,9 @@ final class AudiobookPage {
         seek.setContentDescription("播放进度");
         seek.setMax(1000);
         seek.setPaddingRelative(ui.dp(10), 0, ui.dp(10), 0);
-        seek.setThumbTintList(ColorStateList.valueOf(PHOTO_ACCENT));
-        seek.setProgressTintList(ColorStateList.valueOf(PHOTO_ACCENT));
-        seek.setProgressBackgroundTintList(ColorStateList.valueOf(0x86abb8d8));
+        seek.setThumbTintList(ColorStateList.valueOf(colors.accent()));
+        seek.setProgressTintList(ColorStateList.valueOf(colors.accent()));
+        seek.setProgressBackgroundTintList(ColorStateList.valueOf(colors.border()));
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar control, int value, boolean fromUser) {
                 if (!fromUser) return;
@@ -180,7 +178,6 @@ final class AudiobookPage {
         transport.setGravity(Gravity.CENTER);
         transport.setClipChildren(false);
         transport.setPadding(ui.dp(8), ui.dp(5), ui.dp(8), ui.dp(5));
-        transport.setBackground(LiquidGlass.group(transport, background, ui.dark, () -> settled));
         previous = transportButton("上一集", Symbol.PREVIOUS, false, playback::previous);
         play = transportButton("播放", Symbol.PLAY, true, playback::toggle);
         next = transportButton("下一集", Symbol.NEXT, false, playback::next);
@@ -194,7 +191,7 @@ final class AudiobookPage {
         ui.spacer(controls, 12);
         tools = ui.row();
         tools.setPadding(ui.dp(5), ui.dp(3), ui.dp(5), ui.dp(3));
-        tools.setBackground(LiquidGlass.group(tools, background, ui.dark, () -> settled));
+        tools.setBackground(ui.rounded(colors.control(),24));
         chapters = utility("章节目录", Symbol.LIST, activity::showAudioChapters);
         tools.addView(chapters, new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
         View split = new View(activity);
@@ -326,7 +323,7 @@ final class AudiobookPage {
     }
 
     private TextView timeLabel() {
-        TextView label = ui.text("", 12, PHOTO_MUTED, false);
+        TextView label = ui.text("", 12, colors.muted(), false);
         label.setTypeface(Typeface.MONOSPACE);
         label.setSingleLine(true);
         return label;
@@ -334,6 +331,7 @@ final class AudiobookPage {
 
     private TextView metadataText(int size, int color, boolean strong) {
         TextView label = ui.text("", size, color, strong);
+        label.setGravity(Gravity.CENTER);
         label.setMaxLines(2);
         label.setEllipsize(TextUtils.TruncateAt.END);
         return label;
@@ -345,7 +343,7 @@ final class AudiobookPage {
         return background;
     }
 
-    private int primaryInk() { return ui.dark ? 0xff19264d : 0xfff2f5ff; }
+    private int primaryInk() { return ui.dark ? 0xff19232a : Color.WHITE; }
 
     private ImageButton transportButton(String label, Symbol symbol, boolean primary, Runnable click) {
         ImageButton action = new ImageButton(ui.context);
@@ -356,15 +354,7 @@ final class AudiobookPage {
         action.setOnClickListener(v -> click.run());
         action.setElevation(ui.dp(primary ? 3 : 1));
         if (primary) {
-            GradientDrawable ring = gradient(GradientDrawable.Orientation.TL_BR,
-                    ui.dark ? 0xffeef3ff : 0xffbdcafa, ui.dark ? 0xff6375a7 : 0xff324580, 40);
-            GradientDrawable cap = gradient(GradientDrawable.Orientation.TOP_BOTTOM,
-                    ui.dark ? 0xffd2dcff : 0xff6479bc, ui.dark ? 0xff90a5e2 : 0xff344783, 40);
-            android.graphics.drawable.LayerDrawable dial = new android.graphics.drawable.LayerDrawable(
-                    new Drawable[]{ring, cap});
-            int inset = ui.dp(2);
-            dial.setLayerInset(1, inset, inset, inset, inset);
-            action.setBackground(press(ui, dial, 40));
+            action.setBackground(press(ui,ui.rounded(colors.accent(),40),40));
         } else {
             action.setBackground(press(ui, ui.rounded(Color.TRANSPARENT, 32), 32));
         }
@@ -402,13 +392,8 @@ final class AudiobookPage {
         return background;
     }
 
-    static void onPhoto(TextView label, ShelfUi ui, int color) {
-        label.setTextColor(color);
-        label.setShadowLayer(ui.dp(3), 0, ui.dp(1), 0xf009121f);
-    }
-
     private static RippleDrawable press(ShelfUi ui, Drawable background, int radius) {
-        return new RippleDrawable(ColorStateList.valueOf(ui.dark ? 0x40cad4fa : 0x2d415697),
+        return new RippleDrawable(ColorStateList.valueOf(ui.dark ? 0x40ffc399 : 0x2dc34a24),
                 background, ui.rounded(Color.WHITE, radius));
     }
 
