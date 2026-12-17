@@ -2,7 +2,7 @@ MookDoctorC 1.1.9+47与[CLM Studio 0.2.2+6](clm-studio/README.md)支持多视频
 
 # MookDoctorC
 
-MookDoctorC是Android TXT／EPUB阅读器、CLM 2播客和音乐播放器，通过FileDoctorC迁移本地资料。包名为`local.bookdoctorc`，当前版本为1.2.4+55，版本码为55，支持Android 8.0（API 26）及以上。
+MookDoctorC是Android TXT／EPUB阅读器、CLM 2播客和音乐播放器，通过FileDoctorC迁移本地资料。包名为`local.bookdoctorc`，当前版本为1.2.5+56，版本码为56，支持Android 8.0（API 26）及以上。
 
 [维护文档](维护文档.md) · [设定记录](设定记录.md) · [FileDoctorC 迁移接口](FileDoctorC迁移接口.md)
 
@@ -117,3 +117,6 @@ CLM 2 容器与播放代码来自用户私有 CLM Suite Android 0.2.2。AndroidX
 
 ## 1.2.4+55
 右上角放大镜保留，搜索面板从下方升起。记录页用三个图标直接选择启用的模块，内容在原位切换。视频从所选海报展开，弹幕使用无描边文字。定位按钮随所在模块配色。
+
+## 1.2.5+56
+首次从海报墙打开视频时，保留点选的海报直到视频首帧就绪。低速存储和缓存里只有小图时同样适用。

@@ -123,6 +123,7 @@ final class AudiobookPage {
         screenFrame.addView(new DanmakuLayer(activity,playback),1,
                 new FrameLayout.LayoutParams(ShelfUi.MATCH,ShelfUi.MATCH,Gravity.CENTER));
         waitingCover = new android.widget.ImageView(activity);
+        waitingCover.setBackgroundColor(colors.control());
         waitingCover.setVisibility(View.INVISIBLE);
         waitingCover.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
         waitingCover.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -227,6 +228,9 @@ final class AudiobookPage {
             @Override public void onViewDetachedFromWindow(View view) {
                 view.removeCallbacks(warmFullscreen);
                 warmed=null;
+                waitingCover.animate().cancel();
+                clearPoster();
+                waitingShown=false;
                 playback.removeObserver(observer);
                 if (isFullscreen()) fullscreen.closeImmediately();
                 playback.detachVideo(video);
@@ -245,6 +249,8 @@ final class AudiobookPage {
         revealingSelection = selection != null;
         selectionPreview = selection == null ? null : playback.getCatalog().preview(selection);
         this.entranceCover = entranceCover;
+        if (selection!=null && this.entranceCover==null)
+            this.entranceCover=playback.getCatalog().smallPreview(selection).getCover();
         if (selection != null) deck.prepareSelection();
         refresh();
     }
@@ -265,11 +271,43 @@ final class AudiobookPage {
         refresh();
     }
 
+    private void updatePoster(Bitmap preview,String openingTitle,boolean ready,boolean audioOnly) {
+        boolean waiting=!isFullscreen() && !audioOnly && playback.getError()==null &&
+                (openingTitle!=null || (ready && ratio>0 && !playback.getVideoFrameReady()));
+        if(waiting) {
+            if(preview==null && ready)preview=playback.getCover();
+            if(preview!=waitingBitmap){
+                waitingBitmap=preview;
+                waitingCover.setImageBitmap(preview);
+            }
+            if(!waitingShown){
+                waitingCover.animate().cancel();
+                waitingCover.setAlpha(1f); // Use View alpha, not ImageView.setAlpha(int) in 0..255.
+                waitingCover.setVisibility(View.VISIBLE);
+            }
+        } else if(waitingShown) {
+            waitingCover.animate().cancel();
+            if(audioOnly || !ready || isFullscreen())clearPoster();
+            else waitingCover.animate().alpha(0).setDuration(125).setInterpolator(Transitions.EASE)
+                    .withEndAction(this::clearPoster).start();
+        }
+        waitingShown=waiting;
+    }
+
+    private void clearPoster(){
+        waitingCover.setVisibility(View.INVISIBLE);
+        waitingCover.setImageDrawable(null);
+        waitingBitmap=null;
+    }
+
     private void refresh() {
         String openingTitle = revealingSelection ? selectionPreview.getTitle() : playback.getOpeningTitle();
+        // Archive metadata and the first frame arrive on separate clocks. Keep the
+        // bitmap through that gap; the ImageView owns it until the fade completes.
         if (openingTitle == null) {
             selectionPreview = null;
-            entranceCover = null;
+            if(playback.getAudioOnly() || playback.getVideoFrameReady() || playback.getError()!=null)
+                entranceCover = null;
         }
         String title = playback.getAlbumTitle();
         boolean ready = openingTitle == null && title != null;
@@ -297,22 +335,7 @@ final class AudiobookPage {
             screenFrame.setClipToOutline(!audioOnly);
             screenFrame.setBackgroundColor(audioOnly ? Color.TRANSPARENT : Color.BLACK);
         }
-        if(preview==null && ready)preview=playback.getCover();
-        if(preview!=waitingBitmap) {
-            waitingBitmap=preview;
-            waitingCover.setImageBitmap(preview);
-        }
-        boolean waiting=!isFullscreen() && !audioOnly && preview!=null && (!ready || !playback.getVideoFrameReady());
-        if(waiting && !waitingShown) {
-            waitingCover.animate().cancel();
-            waitingCover.setAlpha(1f);
-            waitingCover.setVisibility(View.VISIBLE);
-        } else if(!waiting && waitingShown){
-            if(audioOnly || preview==null)waitingCover.setVisibility(View.INVISIBLE);
-            else waitingCover.animate().alpha(0).setDuration(125).setInterpolator(Transitions.EASE)
-                    .withEndAction(()->waitingCover.setVisibility(View.INVISIBLE)).start();
-        }
-        waitingShown=waiting;
+        updatePoster(preview,openingTitle,ready,audioOnly);
         expand.setVisibility(ready && ratio > 0 ? View.VISIBLE : View.GONE);
         video.setAlpha(ready && ratio > 0 ? 1f : 0f);
         video.setKeepScreenOn(ratio > 0 && playback.getPlaying());

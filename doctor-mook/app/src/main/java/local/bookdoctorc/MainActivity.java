@@ -1162,7 +1162,12 @@ public final class MainActivity extends Activity {
         AudiobookPage player = preparedAudioPage();
         if (player.view.getParent() instanceof ViewGroup oldContent) oldContent.removeView(player.view);
         if (player.background.getParent() instanceof ViewGroup oldBackground) oldBackground.removeView(player.background);
-        player.prepare(selection, anchor instanceof VinylFace vinyl ? vinyl.cover() : null);
+        // The wall may only have a thumbnail. Carry that exact bitmap through decoder startup.
+        Bitmap poster=anchor instanceof VinylFace vinyl ? vinyl.cover() : null;
+        if(anchor!=null && anchor.getTag(R.id.motion_art) instanceof ImageView art &&
+                art.getDrawable() instanceof android.graphics.drawable.BitmapDrawable image)
+            poster=image.getBitmap();
+        player.prepare(selection,poster);
         // Load during the panel transition so video can go straight to its first frame.
         player.playSelection(selection);
         lastPlayerBarColor = usesAudioPalette() ? audioPaper() : ui.paper;

@@ -179,6 +179,7 @@ internal class ClmPlayerController(private val context: Context) {
         val media = player
         audioOnly = false
         videoRatio = 0f
+        frameReady = false
         player = null; prepared = false; chain = null
         media?.release()
         onPlayState?.invoke(false)
