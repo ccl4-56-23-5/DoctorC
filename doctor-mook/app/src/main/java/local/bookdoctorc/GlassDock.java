@@ -176,6 +176,14 @@ final class GlassDock extends LinearLayout {
 
     float position() { return selection; }
 
+    void preview(int target, float progress) {
+        if (dragging) return;
+        if (slide != null && slide.isRunning()) slide.cancel();
+        selection = MotionGeometry.mix(indexOf(active), indexOf(target), progress);
+        colorLabels();
+        backdropChanged();
+    }
+
     void followPage(float start, float progress) {
         if (!dragging) {
             selection = MotionGeometry.mix(start, Math.max(0, indexOf(active)), progress);

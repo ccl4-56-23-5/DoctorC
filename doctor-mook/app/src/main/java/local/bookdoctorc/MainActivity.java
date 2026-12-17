@@ -49,7 +49,7 @@ public final class MainActivity extends Activity {
     private final Runnable warmReader = this::warmReaderView;
     private void warmReaderView() {
         if (!isDestroyed() && !isFinishing() && !readerEngineStarted && pageIndex == ModuleTabs.BOOKS
-                && readerFlight == null && tabMotion == null && panels.isEmpty() && library.bookCount() > 0) {
+                && readerFlight == null && !tabsMoving() && panels.isEmpty() && library.bookCount() > 0) {
             preparedWeb = new android.webkit.WebView(this);
             readerEngineStarted = true;
         }
@@ -73,15 +73,15 @@ public final class MainActivity extends Activity {
     private ShelfUi ui;
     private Bitmap coverAtlas;
     private FrameLayout root, base, overlay;
-    private FrameLayout stage;
+    private ModuleStage stage;
     private View shade, tray;
     private ImageView boxBlur;
     private GlassDock dock;
     private MorphSurface boxMorph;
     private ReaderFlight readerFlight;
     private MotionProgress tabMotion;
-    private int direction;
-    private boolean newTab;
+    private int[] dragOrder;
+    private int previewTab;
     private final Map<Integer, FrameLayout> mountedTabs = new HashMap<>();
     private int pageIndex;
     private android.window.OnBackInvokedCallback backCallback;
@@ -145,13 +145,17 @@ public final class MainActivity extends Activity {
             }
             return insets;
         });
-        stage = new FrameLayout(this) {
+        stage = new ModuleStage(this) {
             @Override public void onDescendantInvalidated(View child, View target) {
                 super.onDescendantInvalidated(child, target);
                 if (dock != null) dock.backdropChanged();
             }
-            @Override public boolean onInterceptTouchEvent(MotionEvent event) {
-                return tabMotion != null || super.onInterceptTouchEvent(event);
+            @Override boolean moving() { return tabMotion != null; }
+            @Override boolean canSwipe() { return canSwipeTabs(); }
+            @Override float beginDrag() { return beginTabDrag(); }
+            @Override void drag(float offset) { dragTabs(offset); }
+            @Override void settle(boolean commit, float velocity) {
+                settleTabs(commit ? previewTab : pageIndex, velocity, true);
             }
         };
         root.addView(stage, full());
@@ -249,60 +253,57 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 29) getWindow().setNavigationBarContrastEnforced(!audio && bookNavigationContrast);
     }
 
-    private void renderBase() { renderBase(false); }
+    private boolean tabsMoving() { return tabMotion != null || stage.dragging(); }
 
-    private void renderBase(boolean slide) {
-        int scroll = shelfScroll == null ? 0 : shelfScroll.getScrollY();
+    private void renderBase() {
+        stage.reset();
         removeOverlay();
-        if (!slide) {
-            if (tabMotion != null) tabMotion.stop();
-            tabMotion = null;
-            mountedTabs.clear();
-            stage.removeAllViews();
-        }
-        if (slide && mountedTabs.containsKey(pageIndex)) {
-            base = mountedTabs.get(pageIndex);
-            bindBasePage(true, usesAudioPalette());
-            return;
-        }
-        boolean audioColors = usesAudioPalette();
-        FrameLayout retained = pageIndex == ModuleTabs.PODCAST ? audioShelfPage
-                : pageIndex == ModuleTabs.MUSIC ? musicShelfPage : pageIndex == ModuleTabs.HISTORY ? historyPage
-                : pageIndex == 0 && slide && !shelfNeedsRefresh ? bookShelfPage : null;
-        if (retained != null) {
-            base = retained;
-            base.setTranslationX(0);
-            base.setTranslationY(0);
-            base.setClipBounds(null);
-            base.setClipToOutline(false);
-            base.setAlpha(1);
-            base.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
-            if (!slide && base.getTag() instanceof HistoryPage history) history.refresh();
-            stage.addView(base, full());
-        } else {
-            createBasePage(scroll);
-        }
-        mountedTabs.put(pageIndex, base);
-        bindBasePage(slide, audioColors);
+        if (tabMotion != null) tabMotion.stop();
+        tabMotion = null;
+        mountedTabs.clear();
+        stage.removeAllViews();
+        base = mountPage(pageIndex, false);
+        bindBasePage(false, usesAudioPalette());
+        scheduleReaderWarmup();
     }
 
-    private void createBasePage(int scroll) {
-        base = new FrameLayout(this);
-        boolean home = pageIndex == ModuleTabs.BOOKS || pageIndex == ModuleTabs.PODCAST;
-        base.setBackground(pageIndex == ModuleTabs.MUSIC ? MusicPage.wall(ui)
-                : pageIndex == ModuleTabs.PODCAST ? DesignHome.podcast(ui.dark).wall() : ui.wall());
-        stage.addView(base, full());
+    private FrameLayout mountPage(int index, boolean slide) {
+        FrameLayout existing = mountedTabs.get(index);
+        if (existing != null) return existing;
+        int scroll = shelfScroll == null ? 0 : shelfScroll.getScrollY();
+        FrameLayout retained = index == ModuleTabs.PODCAST ? audioShelfPage
+                : index == ModuleTabs.MUSIC ? musicShelfPage : index == ModuleTabs.HISTORY ? historyPage
+                : index == 0 && slide && !shelfNeedsRefresh ? bookShelfPage : null;
+        FrameLayout surface = retained != null ? retained : new FrameLayout(this);
+        surface.setTranslationX(0);
+        surface.setTranslationY(0);
+        surface.setClipBounds(null);
+        surface.setClipToOutline(false);
+        surface.setAlpha(1);
+        surface.setImportantForAccessibility(index == pageIndex ? View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                : View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        stage.addView(surface, full());
+        if (retained == null) createBasePage(surface, index, scroll);
+        else if (!slide && surface.getTag() instanceof HistoryPage history) history.refresh();
+        mountedTabs.put(index, surface);
+        return surface;
+    }
+
+    private void createBasePage(FrameLayout surface, int index, int scroll) {
+        boolean home = index == ModuleTabs.BOOKS || index == ModuleTabs.PODCAST;
+        surface.setBackground(index == ModuleTabs.MUSIC ? MusicPage.wall(ui)
+                : index == ModuleTabs.PODCAST ? DesignHome.podcast(ui.dark).wall() : ui.wall());
         LinearLayout page = ui.column();
-        base.addView(page, full());
-        int widthLimit = ui.dp(pageIndex==ModuleTabs.PODCAST || TabletLayout.wide(ui) ? 1200 : 720);
+        surface.addView(page, full());
+        int widthLimit = ui.dp(index==ModuleTabs.PODCAST || TabletLayout.wide(ui) ? 1200 : 720);
         TrackViewport scroller = pageViewport(widthLimit);
         scroller.setVerticalScrollBarEnabled(false);
         scroller.setClipToPadding(false);
         scroller.setPadding(0, 0, 0, ui.dp(136));
-        ShelfBackdrop backdrop = !home ? null : new ShelfBackdrop(base, () ->
-                tabMotion == null && overlay == null && readerFlight == null && panels.isEmpty());
-        if (pageIndex == 0) shelfBackdrop = backdrop;
-        if (pageIndex == 1) cdBackdrop = backdrop;
+        ShelfBackdrop backdrop = !home ? null : new ShelfBackdrop(surface, () ->
+                !tabsMoving() && overlay == null && readerFlight == null && panels.isEmpty());
+        if (index == 0) shelfBackdrop = backdrop;
+        if (index == 1) cdBackdrop = backdrop;
         scroller.setOnScrollChangeListener((v, x, y, oldX, oldY) -> {
             if (dock != null) dock.backdropChanged();
             if(y!=oldY && nowPlayingMini!=null && page.getParent()==base){
@@ -317,16 +318,16 @@ public final class MainActivity extends Activity {
         int inset = TabletLayout.wide(ui) ? 38 : 19;
         content.setPadding(ui.dp(inset), ui.dp(14), ui.dp(inset), ui.dp(18));
         scroller.addView(content, new ScrollView.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP, Gravity.CENTER_HORIZONTAL));
-        if (pageIndex == ModuleTabs.PROFILE) {
+        if (index == ModuleTabs.PROFILE) {
             var palette = DesignHome.profile(ui.dark);
-            base.setBackground(palette.wall());
+            surface.setBackground(palette.wall());
             new LibraryPages(this, new ShelfUi(this, ui.dark, ui.illustrations, palette), library).settings(content);
-            new TrackLocator(ui,music,base,scroller,content,GlassDock.stripBottomPx(ui),null);
-        } else if (pageIndex == ModuleTabs.MUSIC) {
-            base.setTag(new MusicPage(this, ui, content, scroller, music, base));
-            musicShelfPage = base;
-        } else if (pageIndex == ModuleTabs.HISTORY) {
-            FrameLayout recordsPage = base;
+            new TrackLocator(ui,music,surface,scroller,content,GlassDock.stripBottomPx(ui),null);
+        } else if (index == ModuleTabs.MUSIC) {
+            surface.setTag(new MusicPage(this, ui, content, scroller, music, surface));
+            musicShelfPage = surface;
+        } else if (index == ModuleTabs.HISTORY) {
+            FrameLayout recordsPage = surface;
             historyPage = recordsPage;
             HistoryPage history = new HistoryPage(library, ui, content, recordModule, playback, music, moduleTabs, this,
                     module -> {
@@ -342,14 +343,14 @@ public final class MainActivity extends Activity {
                     }, (source, face) -> openAudioItem(source, face, face.getWidth() * .475f));
             recordsPage.setTag(history);
             history.bindLocator(recordsPage, scroller, GlassDock.stripBottomPx(ui));
-        } else if (pageIndex == 1) {
-            base.setTag(new AudiobookShelf(this, ui, content, playback));
-            ((AudiobookShelf)base.getTag()).bindLocator(base,scroller);
-            audioShelfPage = base;
+        } else if (index == 1) {
+            surface.setTag(new AudiobookShelf(this, ui, content, playback));
+            ((AudiobookShelf)surface.getTag()).bindLocator(surface,scroller);
+            audioShelfPage = surface;
         } else {
             shelfScroll = scroller;
             renderShelf(content);
-            bookShelfPage = base;
+            bookShelfPage = surface;
             if (scroll > 0) scroller.post(() -> scroller.scrollTo(0, scroll));
         }
     }
@@ -375,13 +376,55 @@ public final class MainActivity extends Activity {
         syncNowPlaying();
         applyPagePalette(audioColors);
         updateLayerAccessibility();
-        if (!slide) { scheduleReaderWarmup(); return; }
         for (View page : mountedTabs.values()) {
             page.setImportantForAccessibility(page == base ? View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
                     : View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         }
+    }
+
+    private boolean canSwipeTabs() {
+        if (base == null || stage.getWidth() == 0 || !panels.isEmpty() || closingPanel != null ||
+                reader != null || readerFlight != null || overlay != null || folding) return false;
+        // A tap may skip several modules. Let that non-adjacent jump finish before paging.
+        if (tabMotion == null) return true;
+        int[] order = moduleTabs.dock();
+        for (int tab : mountedTabs.keySet()) {
+            if (tab != pageIndex && tab != TabSwipe.neighbor(order, pageIndex, 1)
+                    && tab != TabSwipe.neighbor(order, pageIndex, -1)) return false;
+        }
+        return Math.abs(base.getTranslationX()) <= stage.getWidth();
+    }
+
+    private float beginTabDrag() {
+        if (tabMotion != null) tabMotion.stop();
+        tabMotion = null;
+        locateAfterSlide = -1;
+        previewTab = pageIndex;
+        dragOrder = moduleTabs.dock();
+        return base.getTranslationX();
+    }
+
+    private void dragTabs(float offset) {
+        int width = stage.getWidth();
+        previewTab = TabSwipe.neighbor(dragOrder, pageIndex, offset);
+        if (previewTab == pageIndex) offset = 0;
+        else if (!mountedTabs.containsKey(previewTab)) mountPage(previewTab, true);
+        float x = Math.max(-width, Math.min(width, offset));
+        for (var entry : mountedTabs.entrySet()) {
+            entry.getValue().setTranslationX(x + Integer.compare(entry.getKey(), pageIndex) * width);
+        }
+        dock.preview(previewTab, Math.abs(x) / width);
+    }
+
+    // Clicks, completed swipes and cancelled swipes settle from their actual on-screen positions.
+    private void settleTabs(int index, float velocity, boolean fromDrag) {
+        if (tabMotion != null) tabMotion.stop();
+        int direction = Integer.compare(index, pageIndex);
+        boolean newTab = !mountedTabs.containsKey(index);
+        pageIndex = index;
+        base = mountPage(index, true);
+        bindBasePage(true, usesAudioPalette());
         float start = dock.position();
-        // Move every mounted page the same distance. Interrupted slides reuse live positions.
         if (newTab) {
             float edge = 0;
             for (View page : mountedTabs.values()) {
@@ -393,11 +436,15 @@ public final class MainActivity extends Activity {
         float distance = base.getTranslationX();
         Map<View, Float> origins = new HashMap<>();
         for (View page : mountedTabs.values()) origins.put(page, page.getTranslationX());
-        tabMotion = new MotionProgress(Transitions.PANEL_MS, Transitions.OPEN_CLOSE, p -> {
+        int duration = fromDrag ? TabSwipe.settleMillis(distance, stage.getWidth(), velocity) : Transitions.PANEL_MS;
+        tabMotion = new MotionProgress(duration, fromDrag ? Transitions.DECELERATE : Transitions.OPEN_CLOSE, p -> {
             origins.forEach((page, x) -> page.setTranslationX(x - distance * p));
             dock.followPage(start, p);
         });
-        tabMotion.move(1, this::finishTab);
+        if (Math.abs(distance) < .5f) {
+            tabMotion.set(1);
+            finishTab();
+        } else tabMotion.move(1, this::finishTab);
     }
 
     private TrackViewport pageViewport(int maxWidth) {
@@ -422,9 +469,9 @@ public final class MainActivity extends Activity {
         int target=playingModule();
         if(target<0 || !panels.isEmpty())return;
         if(!moduleTabs.contains(target)){toast("请先在设置启用"+ModuleTabs.LABELS[target]);return;}
-        if(target!=pageIndex || tabMotion!=null){
+        if(target!=pageIndex || tabsMoving()){
             locateAfterSlide=target;
-            if(target!=pageIndex)switchTab(target);
+            if(target!=pageIndex || stage.dragging())switchTab(target);
             return;
         }
         locateAfterSlide=-1;
@@ -436,15 +483,12 @@ public final class MainActivity extends Activity {
         if(index!=locateAfterSlide)locateAfterSlide=-1;
         if (!moduleTabs.contains(index)) return;
         if (!panels.isEmpty() || readerFlight != null || overlay != null) return;
-        if (pageIndex == index) {
+        if (pageIndex == index && !stage.dragging()) {
             if (tabMotion == null) dock.select(index, true);
             return;
         }
-        if (tabMotion != null) tabMotion.stop();
-        direction = Integer.compare(index, pageIndex);
-        newTab = !mountedTabs.containsKey(index);
-        pageIndex = index;
-        renderBase(true);
+        stage.reset();
+        settleTabs(index, 0, false);
     }
 
     private void finishTab() {
@@ -462,13 +506,13 @@ public final class MainActivity extends Activity {
             final FrameLayout arrived=base;
             locateAfterSlide=-1;
             arrived.post(()->{
-                if(arrived==base && tabMotion==null && pageIndex==playingModule())locateNowPlaying();
+                if(arrived==base && !tabsMoving() && pageIndex==playingModule())locateNowPlaying();
             });
         }
         if (base.getTag() instanceof HistoryPage history) {
             FrameLayout current = base;
             current.postDelayed(() -> {
-                if (base == current && tabMotion == null && panels.isEmpty()) history.refresh();
+                if (base == current && !tabsMoving() && panels.isEmpty()) history.refresh();
             }, 120);
         }
     }
@@ -1212,7 +1256,7 @@ public final class MainActivity extends Activity {
 
     private void warmPlayerView() {
         if (isDestroyed() || audioPage != null) return;
-        if (tabMotion != null || readerFlight != null || overlay != null || !panels.isEmpty()) {
+        if (tabsMoving() || readerFlight != null || overlay != null || !panels.isEmpty()) {
             root.postDelayed(warmPlayer, Transitions.atRate(Transitions.PANEL_MS));
         } else {
             preparedAudioPage();
@@ -1220,7 +1264,7 @@ public final class MainActivity extends Activity {
     }
 
     boolean isAudioShelfCurrent() {
-        return pageIndex == 1 && tabMotion == null && panels.isEmpty();
+        return pageIndex == 1 && !tabsMoving() && panels.isEmpty();
     }
 
     void audioCrate(String title, LinearLayout body, View anchor, Supplier<Rect> origin, Runnable release, int rows, Supplier<List<VinylFace>> faces) {
@@ -2317,6 +2361,7 @@ public final class MainActivity extends Activity {
     }
 
     private boolean goBack() {
+        if (stage.dragging()) { stage.cancelDrag(); return true; }
         if (audioPage != null && audioPage.exitFullscreen()) return true;
         if (!panels.isEmpty() && (readerFlight == null || panels.peekLast() != readerSourcePanel)) {
             panelBack();
@@ -2363,6 +2408,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        stage.cancelDrag();
         resumed=false;
         playback.setForeground(false);
         music.save(false);
@@ -2394,6 +2440,7 @@ public final class MainActivity extends Activity {
         if (!isChangingConfigurations() && restoreFlow != null) restoreFlow.cancel();
         playback.removeObserver(audioObserver);
         music.removeObserver(audioObserver);
+        stage.reset();
         root.removeCallbacks(warmPlayer);
         root.removeCallbacks(warmReader);
         if (preparedWeb != null) preparedWeb.destroy();
