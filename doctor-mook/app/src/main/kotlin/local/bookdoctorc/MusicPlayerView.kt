@@ -99,7 +99,7 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
             minOf(346, config.screenWidthDp - 64, (config.screenHeightDp * .45f).roundToInt()).coerceAtLeast(132))
         coverFace.addView(cover, FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH))
         artStage.addView(coverFace, FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH))
-        coverFace.elevation = ui.px(10).toFloat()
+        // Keep both masked children at Z=0 so the renderer cannot reorder them outside the clip.
         cover.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         cover.contentDescription = "显示歌词"
         cover.setOnClickListener { toggleLyrics() }
