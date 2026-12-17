@@ -19,7 +19,7 @@ final class FloatingGlass extends Drawable implements View.OnAttachStateChangeLi
         return true;
     }
     final View owner;
-    final ShelfUi ui;
+    private ShelfUi ui;
     final HazeDock optics;
     final Supplier<View> source;
     final Paint tint=new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -31,15 +31,23 @@ final class FloatingGlass extends Drawable implements View.OnAttachStateChangeLi
         view.addOnAttachStateChangeListener(this);
         if(view.isAttachedToWindow())onViewAttachedToWindow(view);
     }
+    void theme(ShelfUi next) {
+        if (ui.dark != next.dark) {
+            optics.release();
+            invalidateSelf();
+        }
+        ui = next;
+    }
     void color(int color,boolean strip){
         optics.surface(color);
-        tint.setColor((color&0xffffff)|(strip?0x99000000:0x66000000));
+        // The optical layer already applies its 20% tint. Only the text strip needs a second wash.
+        tint.setColor(strip ? (color & 0xffffff) | 0x99000000 : Color.TRANSPARENT);
         invalidateSelf();
     }
     @Override public void draw(Canvas c){
         int w=getBounds().width(),h=getBounds().height();
         optics.draw(c,owner,source.get(),0,0,w,h,ui,true,-1f);
-        c.drawRoundRect(0,0,w,h,h/2f,h/2f,tint);
+        if (tint.getAlpha() != 0) c.drawRoundRect(0,0,w,h,h/2f,h/2f,tint);
     }
     public void onViewDetachedFromWindow(View v){
         if(tree!=null && tree.isAlive()){

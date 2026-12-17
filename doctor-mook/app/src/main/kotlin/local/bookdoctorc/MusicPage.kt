@@ -100,8 +100,8 @@ internal class MusicPage(
         refreshArtwork()
         if (visibleRows.size > 240) scheduleTrim()
         if (locator.busy || pendingAppend || viewport.scrollY <= 0 || music.tracks.size < 2) return
-        val remaining = content.height - viewport.height - viewport.scrollY
-        if (remaining < ui.px(180)) {
+        val remaining = content.height + viewport.paddingBottom - viewport.height - viewport.scrollY
+        if (remaining < maxOf(ui.px(320), viewport.height * 2 / 3)) {
             pendingAppend = true
             content.post {
                 pendingAppend = false
@@ -266,7 +266,7 @@ internal class MusicPage(
     private val trimRows = object : Runnable {
         override fun run() {
             if (!content.isAttachedToWindow) return
-            if (viewport.touching || locator.busy) { scheduleTrim(); return }
+            if (viewport.touching || viewport.isCoasting || locator.busy) { scheduleTrim(); return }
             trimOffscreen()
         }
     }
@@ -605,7 +605,7 @@ internal class MusicPage(
 
         @JvmStatic fun history(activity: MainActivity, ui: ShelfUi, music: MusicPlayback, target: LinearLayout,
                                songs: List<MusicStore.Song>, times: Map<String, Long>) {
-            val colors = colors(ui)
+            val colors = DesignHome.audio(DesignHome.history(ui.dark))
             if (songs.isEmpty()) target.addView(ui.text("暂无音乐记录", 15, colors.muted(), false))
             for (song in songs) {
                 val row = Row(ui, colors, song) { item, origin -> playSong(activity, music, item, origin) }

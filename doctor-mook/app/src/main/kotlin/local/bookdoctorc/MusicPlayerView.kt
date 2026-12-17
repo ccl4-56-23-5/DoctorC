@@ -44,7 +44,7 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
     private val seek = MusicTimeline(ui)
     private val action = iconButton(ui, if (ui.dark) 0xff17243a.toInt() else Color.WHITE)
     private val mode = iconButton(ui, colors.ink())
-    private val artStage = FrameLayout(activity)
+    private val artStage = DissolveLayout(activity)
     private val coverFace = FrameLayout(activity)
     private val lyrics = LyricViewport(ui, ::tapLyric) { down ->
         touching = down
@@ -65,7 +65,7 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
         setTextColor(colors.muted())
         setOnClickListener { SpeedSheet.open(activity, ui, music, it) }
     }
-    private val lyricMotion = MotionProgress(Transitions.ANCHORED_MENU_MS, Transitions.OPEN_CLOSE, ::lyricFrame)
+    private val lyricMotion = MotionProgress(440, Transitions.OPEN_CLOSE, ::lyricFrame)
     private var lyricsShown = false
     private var lyricsKey: String? = null
     private var renderedLyrics: List<MusicMetadata.Line>? = null
@@ -192,6 +192,13 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
         view.setTag(R.id.player_parts, PlayerMorph.Player(backdrop, artStage, title, sub,
             rateButton, seek, position, duration, buttons, ui.dp(30f)))
         lyricFrame(0f)
+        view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) {
+                lyricMotion.stop()
+                lyricMotion.set(if (lyricsShown) 1f else 0f)
+            }
+        })
         observe(view, music, listener)
         sync()
     }
@@ -206,6 +213,8 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
     private fun toggleLyrics() {
         lyricsShown = !lyricsShown
         cover.isClickable = !lyricsShown
+        lyrics.importantForAccessibility = if (lyricsShown) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         cover.contentDescription = if (lyricsShown) null else "显示歌词"
         cover.importantForAccessibility = if (lyricsShown) View.IMPORTANT_FOR_ACCESSIBILITY_NO
             else View.IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -218,13 +227,7 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
     }
 
     private fun lyricFrame(fraction: Float) {
-        // Two sides of one hinged surface share a single angle. Swap at edge-on.
-        val front = fraction < .5f
-        val face = if (front) coverFace else lyrics
-        coverFace.visibility = if (front) View.VISIBLE else View.INVISIBLE
-        lyrics.visibility = if (front) View.INVISIBLE else View.VISIBLE
-        face.cameraDistance = ui.dp(1800f).toFloat()
-        face.rotationY = if (front) -180f * fraction else 180f * (1f - fraction)
+        artStage.pair(coverFace, lyrics, fraction)
         backdrop.reveal(fraction)
     }
 

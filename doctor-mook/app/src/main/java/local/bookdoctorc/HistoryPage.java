@@ -23,17 +23,13 @@ import java.util.Objects;
 import java.util.function.BiConsumer;
 
 final class HistoryPage {
-    private static final int[] DAY_COLORS = {0xffe8eee9, 0xffc9e3d5, 0xff8fc5af, 0xff47947c, 0xff12634f};
-    private static final int[] NIGHT_COLORS = {0xff243532, 0xff2f544b, 0xff426f62, 0xff5ead91, 0xff92e0c2};
-    private static final int[] LISTEN_DAY = {0xffe8edfb, 0xffcdd6f7, 0xffa4b2e6, 0xff7284cb, 0xff47599e};
-    private static final int[] LISTEN_NIGHT = {0xff303952, 0xff3f4d77, 0xff5365a0, 0xff7c90d2, 0xffb6c4f9};
-    private static final int[] MUSIC_DAY = {0xffe7edf7, 0xffc6d4eb, 0xff91add4, 0xff6382b0, 0xff354e77};
-    private static final int[] MUSIC_NIGHT = {0xff303e4f, 0xff3d5570, 0xff507395, 0xff7295b5, 0xffadcbdf};
+    private static final int[] DAY_COLORS = {0xfff7ecef, 0xfff1ced7, 0xffde9caf, 0xffbd617d, 0xff913b55};
+    private static final int[] NIGHT_COLORS = {0xff432d35, 0xff643c4b, 0xff92546a, 0xffd8839d, 0xffffafc2};
     private static final String[] RANGES = {"无阅读", "少于 5 分钟", "5 到 19 分钟", "20 到 59 分钟", "至少 1 小时"};
 
     private final Library library;
     private final ShelfUi ui;
-    private final HistoryDissolve area;
+    private final DissolveLayout area;
     private final Face readingFace, cdFace, musicFace;
     private final TextView brand, pageTitle;
     private final LinearLayout change;
@@ -75,7 +71,7 @@ final class HistoryPage {
         this.activity = activity;
         this.selectedModule = selectedModule;
         this.module = tabs.preferred(module);
-        audio = AudiobookPage.Colors.forMode(ui.dark);
+        audio = DesignHome.audio(DesignHome.history(ui.dark));
         readingFace = new Face(ModuleTabs.BOOKS);
         cdFace = new Face(ModuleTabs.PODCAST);
         musicFace = new Face(ModuleTabs.MUSIC);
@@ -111,7 +107,7 @@ final class HistoryPage {
         header.addView(change,new LinearLayout.LayoutParams(ShelfUi.WRAP,ShelfUi.WRAP));
         root.addView(header);
         ui.spacer(root, 13);
-        area = new HistoryDissolve(ui.context);
+        area = new DissolveLayout(ui.context);
         area.setClipChildren(false);
         root.addView(area);
         mount(false);
@@ -129,21 +125,8 @@ final class HistoryPage {
         });
     }
 
-    private TrackLocator locator;
-    void bindLocator(FrameLayout host, TrackViewport viewport, int inset) {
-        locator = new TrackLocator(ui, music, host, viewport, musicFace.books, inset, null);
-        locator.podcasts(playback,cdFace.books,()->module==ModuleTabs.PODCAST,()->{
-            filterByDay=false;cdFace.drawBooks();
-        });
-        updateLocator();
-    }
-
-    private void updateLocator() {
-        if (locator != null) locator.refresh(true);
-    }
-
     private void tintSwitch() {
-        var palette=DesignHome.module(module,ui.dark);
+        var palette=DesignHome.history(ui.dark);
         change.setBackground(DesignHome.surface(ui,palette.paper(),palette.rule(),24));
         for(int i=0;i<change.getChildCount();i++){
             ImageButton button=(ImageButton)change.getChildAt(i);
@@ -165,7 +148,7 @@ final class HistoryPage {
         if (outgoing != null) outgoing.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         pageTitle.setText(ModuleTabs.LABELS[module] + "记录");
         pageTitle.setTextColor(face.ink());
-        brand.setTextColor(face.isMusic || face.listening ? face.palette().accent() : ui.accent);
+        brand.setTextColor(ui.accent);
         tintSwitch();
         selectedModule.accept(module);
         refresh();
@@ -174,7 +157,7 @@ final class HistoryPage {
             return;
         }
         area.prepare(activeFace);
-        changeMotion = new MotionProgress(360, Transitions.OPEN_CLOSE, area::frame);
+        changeMotion = new MotionProgress(520, Transitions.OPEN_CLOSE, area::frame);
         changeMotion.move(1, this::finishChange);
     }
 
@@ -186,7 +169,6 @@ final class HistoryPage {
             if (area.getChildAt(i) != activeFace) area.removeViewAt(i);
         activeFace.setTranslationX(0);
         activeFace.setAlpha(1);
-        updateLocator();
     }
 
     private Face currentFace() {
@@ -234,7 +216,6 @@ final class HistoryPage {
                 .sorted(java.util.Comparator.comparingLong((MusicStore.Song song) -> daily.get(song.getKey())).reversed())
                 .toList();
         MusicPage.history(activity, ui, music, body, songs, daily);
-        updateLocator();
     }
 
     private void refreshListeningCovers() {
@@ -300,20 +281,20 @@ final class HistoryPage {
             }
         }
 
-        private AudiobookPage.Colors palette() { return isMusic ? MusicPage.colors(ui) : audio; }
+        private AudiobookPage.Colors palette() { return audio; }
 
         private TextView heading(String title, int size) {
             return HistoryPage.this.heading(title, size, ink());
         }
 
         private void face(LinearLayout card) {
-            var paper = ui.rounded(listening || isMusic ? palette().card() : ui.paper, 20);
-            paper.setStroke(ui.dp(1), listening || isMusic ? palette().border() : ui.rule);
+            var paper = ui.rounded(ui.paper, 20);
+            paper.setStroke(ui.dp(1), ui.rule);
             card.setBackground(paper);
         }
 
-        private int ink() { return listening || isMusic ? palette().ink() : ui.ink; }
-        private int muted() { return listening || isMusic ? palette().muted() : ui.secondary; }
+        private int ink() { return ui.ink; }
+        private int muted() { return ui.secondary; }
 
         private TextView action(String title, Runnable click) {
             return listening || isMusic ? AudiobookPage.button(ui, palette(), title, click) : ui.action(title, click);
@@ -436,7 +417,7 @@ final class HistoryPage {
             for (int i = 0; i < colors().length; i++) {
                 View swatch = new View(ui.context);
                 var shape = ui.rounded(colors()[i], 3);
-                shape.setStroke(ui.dp(1), listening ? audio.border() : ui.rule);
+                shape.setStroke(ui.dp(1), ui.rule);
                 swatch.setBackground(shape);
                 swatch.setContentDescription(i == 0 && (listening || isMusic) ? "无播放" : RANGES[i]);
                 LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(ui.dp(13), ui.dp(13));
@@ -539,8 +520,8 @@ final class HistoryPage {
             label.setSingleLine(true);
             numbers.addView(label);
             copy.addView(numbers);
-            ShareBar bar = new ShareBar(share, listening || isMusic ? palette().border() : ui.rule,
-                    listening || isMusic ? palette().accent() : ui.accent);
+            ShareBar bar = new ShareBar(share, ui.rule,
+                    ui.accent);
             LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(ShelfUi.MATCH, ui.dp(5));
             size.topMargin = ui.dp(5);
             copy.addView(bar, size);
@@ -570,8 +551,6 @@ final class HistoryPage {
         }
 
         private int[] colors() {
-            if (isMusic) return ui.dark ? MUSIC_NIGHT : MUSIC_DAY;
-            if (listening) return ui.dark ? LISTEN_NIGHT : LISTEN_DAY;
             return ui.dark ? NIGHT_COLORS : DAY_COLORS;
         }
     }

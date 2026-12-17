@@ -61,7 +61,7 @@ internal class LyricViewport(
         xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
     }
 
-    val scroll = object : ScrollView(context) {
+    val scroll = object : GentleEdge.Scroll(context) {
         private val gesture = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent) = true
             override fun onSingleTapUp(e: MotionEvent): Boolean {

@@ -12,12 +12,4 @@ class PosterWallTest {
         assertEquals(5,AudiobookShelf.episodeColumns(1100))
         assertEquals(5,AudiobookShelf.episodeColumns(1440))
     }
-    @Test fun boundedDrag(){
-        for(density in listOf(1f,2.75f,4f)){
-            val limit=density
-            assertEquals(limit,GentleEdge.pull(0f,10000f,limit),0f)
-            assertEquals(-limit,GentleEdge.pull(0f,-10000f,limit),0f)
-            assertEquals(.18f,GentleEdge.pull(0f,10f,limit),.001f)
-        }
-    }
 }

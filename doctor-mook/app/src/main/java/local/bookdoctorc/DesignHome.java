@@ -38,9 +38,16 @@ final class DesignHome {
     private static final Palette PROFILE_NIGHT = new Palette(0xff1b1821, 0xff231e2a, 0xff2c2634, 0xfff4eff9,
             0xffc7bbd1, 0xff463d51, 0xff493c58, 0xffd1bde6);
     static Palette profile(boolean night) { return night ? PROFILE_NIGHT : PROFILE_DAY; }
+    private static final Palette HISTORY_DAY = new Palette(0xfffaf3f4, 0xfffffaf9, 0xfffffdfc, 0xff3d242c,
+            0xff775763, 0xffecdce0, 0xfff6dfe4, 0xff913b55);
+    private static final Palette HISTORY_NIGHT = new Palette(0xff20161b, 0xff2b1d23, 0xff35252c, 0xffffeff2,
+            0xffd3b5bf, 0xff52353f, 0xff603341, 0xffffafc2);
+    static Palette history(boolean night) { return night ? HISTORY_NIGHT : HISTORY_DAY; }
+
     static Palette module(int module, boolean night) {
         return switch (module) {
             case ModuleTabs.PROFILE -> profile(night);
+            case ModuleTabs.HISTORY -> history(night);
             case ModuleTabs.PODCAST -> podcast(night);
             case ModuleTabs.MUSIC -> music(night);
             default -> books(night);

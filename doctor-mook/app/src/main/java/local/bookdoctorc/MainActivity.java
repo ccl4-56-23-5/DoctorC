@@ -33,6 +33,7 @@ public final class MainActivity extends Activity {
     private ModuleTabs moduleTabs;
     private MusicPlayback music;
     private MusicPage.Mini nowPlayingMini;
+    private LocatorButton locatorButton;
     private Panel musicPlayerPanel;
     private int recordModule;
     private TransferDelivery delivery;
@@ -149,6 +150,7 @@ public final class MainActivity extends Activity {
             @Override public void onDescendantInvalidated(View child, View target) {
                 super.onDescendantInvalidated(child, target);
                 if (dock != null) dock.backdropChanged();
+                if (locatorButton != null && locatorButton.isShown()) locatorButton.invalidate();
             }
             @Override boolean moving() { return tabMotion != null; }
             @Override boolean canSwipe() { return canSwipeTabs(); }
@@ -242,12 +244,17 @@ public final class MainActivity extends Activity {
         return pageIndex == ModuleTabs.MUSIC || pageIndex == ModuleTabs.HISTORY && recordModule == ModuleTabs.MUSIC;
     }
 
+    private int homePaper() {
+        return pageIndex == ModuleTabs.HISTORY ? DesignHome.history(ui.dark).canvas()
+                : usesAudioPalette() ? audioPaper() : ui.paper;
+    }
+
     private int audioPaper() {
         return (usesMusicPalette() ? MusicPage.colors(ui) : AudiobookPage.Colors.forMode(ui.dark)).paper();
     }
 
     private void applyPagePalette(boolean audio) {
-        var colors = DesignHome.module(pageIndex == ModuleTabs.HISTORY ? recordModule : pageIndex, ui.dark);
+        var colors = DesignHome.module(pageIndex, ui.dark);
         root.setBackgroundColor(colors.canvas());
         dock.usePalette(colors);
         if (Build.VERSION.SDK_INT >= 29) getWindow().setNavigationBarContrastEnforced(!audio && bookNavigationContrast);
@@ -322,27 +329,25 @@ public final class MainActivity extends Activity {
             var palette = DesignHome.profile(ui.dark);
             surface.setBackground(palette.wall());
             new LibraryPages(this, new ShelfUi(this, ui.dark, ui.illustrations, palette), library).settings(content);
-            new TrackLocator(ui,music,surface,scroller,content,GlassDock.stripBottomPx(ui),null);
         } else if (index == ModuleTabs.MUSIC) {
             surface.setTag(new MusicPage(this, ui, content, scroller, music, surface));
             musicShelfPage = surface;
         } else if (index == ModuleTabs.HISTORY) {
             FrameLayout recordsPage = surface;
             historyPage = recordsPage;
-            HistoryPage history = new HistoryPage(library, ui, content, recordModule, playback, music, moduleTabs, this,
+            var colors = DesignHome.history(ui.dark);
+            recordsPage.setBackground(colors.wall());
+            ShelfUi historyUi = new ShelfUi(this, ui.dark, ui.illustrations, colors);
+            HistoryPage history = new HistoryPage(library, historyUi, content, recordModule, playback, music, moduleTabs, this,
                     module -> {
                         if (historyPage != recordsPage) return;
                         recordModule = module;
-                        recordsPage.setBackground(module == ModuleTabs.BOOKS ? ui.wall()
-                                : module == ModuleTabs.MUSIC ? MusicPage.wall(ui)
-                                : new ColorDrawable(AudiobookPage.Colors.forMode(ui.dark).paper()));
-                        if (base == recordsPage && dock != null) { applyPagePalette(module != ModuleTabs.BOOKS); alignPlayingStrip(); }
+                        if (base == recordsPage && dock != null) applyPagePalette(usesAudioPalette());
                     }, (id, face) -> {
                         Library.Book book = library.book(id);
                         if (book != null) openReader(book, face);
                     }, (source, face) -> openAudioItem(source, face, face.getWidth() * .475f));
             recordsPage.setTag(history);
-            history.bindLocator(recordsPage, scroller, GlassDock.stripBottomPx(ui));
         } else if (index == 1) {
             surface.setTag(new AudiobookShelf(this, ui, content, playback));
             ((AudiobookShelf)surface.getTag()).bindLocator(surface,scroller);
@@ -372,7 +377,17 @@ public final class MainActivity extends Activity {
                     Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
             strip.bottomMargin = GlassDock.stripBottomPx(ui);
             root.addView(nowPlayingMini.getView(), strip);
+            locatorButton = new LocatorButton(ui, stage);
+            locatorButton.setOnClickListener(view -> locateNowPlaying());
+            int diameter = GlassDock.stripSizePx(ui);
+            FrameLayout.LayoutParams pin = new FrameLayout.LayoutParams(diameter, diameter,
+                    Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+            pin.leftMargin = (GlassDock.trayWidthPx(ui) - diameter) / 2;
+            pin.bottomMargin = strip.bottomMargin;
+            root.addView(locatorButton, pin);
         }
+        if (slide) locatorButton.startTransition();
+        else locatorButton.bind(ui, pageIndex);
         syncNowPlaying();
         applyPagePalette(audioColors);
         updateLayerAccessibility();
@@ -413,7 +428,9 @@ public final class MainActivity extends Activity {
         for (var entry : mountedTabs.entrySet()) {
             entry.getValue().setTranslationX(x + Integer.compare(entry.getKey(), pageIndex) * width);
         }
-        dock.preview(previewTab, Math.abs(x) / width);
+        float progress = Math.abs(x) / width;
+        dock.preview(previewTab, progress);
+        locatorButton.preview(pageIndex, previewTab, progress);
     }
 
     // Clicks, completed swipes and cancelled swipes settle from their actual on-screen positions.
@@ -437,9 +454,13 @@ public final class MainActivity extends Activity {
         Map<View, Float> origins = new HashMap<>();
         for (View page : mountedTabs.values()) origins.put(page, page.getTranslationX());
         int duration = fromDrag ? TabSwipe.settleMillis(distance, stage.getWidth(), velocity) : Transitions.PANEL_MS;
-        tabMotion = new MotionProgress(duration, fromDrag ? Transitions.DECELERATE : Transitions.OPEN_CLOSE, p -> {
+        float slope = Math.max(1f, Math.min(3f, -Math.signum(distance) * velocity
+                * Transitions.atRate(duration) / (1000 * Math.max(1f, Math.abs(distance)))));
+        TimeInterpolator curve = fromDrag ? t -> TabSwipe.settle(t, slope) : Transitions.OPEN_CLOSE;
+        tabMotion = new MotionProgress(duration, curve, p -> {
             origins.forEach((page, x) -> page.setTranslationX(x - distance * p));
             dock.followPage(start, p);
+            locatorButton.follow(index, p);
         });
         if (Math.abs(distance) < .5f) {
             tabMotion.set(1);
@@ -475,8 +496,7 @@ public final class MainActivity extends Activity {
             return;
         }
         locateAfterSlide=-1;
-        View locator=base.findViewById(R.id.track_locator);
-        if(locator!=null && locator.getTag() instanceof TrackLocator controller)controller.locate();
+        if (base.getTag(R.id.track_locator) instanceof TrackLocator controller) controller.locate();
     }
 
     private void switchTab(int index) {
@@ -1120,20 +1140,14 @@ public final class MainActivity extends Activity {
     View glassStage(){return stage;}
     void alignPlayingStrip() {
         if (nowPlayingMini == null || base == null) return;
-        View locator = base.findViewById(R.id.track_locator);
-        if(locator!=null){
-            int target=playingModule();
-            if(locator.getTag() instanceof TrackLocator controller)
-                controller.theme(pageIndex==ModuleTabs.HISTORY ? recordModule : pageIndex);
-            boolean allowed=target>=0 && nowPlayingMini.getView().getVisibility()==View.VISIBLE &&
-                    reader==null && overlay==null && pageIndex!=ModuleTabs.BOOKS &&
-                    (pageIndex!=ModuleTabs.HISTORY || recordModule!=ModuleTabs.BOOKS);
-            locator.setVisibility(allowed?View.VISIBLE:View.INVISIBLE);
-            String label=target==ModuleTabs.MUSIC?"定位当前曲目":"定位当前播客";
-            if(!label.contentEquals(locator.getContentDescription()))locator.setContentDescription(label);
-        }
-        int gap = locator != null && locator.getVisibility() == View.VISIBLE
-                ? GlassDock.locatorSpacePx(ui) : 0;
+        if (locatorButton == null) return;
+        int target = playingModule();
+        boolean shown = target >= 0 && nowPlayingMini.getView().getVisibility() == View.VISIBLE
+                && reader == null && overlay == null;
+        locatorButton.setVisibility(shown ? View.VISIBLE : View.INVISIBLE);
+        String label = target == ModuleTabs.MUSIC ? "定位当前曲目" : "定位当前播客";
+        if (!label.contentEquals(locatorButton.getContentDescription())) locatorButton.setContentDescription(label);
+        int gap = shown ? GlassDock.locatorSpacePx(ui) : 0;
         View bar = nowPlayingMini.getView();
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) bar.getLayoutParams();
         int fullWidth=GlassDock.trayWidthPx(ui)-gap;
@@ -1156,7 +1170,7 @@ public final class MainActivity extends Activity {
         if (musicPlayerPanel != null || audioPlayerPanel != null || closingPanel != null) return;
         if (music.isActive() && music.getCurrent() != null) {
             MusicPlayerView player = new MusicPlayerView(this, ui, music);
-            lastPlayerBarColor = usesAudioPalette() ? audioPaper() : ui.paper;
+            lastPlayerBarColor = homePaper();
             present("正在播放", player.getView(), anchor, true, () -> {
                 musicPlayerPanel = null;
                 if (nowPlayingMini != null) nowPlayingMini.getView().setTranslationY(0);
@@ -1174,7 +1188,7 @@ public final class MainActivity extends Activity {
     }
 
     void musicSurface(String title, LinearLayout body, View anchor, boolean scroll, Runnable dismissed, Runnable ready) {
-        lastPlayerBarColor = usesAudioPalette() ? audioPaper() : ui.paper;
+        lastPlayerBarColor = homePaper();
         View background = new View(this);
         background.setBackground(MusicPage.wall(ui));
         present(title, body, anchor, scroll, dismissed == null ? () -> {} : dismissed, null,
@@ -1214,7 +1228,7 @@ public final class MainActivity extends Activity {
         player.prepare(selection,poster);
         // Load during the panel transition so video can go straight to its first frame.
         player.playSelection(selection);
-        lastPlayerBarColor = usesAudioPalette() ? audioPaper() : ui.paper;
+        lastPlayerBarColor = homePaper();
         present("播放", player.view, anchor, true, () -> {
             audioPlayerPanel = null;
             player.settled(false);
@@ -2027,7 +2041,7 @@ public final class MainActivity extends Activity {
     }
 
     private void applyPlayerPalette(float fraction) {
-        int home = usesAudioPalette() ? audioPaper() : ui.paper;
+        int home = homePaper();
         int color = (int) playerBars.evaluate(fraction, home, audioPaper());
         if (lastPlayerBarColor == color) return;
         lastPlayerBarColor = color;
@@ -2144,7 +2158,7 @@ public final class MainActivity extends Activity {
                 : !panels.isEmpty() ? panels.getLast().view : overlay;
         for(int i=0;i<root.getChildCount();i++){
             View child=root.getChildAt(i);
-            boolean visible=foremost==null?(child==stage||child==dock||nowPlayingMini!=null&&child==nowPlayingMini.getView()):child==foremost;
+            boolean visible=foremost==null?(child==stage||child==dock||child==locatorButton||nowPlayingMini!=null&&child==nowPlayingMini.getView()):child==foremost;
             child.setImportantForAccessibility(visible?View.IMPORTANT_FOR_ACCESSIBILITY_AUTO:View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         }
     }

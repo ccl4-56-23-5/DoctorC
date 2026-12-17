@@ -29,22 +29,10 @@ internal class TrackLocator(
     private val inset: Int = 0, private val materialize: ((MusicStore.Song) -> Unit)? = null
 ) {
     private var color = DesignHome.music(ui.dark)
-    private val size = if (inset == 0) 48 else GlassDock.stripSize(ui)
-    private val button = MusicPage.iconButton(ui, if (ui.dark) color.canvas() else color.accent()).apply {
-        id = R.id.track_locator
-        contentDescription = "定位当前曲目"
-        setImageResource(R.drawable.locate_track)
-        background = FloatingGlass(this, ui, { viewport }, if (ui.dark) color.accent() else color.selected(), false)
-        elevation = ui.px(3).toFloat()
-        // Rows can arrive during the first layout. Always measure this fixed overlay so
-        // the first matching key gets a usable touch target in that same frame.
-        visibility = View.INVISIBLE
-        if(inset!=0)tag=this@TrackLocator
-        setOnClickListener {
-            val hostActivity=ui.context as? MainActivity
-            if(inset==0 || hostActivity==null)locate() else hostActivity.locateNowPlaying()
-        }
-    }
+    // Only a nested playlist or search owns a local button. Home pages expose a scroll target.
+    private val button = if (inset == 0) LocatorButton(ui, viewport).apply {
+        setOnClickListener { locate() }
+    } else null
     private var travel: MotionProgress? = null
     private var pulse: MotionProgress? = null
     private var pulsing: View? = null
@@ -53,13 +41,14 @@ internal class TrackLocator(
     private var preparePodcast: Runnable? = null
     private var podcastEnabled: java.util.function.BooleanSupplier? = null
     fun podcasts(player: ClmPlayback, list: ViewGroup, enabled: java.util.function.BooleanSupplier, prepare: Runnable) {
+        color = DesignHome.podcast(ui.dark)
         podcast=player; podcastRows=list; preparePodcast=prepare; podcastEnabled=enabled
         val observer = Runnable { refresh() }
-        button.addOnAttachStateChangeListener(object: View.OnAttachStateChangeListener {
+        viewport.addOnAttachStateChangeListener(object: View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v:View) { player.addObserver(observer); refresh(true) }
             override fun onViewDetachedFromWindow(v:View) { player.removeObserver(observer) }
         })
-        if(button.isAttachedToWindow) player.addObserver(observer)
+        if(viewport.isAttachedToWindow) player.addObserver(observer)
         refresh(true)
     }
     private var selected: String? = null
@@ -71,12 +60,14 @@ internal class TrackLocator(
     val busy get() = travel != null || pending != null
 
     init {
-        val diameter = if (inset == 0) ui.px(size) else GlassDock.stripSizePx(ui)
-        host.addView(button, FrameLayout.LayoutParams(diameter, diameter, Gravity.BOTTOM or
-            (if (inset == 0) Gravity.END else Gravity.CENTER_HORIZONTAL)).apply {
-            if (inset == 0) marginEnd = ui.px(8) else leftMargin = (GlassDock.trayWidthPx(ui) - width) / 2
-            bottomMargin = if (inset == 0) ui.px(9) else inset
-        })
+        if (button == null) host.setTag(R.id.track_locator, this)
+        else {
+            val diameter = ui.px(48)
+            host.addView(button, FrameLayout.LayoutParams(diameter, diameter, Gravity.BOTTOM or Gravity.END).apply {
+                marginEnd = ui.px(8)
+                bottomMargin = ui.px(9)
+            })
+        }
         viewport.interrupt = ::cancel
         MusicPage.observe(host, music, Runnable { refresh() })
         rows.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> refresh(true) }
@@ -86,21 +77,12 @@ internal class TrackLocator(
         })
     }
 
-    fun theme(module: Int) {
-        val palette = DesignHome.module(module, ui.dark)
-        if (color == palette) return
-        color = palette
-        (button.background as FloatingGlass).color(if (ui.dark) color.accent() else color.selected(), false)
-        button.imageTintList = android.content.res.ColorStateList.valueOf(if (ui.dark) color.canvas() else color.accent())
-    }
-
     fun refresh(force: Boolean = false) {
         if (inset != 0) {
             val key = if (podcastEnabled?.asBoolean == true) podcast?.currentItem()?.uri?.toString() else music.current?.key
             if (selected != key || revision != music.revision) cancel()
             selected = key
             revision = music.revision
-            (ui.context as? MainActivity)?.alignPlayingStrip()
             return
         }
         val song = music.currentInLibrary()
@@ -114,7 +96,7 @@ internal class TrackLocator(
         revision = music.revision
         val present = key != null && (materialize != null || rows.isAttachedToWindow &&
             (0 until rowCount).any { rows.getChildAt(it).getTag(R.id.track_key) == key })
-        button.visibility = if (present) View.VISIBLE else View.INVISIBLE
+        button?.visibility = if (present) View.VISIBLE else View.INVISIBLE
     }
 
     fun locate() {

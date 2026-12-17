@@ -31,8 +31,14 @@ final class TabSwipe {
 
     static int settleMillis(float distance, float width, float velocity) {
         float fraction = Math.min(1, Math.abs(distance) / Math.max(width, 1));
-        float time = 100 + 250 * (float) Math.sqrt(fraction);
-        if (distance * velocity < 0) time = Math.min(time, 2200 * Math.abs(distance / velocity));
-        return Math.round(Math.max(90, time));
+        float speed = distance * velocity < 0 ? Math.abs(velocity) / Math.max(width, 1) : 0;
+        float time = (125 + 320 * (float) Math.sqrt(fraction)) / (1 + .18f * speed);
+        return Math.round(Math.max(105, time));
+    }
+
+    static float settle(float progress, float slope) {
+        float t = Math.min(1, Math.max(0, progress));
+        // Cubic Hermite with a bounded initial derivative and a stationary endpoint.
+        return t * (slope + t * (3 - 2 * slope + t * (slope - 2)));
     }
 }
