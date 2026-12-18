@@ -101,7 +101,7 @@ namespace LiteLaunchPrivacyCurtain {
             bool created;
             using (var mutex = new Mutex(true, "Local\\" + Store.Pipe + "-guard", out created)) {
                 if (!created) return;
-                Application.Run(new Guard(seconds));
+                using(var guard=new Guard(seconds)) Application.Run(guard);
             }
         }
 

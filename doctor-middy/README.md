@@ -13,7 +13,7 @@
 | Windows x64启动面板 | [1.2.0+36](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/middydoctorc-v1.2.0%2B36) | [主程序](host/) |
 | 批量重命名 | [1.0.6](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/middydoctorc-batch-renamer-v1.0.6) | [规则和编辑器](plugins/batch-renamer/1.0.6/) |
 | 鼠标指针样式 | [1.0.1](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/middydoctorc-cursor-switcher-v1.0.1) | [指针切换](plugins/cursor-switcher/) |
-| 你看你马 | [1.0.9+9](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/middydoctorc-privacy-curtain-v1.0.9) | [隐私幕布](plugins/privacy-curtain/1.0.9%2B9/) |
+| 你看你马 | [1.0.10+10](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/middydoctorc-privacy-curtain-v1.0.10) | [隐私幕布](plugins/privacy-curtain/1.0.10%2B10/) |
 
 安装后可在插件槽中选择更新，也可把下载的独立插件包与安装包放在同一目录。旧版插件包的产品名仍含LiteLaunch，以便校验已有插件。
 

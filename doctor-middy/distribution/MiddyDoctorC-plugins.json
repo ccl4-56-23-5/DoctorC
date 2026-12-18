@@ -25,13 +25,13 @@
     {
       "id": "privacy-curtain",
       "name": "你看你马",
-      "version": "1.0.9",
+      "version": "1.0.10",
       "minHostVersion": "1.1.3",
-      "releaseTag": "middydoctorc-privacy-curtain-v1.0.9",
-      "asset": "MiddyDoctorC-Plugin-PrivacyCurtain-1.0.9-x64.exe",
+      "releaseTag": "middydoctorc-privacy-curtain-v1.0.10",
+      "asset": "MiddyDoctorC-Plugin-PrivacyCurtain-1.0.10-x64.exe",
       "productName": "LiteLaunch Privacy Curtain",
       "description": "单击开启多屏隐私幕布，右键设置解锁密码",
-      "sha256": "9667AA8A6E38BCC2139CC812013CE99B863A36D6DDB0828446628671F270C67B"
+      "sha256": "59DF69F4A00071027A1974A66F51FDF28C2A11F2E9E4CA4D3F454818449DA8E0"
     }
   ],
   "schemaVersion": 1

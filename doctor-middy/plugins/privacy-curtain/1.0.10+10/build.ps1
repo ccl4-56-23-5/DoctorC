@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$OutputDirectory,
     [string]$Compiler = (Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'),
     [switch]$TestBuild
@@ -31,7 +31,7 @@ namespace LiteLaunchPrivacyCurtain {
 }
 "@ | Set-Content -LiteralPath $assembly -Encoding utf8
 $options = if ($TestBuild) { @('/target:exe','/define:CURTAIN_TEST') } else { @('/target:winexe') }
-$sources = @('Program.cs','IdleFade.cs','PrivacyCurtain.cs','PasswordStore.cs','PasswordSettingsForm.cs','SessionSafety.cs') |
+$sources = @('Program.cs','ToolbarGuard.cs','IdleFade.cs','PrivacyCurtain.cs','PasswordStore.cs','PasswordSettingsForm.cs','SessionSafety.cs') |
     ForEach-Object { Join-Path $PSScriptRoot $_ }
 $compilerArguments = @(
     '/nologo', '/codepage:65001', '/platform:x64', '/optimize+', ('/out:"' + $exe + '"'),

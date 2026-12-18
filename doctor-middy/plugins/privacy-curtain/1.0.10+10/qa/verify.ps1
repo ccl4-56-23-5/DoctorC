@@ -70,14 +70,26 @@ Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class CurtainSessionCheck {
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls,IntPtr title);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h,int cmd);
     [DllImport("user32.dll",SetLastError=true)]
     public static extern bool PostMessage(IntPtr window,uint message,IntPtr w,IntPtr l);
 }
 '@
 function Read-Guard { (Invoke-Fixture @('--status')).Text | ConvertFrom-Json }
 
+$bar=[CurtainSessionCheck]::FindWindow("wetype.statusbar.window",[IntPtr]::Zero)
+$visible=[CurtainSessionCheck]::IsWindowVisible($bar)
 $null = Invoke-Fixture @('--test-lock')
 $active = Read-Guard
+if($visible){
+    Start-Sleep -Milliseconds 180
+    Confirm (!$([CurtainSessionCheck]::IsWindowVisible($bar))) "幕布隐藏微信状态栏"
+    $null=[CurtainSessionCheck]::ShowWindowAsync($bar,8)
+    Start-Sleep -Milliseconds 400
+    Confirm (![CurtainSessionCheck]::IsWindowVisible($bar)) "重新弹出的状态栏再次隐藏"
+}
 if(!$active.locked){throw ('未观测到测试幕布：'+($active|ConvertTo-Json -Compress))}
 Confirm ($active.locked -and $active.testAutoRelease -and $active.coverageVerified -and
     $active.captureAffinity -ceq 'WDA_EXCLUDEFROMCAPTURE' -and $active.physicalInputBlocked) ('实际屏幕覆盖与截图排除，显示器数 '+$active.monitors)
@@ -85,12 +97,16 @@ $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
 Confirm ([CurtainSessionCheck]::PostMessage([IntPtr][long]$active.sessionMonitorHandle,0x02b1,[IntPtr]7,[IntPtr]$session)) '向测试窗发送模拟锁屏通知'
 Start-Sleep -Milliseconds 650
 $finished=Read-Guard
+if($bar -ne [IntPtr]::Zero){Confirm ([CurtainSessionCheck]::IsWindowVisible($bar) -eq $visible) "原状态栏可见性恢复"}
 Confirm (!$finished.locked -and !$finished.running) '通知后关闭幕布并释放输入'
 
+$bar=[CurtainSessionCheck]::FindWindow("wetype.statusbar.window",[IntPtr]::Zero)
+$visible=[CurtainSessionCheck]::IsWindowVisible($bar)
 $null = Invoke-Fixture @('--test-lock')
 Confirm ((Invoke-Fixture @('--test-unlock') $current @($replacement)).Text | ConvertFrom-Json | ForEach-Object ok) '隔离密码夹具验证幕布解锁'
 Start-Sleep -Milliseconds 650
 $finished=Read-Guard
+if($bar -ne [IntPtr]::Zero){Confirm ([CurtainSessionCheck]::IsWindowVisible($bar) -eq $visible) "原状态栏可见性恢复"}
 Confirm (!$finished.locked -and !$finished.running) '密码验证后守护进程退出'
 [pscustomobject]@{passed=$checked; sessionChecks=@($unit).Count; monitorCount=$active.monitors} |
     ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $ResultsRoot 'verification.json') -Encoding utf8

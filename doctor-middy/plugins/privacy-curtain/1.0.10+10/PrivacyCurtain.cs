@@ -122,6 +122,8 @@ class Guard : ApplicationContext {
     readonly IdleFade fade=new IdleFade();
     readonly Stopwatch clock=new Stopwatch();
     long nextTop;
+    readonly ToolbarGuard toolbars=new ToolbarGuard();
+    protected override void Dispose(bool disposing){if(disposing)toolbars.Dispose();base.Dispose(disposing);}
     readonly CurtainPointer pointer=new CurtainPointer();
     int shade;
     void SetShade(int value) {
@@ -136,7 +138,8 @@ class Guard : ApplicationContext {
         SetShade(fade.Shade(now));
         if(now<nextTop)return;
         if(shade!=255 && pointer.Hidden)pointer.Restore();
-        nextTop=now+500;
+        nextTop=now+100;
+        toolbars.Check();
         foreach(var f in forms)Native.SetWindowPos(f.Handle,new IntPtr(-1),0,0,0,0,0x13);
     }
     public Guard(int testSeconds) {
@@ -152,6 +155,7 @@ class Guard : ApplicationContext {
             if(kh==IntPtr.Zero||mh==IntPtr.Zero)throw new InvalidOperationException("无法注册实体输入拦截；Win32="+Marshal.GetLastWin32Error());
             if(!session.CheckNow())throw new InvalidOperationException("Windows 会话状态已变化；幕布未启用。");
             locked=true;
+            toolbars.Check();
             Store.Log("guard started pid="+Process.GetCurrentProcess().Id+" testSeconds="+testSeconds);
             Microsoft.Win32.SystemEvents.DisplaySettingsChanged+=DisplayChanged;
             clock.Start();
@@ -198,7 +202,7 @@ class Guard : ApplicationContext {
     object Status() {
         var windows=forms.Select(f=>{var b=Native.Bounds(f.Handle);uint affinity;bool a=Native.GetWindowDisplayAffinity(f.Handle,out affinity);long style=Native.GetWindowLongPtr(f.Handle,-20).ToInt64();return new{handle=f.Handle.ToInt64(),x=b.X,y=b.Y,width=b.Width,height=b.Height,visible=Native.IsWindowVisible(f.Handle),topmost=(style&8)!=0,clickThrough=(style&0x20)!=0,noActivate=(style&0x8000000)!=0,captureExcluded=a&&affinity==0x11};}).ToArray();
         var screens=Screen.AllScreens;bool covered=locked&&screens.Length==windows.Length&&screens.All(s=>windows.Any(w=>w.visible&&w.topmost&&w.x==s.Bounds.X&&w.y==s.Bounds.Y&&w.width==s.Bounds.Width&&w.height==s.Bounds.Height));
-        return new {version=PluginVersion.Display,shade=shade,cursorHideAccepted=pointer.Hidden,locked=locked,monitors=forms.Count,allCurtainsVisible=locked&&windows.All(w=>w.visible),coverageVerified=covered,monitorBounds=windows,wallpaperSha256=Curtain.WallpaperHash,captureAffinity=locked&&windows.All(w=>w.captureExcluded)?"WDA_EXCLUDEFROMCAPTURE":"none",physicalInputBlocked=locked&&session!=null&&session.IsSafe,injectedInputAllowed=true,sessionNotificationsRegistered=session!=null&&session.Registered,systemSessionSafe=session!=null&&session.IsSafe,sessionMonitorHandle=session==null?0:session.Handle.ToInt64(),physicalKeyboardEvents=Interlocked.Read(ref physicalKeys),physicalMouseEvents=Interlocked.Read(ref physicalMouse),injectedKeyboardEvents=Interlocked.Read(ref injectedKeys),injectedMouseEvents=Interlocked.Read(ref injectedMouse),testAutoRelease=until!=DateTime.MaxValue,lastError=lastError};
+        return new {version=PluginVersion.Display,hiddenToolbarCount=toolbars.Count,shade=shade,cursorHideAccepted=pointer.Hidden,locked=locked,monitors=forms.Count,allCurtainsVisible=locked&&windows.All(w=>w.visible),coverageVerified=covered,monitorBounds=windows,wallpaperSha256=Curtain.WallpaperHash,captureAffinity=locked&&windows.All(w=>w.captureExcluded)?"WDA_EXCLUDEFROMCAPTURE":"none",physicalInputBlocked=locked&&session!=null&&session.IsSafe,injectedInputAllowed=true,sessionNotificationsRegistered=session!=null&&session.Registered,systemSessionSafe=session!=null&&session.IsSafe,sessionMonitorHandle=session==null?0:session.Handle.ToInt64(),physicalKeyboardEvents=Interlocked.Read(ref physicalKeys),physicalMouseEvents=Interlocked.Read(ref physicalMouse),injectedKeyboardEvents=Interlocked.Read(ref injectedKeys),injectedMouseEvents=Interlocked.Read(ref injectedMouse),testAutoRelease=until!=DateTime.MaxValue,lastError=lastError};
     }
     void PipeLoop() {
         var acl=new PipeSecurity();acl.SetAccessRuleProtection(true,false);acl.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User,PipeAccessRights.FullControl,AccessControlType.Allow));
@@ -216,7 +220,7 @@ class Guard : ApplicationContext {
             }
         }}catch(Exception){if(!stopping)Thread.Sleep(100);}
     }
-    void Cleanup() { locked=false;pointer.Dispose();if(kh!=IntPtr.Zero){Native.UnhookWindowsHookEx(kh);kh=IntPtr.Zero;}if(mh!=IntPtr.Zero){Native.UnhookWindowsHookEx(mh);mh=IntPtr.Zero;}if(session!=null){session.Dispose();session=null;}foreach(var f in forms)f.Close();forms.Clear(); }
+    void Cleanup() { locked=false;toolbars.Dispose();pointer.Dispose();if(kh!=IntPtr.Zero){Native.UnhookWindowsHookEx(kh);kh=IntPtr.Zero;}if(mh!=IntPtr.Zero){Native.UnhookWindowsHookEx(mh);mh=IntPtr.Zero;}if(session!=null){session.Dispose();session=null;}foreach(var f in forms)f.Close();forms.Clear(); }
     void Stop(){if(stopping)return;Store.Log("guard stopping");stopping=true;if(timer!=null)timer.Stop();Microsoft.Win32.SystemEvents.DisplaySettingsChanged-=DisplayChanged;Cleanup();System.Windows.Forms.Timer t=new System.Windows.Forms.Timer{Interval=300};t.Tick+=(s,e)=>{t.Stop();ExitThread();};t.Start();}
     protected override void ExitThreadCore(){stopping=true;Cleanup();base.ExitThreadCore();}
 }
