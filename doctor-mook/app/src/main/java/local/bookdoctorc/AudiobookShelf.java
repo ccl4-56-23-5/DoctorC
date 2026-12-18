@@ -128,12 +128,12 @@ final class AudiobookShelf {
 
         LinearLayout left=ui.column();
         LinearLayout intro=wide?left:root;
-        FrameLayout spotlight = DesignHome.hero(ui, R.drawable.podcast_coast, 200, .76f, 0xc4102036, 23);
+        FrameLayout spotlight = DesignHome.hero(ui, R.drawable.podcast_coast, 200, .76f, 0xc4102036);
         poster = new ImageView(activity);
         poster.setScaleType(ImageView.ScaleType.FIT_CENTER);
         FrameLayout.LayoutParams art = new FrameLayout.LayoutParams(ui.dp(108),
                 ShelfUi.MATCH, Gravity.CENTER_VERTICAL | Gravity.END);
-        art.setMargins(0, ui.dp(14), ui.dp(14), ui.dp(14));
+        art.setMargins(0, ui.dp(23), ui.dp(23), ui.dp(23));
         spotlight.addView(poster, art);
         spotlight.setTag(R.id.motion_art,poster);
         LinearLayout copy = headlineCopy = DesignHome.heroText(ui, spotlight, 18);
@@ -159,7 +159,7 @@ final class AudiobookShelf {
         progress.setProgressTintList(android.content.res.ColorStateList.valueOf(0xffff9867));
         progress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x55ffffff));
         FrameLayout.LayoutParams bar=new FrameLayout.LayoutParams(-1,ui.dp(8),Gravity.BOTTOM);
-        bar.setMargins(ui.dp(19),0,ui.dp(19),ui.dp(4));
+        bar.setMargins(ui.dp(44),0,ui.dp(44),ui.dp(10));
         spotlight.addView(progress,bar);
         intro.addView(spotlight);
         ui.spacer(intro, 4);
@@ -314,7 +314,7 @@ final class AudiobookShelf {
             station.setGravity(Gravity.CENTER_VERTICAL);
             station.setPadding(ui.dp(8),ui.dp(6),ui.dp(12),ui.dp(6));
             int selectedColor=ui.dark?0xffffeece:0xff1c2c39;
-            station.setBackground(ui.rounded(active&&!wide?selectedColor:active||!wide?colors.selected():0,wide?16:24));
+            station.setBackground(ui.cardShape(active&&!wide?selectedColor:active||!wide?colors.selected():0));
             Transitions.attachPress(station,.97f);
             ImageView photo=new ImageView(activity);
             thumbnails.put(group,photo);
@@ -380,7 +380,7 @@ final class AudiobookShelf {
                 super.onMeasure(width,MeasureSpec.makeMeasureSpec(PosterLayout.height(side,aspect.getOrDefault(item,1f)),MeasureSpec.EXACTLY));
             }
         };
-        frame.setBackground(ui.rounded(colors.selected(),13));
+        frame.setBackground(ui.cardShape(colors.selected()));
         frame.setClipToOutline(true);
         ImageView photo=new ImageView(activity);
         photo.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -392,7 +392,7 @@ final class AudiobookShelf {
         number.setBackground(ui.rounded(0xb3201d1b,12));
         number.setPadding(ui.dp(7),ui.dp(2),ui.dp(7),ui.dp(2));
         FrameLayout.LayoutParams pos=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.START);
-        pos.setMargins(ui.dp(6),0,ui.dp(6),ui.dp(6));
+        pos.setMargins(ui.dp(12),0,ui.dp(12),ui.dp(11));
         frame.addView(number,pos);
         tile.addView(frame,new LinearLayout.LayoutParams(-1,-2));
         TextView name=ui.text(catalog.smallPreview(item).getTitle(),14,colors.ink(),true);
@@ -507,7 +507,7 @@ final class AudiobookShelf {
             poster.setImageBitmap(image);
             headlineCopy.setPadding(ui.dp(18), 0,
                     ui.dp(image == null ? 20 : 130), 0);
-            ((View) poster.getParent()).setBackground(ui.rounded(0xff102036, 24));
+            ((View) poster.getParent()).setBackground(ui.cardShape(0xff102036));
             ((FrameLayout) poster.getParent()).getChildAt(0).setVisibility(image == null ? View.VISIBLE : View.INVISIBLE);
         }
         int index = 0;

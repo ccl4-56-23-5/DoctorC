@@ -42,7 +42,7 @@ final class BookShelfHome {
         DesignHome.header(activity, ui, colors, root, "书架", true, "搜索图书", activity::searchHomeBooks);
 
         boolean wide = TabletLayout.wide(ui);
-        FrameLayout hero = DesignHome.hero(ui, R.drawable.mook_books_hero, wide ? 156 : 168, .68f, 0xe219332e, 24);
+        FrameLayout hero = DesignHome.hero(ui, R.drawable.mook_books_hero, wide ? 156 : 168, .68f, 0xe219332e);
         LinearLayout copy = DesignHome.heroText(ui, hero, wide ? 34 : 20);
         copy.addView(ui.text("已收藏" + library.bookCount() + "本书", 12, 0xffd7e5f5, true));
         LocalDate today = LocalDate.now();
@@ -195,7 +195,7 @@ final class BookShelfHome {
         card.setOnLongClickListener(v -> { activity.homeBookMenu(book, cover); return true; });
         if (row) {
             card.setPadding(ui.dp(10), ui.dp(8), ui.dp(10), ui.dp(8));
-            card.setBackground(DesignHome.surface(ui, colors.paper(), colors.rule(), 14));
+            card.setBackground(DesignHome.cardSurface(ui, colors.paper(), colors.rule()));
             Transitions.attachPress(card, 0.98f);
         }
         return card;
@@ -209,7 +209,7 @@ final class BookShelfHome {
         if (recent.isEmpty()) {
             body.addView(ui.text("开始阅读后，最近读过的书会出现在这里。", 14, colors.muted(), false));
         } else {
-            FrameLayout hero = DesignHome.hero(ui, R.drawable.mook_books_hero, 98, .64f, 0xdf223852, 12);
+            FrameLayout hero = DesignHome.hero(ui, R.drawable.mook_books_hero, 98, .64f, 0xdf223852);
             LinearLayout words = DesignHome.heroText(ui, hero, 15);
             words.addView(ui.text("最近读过的书", 20, 0xfffffaf3, true));
             words.addView(ui.text(recent.size() + " 本 · 按最近阅读排序", 12, 0xffdbe6f3, false));

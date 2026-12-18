@@ -378,8 +378,8 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
         update(rateButton, label)
         rateButton.contentDescription = "播放倍速 " + label + if (selected != null && music.rates.overrideOf(selected.key) != null) " 单曲" else " 全局"
         val bitmap = music.cover
-        val key = selected?.takeIf { music.cachedPreview(it) != null }?.folderId
-        if (key != pictureKey || picture !== bitmap) {
+        val key = selected?.folderId
+        if (music.coverHandoff(bitmap) != CoverHandoff.HOLD && (key != pictureKey || picture !== bitmap)) {
             picture = bitmap
             pictureKey = key
             artwork(cover, bitmap, key)

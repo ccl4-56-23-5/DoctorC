@@ -73,7 +73,9 @@ final class PlayerMorph {
         float radius = mix(row.radius, player.radius, p);
         int saved = c.save();
         outline.rewind();
-        ContinuousShape.add(outline, art, radius);
+        float extent=row.cover.getParent() instanceof View parent ? ContinuousShape.cardExtent(parent) : 0;
+        if(extent>0) ContinuousShape.playerPath(outline,art,extent,player.radius,p);
+        else ContinuousShape.add(outline, art, radius);
         c.clipPath(outline);
         float side = Math.max(size, height);
         drawAt(c, player.art, left + (size - side) / 2, top + (height - side) / 2, side, side);

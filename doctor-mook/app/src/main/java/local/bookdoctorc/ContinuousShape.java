@@ -9,6 +9,52 @@ final class ContinuousShape extends GradientDrawable {
     private final Path contour = new Path();
     private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG);
     private float radius;
+    private boolean card;
+    static ContinuousShape card(int color,float radius) {
+        ContinuousShape shape=new ContinuousShape();
+        shape.card=true;
+        shape.setColor(color);
+        shape.setCornerRadius(radius);
+        return shape;
+    }
+    static float cardExtent(android.view.View view) {
+        if(view==null || !(view.getBackground() instanceof ContinuousShape shape) || !shape.card) return 0;
+        return CardGeometry.extent(shape.radius,view.getWidth(),view.getHeight());
+    }
+    // Transition to the player's original 30dp profile using the same control points as corner().
+    static void playerPath(Path path,RectF b,float start,float end,float progress){
+        float e=Math.min(.5f*Math.min(b.width(),b.height()),start+(1.25f*end-start)*progress);
+        float a=start*CardGeometry.HANDLE*(1-progress)+.799784f*end*progress;
+        float m=start*CardGeometry.MID*(1-progress)+.30689322f*end*progress;
+        path.moveTo(b.centerX(),b.top);
+        bend(path,b.right,b.top,-1,0,e,a,m);
+        bend(path,b.right,b.bottom,0,-1,e,a,m);
+        bend(path,b.left,b.bottom,1,0,e,a,m);
+        bend(path,b.left,b.top,0,1,e,a,m);
+        path.close();
+    }
+    private static void bend(Path p,float x,float y,float u,float v,float e){
+        bend(p,x,y,u,v,e,e*CardGeometry.HANDLE,e*CardGeometry.MID);
+    }
+    private static void bend(Path p,float x,float y,float u,float v,float e,float a,float m){
+        float b=2*m;
+        p.lineTo(x+e*u,y+e*v);
+        p.cubicTo(x+a*u,y+a*v,x+b*u,y+b*v,x+m*(u+v),y+m*(v-u));
+        p.cubicTo(x+b*v,y-b*u,x+a*v,y-a*u,x+e*v,y-e*u);
+    }
+    static void cardPath(Path path,RectF box,float extent){
+        cardPath(path,box.left,box.top,box.right,box.bottom,extent);
+    }
+    static void cardPath(Path path,float l,float t,float r,float b,float e){
+        if(r<=l || b<=t) return;
+        e=Math.min(e,.5f*Math.min(r-l,b-t));
+        path.moveTo((l+r)*.5f,t);
+        bend(path,r,t,-1,0,e);
+        bend(path,r,b,0,-1,e);
+        bend(path,l,b,1,0,e);
+        bend(path,l,t,0,1,e);
+        path.close();
+    }
     private int border, weight;
     private boolean dirty = true;
     ContinuousShape() { super(); }
@@ -33,7 +79,8 @@ final class ContinuousShape extends GradientDrawable {
         if (!dirty) return;
         Rect b = getBounds();
         contour.rewind();
-        add(contour,b.left,b.top,b.right,b.bottom,radius);
+        if(card) cardPath(contour,b.left,b.top,b.right,b.bottom,CardGeometry.extent(radius,b.width(),b.height()));
+        else add(contour,b.left,b.top,b.right,b.bottom,radius);
         dirty = false;
     }
     @Override public void draw(Canvas c) {
@@ -55,7 +102,10 @@ final class ContinuousShape extends GradientDrawable {
     @Override public void getOutline(Outline out) {
         update();
         if (Build.VERSION.SDK_INT>=33) out.setPath(contour);
-        else out.setRoundRect(getBounds(),radius);
+        else {
+            Rect b=getBounds();
+            out.setRoundRect(b,card ? CardGeometry.extent(radius,b.width(),b.height())/CardGeometry.SCALE : radius);
+        }
         out.setAlpha(getAlpha()/255f);
     }
 

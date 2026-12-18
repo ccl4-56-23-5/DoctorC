@@ -122,6 +122,12 @@ final class DesignHome {
         return button;
     }
 
+    static Drawable cardSurface(ShelfUi ui,int fill,int border) {
+        ContinuousShape shape=ui.cardShape(fill);
+        shape.setStroke(Math.max(1,ui.dp(.65f)),border);
+        return new RippleDrawable(ColorStateList.valueOf(ui.dark ? 0x28ffffff : 0x160a1830),shape,ui.cardShape(android.graphics.Color.WHITE));
+    }
+
     static Drawable surface(ShelfUi ui, int fill, int border, int radius) {
         GradientDrawable shape = ui.rounded(fill, radius);
         if (border != 0) shape.setStroke(Math.max(1, ui.dp(.65f)), border);
@@ -139,10 +145,10 @@ final class DesignHome {
         return button;
     }
 
-    static FrameLayout hero(ShelfUi ui, int art, int height, float align, int shade, int radius) {
-        int corner = Math.max(radius, 24);
+    static FrameLayout hero(ShelfUi ui, int art, int height, float align, int shade) {
+
         FrameLayout image = new FrameLayout(ui.context);
-        image.setBackground(ui.rounded(shade, corner));
+        image.setBackground(ui.cardShape(shade));
         image.setClipToOutline(true);
         image.setElevation(ui.dp(ui.dark ? 1 : 2));
         // Keep the photograph's original proportions and let the card crop from a consistent focal point.
@@ -168,7 +174,7 @@ final class DesignHome {
                 new int[]{shade, (shade & 0xffffff) | 0xb4000000, (shade & 0xffffff) | 0x38000000, shade & 0xffffff}));
         image.addView(overlay, new FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH));
         View rim = new View(ui.context);
-        GradientDrawable rimStroke = ui.rounded(0, corner);
+        GradientDrawable rimStroke = ui.cardShape(0);
         rimStroke.setStroke(ui.dp(1), ui.dark ? 0x2cffffff : 0x38ffffff);
         rim.setBackground(rimStroke);
         image.addView(rim, new FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH));

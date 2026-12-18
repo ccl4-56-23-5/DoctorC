@@ -190,7 +190,9 @@ final class ContentMorph {
         c.translate(x, y);
         clip.rewind();
         float radius = Math.min(Math.min(w, h) / 2, 13 * panel.getResources().getDisplayMetrics().density);
-        ContinuousShape.add(clip, 0, 0, w, h, radius);
+        float from=ContinuousShape.cardExtent(fromArt), to=ContinuousShape.cardExtent(toArt);
+        if (from>0 && to>0) ContinuousShape.cardPath(clip,0,0,w,h,mix(from,to,p));
+        else ContinuousShape.add(clip, 0, 0, w, h, radius);
         c.clipPath(clip);
         if (toArt instanceof ImageView image && image.getDrawable() != null
                 && !image.getDrawable().getBounds().isEmpty()) {

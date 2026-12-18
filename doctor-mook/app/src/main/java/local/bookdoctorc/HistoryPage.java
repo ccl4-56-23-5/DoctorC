@@ -224,7 +224,7 @@ final class HistoryPage {
 
     private LinearLayout card() {
         LinearLayout card = ui.column();
-        card.setPadding(ui.dp(15), ui.dp(14), ui.dp(15), ui.dp(15));
+        card.setPadding(ui.dp(21), ui.dp(22), ui.dp(21), ui.dp(22));
         card.setElevation(ui.dark ? 0 : ui.dp(2));
         return card;
     }
@@ -288,7 +288,7 @@ final class HistoryPage {
         }
 
         private void face(LinearLayout card) {
-            var paper = ui.rounded(ui.paper, 20);
+            var paper = ui.cardShape(ui.paper);
             paper.setStroke(ui.dp(1), ui.rule);
             card.setBackground(paper);
         }

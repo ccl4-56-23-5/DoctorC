@@ -61,12 +61,12 @@ final class LibraryPages {
 
     private LinearLayout card(LinearLayout parent,String label){
         LinearLayout box=ui.column();
-        box.setPadding(ui.dp(14),ui.dp(12),ui.dp(14),ui.dp(8));
+        box.setPadding(ui.dp(18),ui.dp(20),ui.dp(18),ui.dp(16));
         ui.settingsCardSurface(parent, box);
         if(!label.isEmpty()) {
             TextView title = ui.text(label,12,ui.accent,true);
             title.setLetterSpacing(.08f);
-            title.setPadding(ui.dp(4), 0, 0, ui.dp(4));
+            title.setPadding(ui.dp(12), 0, 0, ui.dp(4));
             box.addView(title);
         }
         parent.addView(box,new LinearLayout.LayoutParams(ShelfUi.MATCH,ShelfUi.WRAP));

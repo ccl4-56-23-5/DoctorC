@@ -179,6 +179,8 @@ final class PanelFlight extends FrameLayout {
         if (targetRadius > 0) shadow(canvas,radius,fraction);
         outline.rewind();
         if(fromMini())miniOutline(fraction);
+        else if (targetRadius==0 && ContinuousShape.cardExtent(source)>0)
+            ContinuousShape.cardPath(outline,moving,ContinuousShape.cardExtent(source)*(1-fraction));
         else ContinuousShape.add(outline, moving, radius);
         int saved = canvas.save();
         canvas.clipPath(outline);

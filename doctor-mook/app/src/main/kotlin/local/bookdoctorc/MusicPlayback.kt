@@ -118,6 +118,13 @@ internal class MusicPlayback private constructor(context: Context) {
     val duration: Long get() = engine?.duration?.takeIf { it > 0 } ?: current?.let { cachedPreview(it)?.duration } ?: 0
     val position: Long get() = musicPosition(engine?.currentPosition)
     val cover: Bitmap? get() = current?.let { cachedArtwork(it) ?: cachedPreview(it)?.thumbnail }
+    // Resolve from the live revision, never from the song that completed a background read.
+    fun coverHandoff(image: Bitmap?): CoverHandoff {
+        val song = current ?: return CoverHandoff.CLEAR
+        val key = song.revision
+        return CoverHandoff.resolve(true, image != null, cached(song) != null,
+            key in pending || key in pendingPreviews)
+    }
     val notificationArtwork: Bitmap? get() {
         val source = cover
         if (source !== notificationSource) {

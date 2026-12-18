@@ -76,7 +76,7 @@ final class ShelfUi {
     void settingsCardSurface(LinearLayout parent, LinearLayout card) {
         parent.setClipChildren(false);
         parent.setClipToPadding(false);
-        card.setBackground(rounded(paper, 22));
+        card.setBackground(cardShape(paper));
         card.setClipToOutline(true);
         card.setElevation(dp(dark ? 0 : 1));
         if (Build.VERSION.SDK_INT >= 28) {
@@ -138,6 +138,10 @@ final class ShelfUi {
 
     void spacer(LinearLayout list, int height) {
         list.addView(new View(context), new LinearLayout.LayoutParams(1, dp(height)));
+    }
+
+    ContinuousShape cardShape(int color) {
+        return ContinuousShape.card(color,dp(CardGeometry.RADIUS_DP));
     }
 
     GradientDrawable rounded(int color, int radius) {
