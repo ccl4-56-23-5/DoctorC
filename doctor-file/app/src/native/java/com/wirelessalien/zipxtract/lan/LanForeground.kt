@@ -75,6 +75,11 @@ internal class LanForeground(private val context: Context) {
     private val usb = UsbCable(context, scope, { postOffer(null, it) },
         { id, progress -> updateProgress(_receiving, id, progress) }, ::finishReceive, ::schedule)
     val usbStatus get() = usb.status
+    private val localResponder = LocalResponder(scope)
+    fun retryDiscovery() {
+        usb.retry()
+        schedule()
+    }
     private var visible = 0
     private var device: LanDevice? = null
     private var networkWatched = false
@@ -87,10 +92,13 @@ internal class LanForeground(private val context: Context) {
     private var pendingRoute: LanSubnet? = null
     private var receivingRoute: LanSubnet? = null
     private var stopReceiving: (() -> Unit)? = null
+    private val scheduled = java.util.concurrent.atomic.AtomicBoolean()
     private val refreshPoll = Runnable { schedule() }
-    private val refresh = Runnable { scope.launch {
-        usb.reconcile(device, visible > 0, _sending.value?.active == true || _receiving.value?.active == true)
-        reconcile()
+    private val refresh = Runnable { scheduled.set(false); scope.launch {
+        runCatching { usb.reconcile(device, visible > 0, _sending.value?.active == true || _receiving.value?.active == true) }
+        try { reconcile() } catch (e: CancellationException) { throw e } catch (_: Exception) {
+            localResponder.update(emptyList())
+        }
         main.removeCallbacks(refreshPoll)
         if (needsListener() || _sending.value?.active == true) main.postDelayed(refreshPoll, 1000)
     } }
@@ -108,6 +116,7 @@ internal class LanForeground(private val context: Context) {
 
     fun leave() {
         visible = (visible - 1).coerceAtLeast(0)
+        if (visible == 0) localResponder.update(emptyList())
         watchNetwork()
         schedule()
     }
@@ -220,8 +229,7 @@ internal class LanForeground(private val context: Context) {
     }
 
     private fun schedule() {
-        main.removeCallbacks(refresh)
-        main.postDelayed(refresh, 350)
+        if (scheduled.compareAndSet(false, true)) main.postDelayed(refresh, 180)
     }
 
     private fun storageAllowed(): Boolean = if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
@@ -244,13 +252,14 @@ internal class LanForeground(private val context: Context) {
         }
         if (stopped.isNotEmpty()) withContext(Dispatchers.IO) { stopped.forEach(LanReceiver::close) }
         watchNetwork()
+        if (visible == 0 || details == null || targets.isEmpty()) localResponder.update(emptyList())
         if (details == null || !needsListener()) return@withLock
         for (route in targets) {
             val listener = listeners[route] ?: startListener(route)?.also { listeners[route] = it } ?: continue
             if (visible == 0) {
                 listener.advertisement?.close()
                 listener.advertisement = null
-            } else if (listener.advertisement == null || listener.advertisedDevice != details) {
+            } else if (listener.advertisement == null || listener.advertisement?.needsRetry() == true || listener.advertisedDevice != details) {
                 listener.advertisement?.close()
                 listener.advertisement = runCatching {
                     LanAdvertisement(context.getSystemService(NsdManager::class.java), listener.receiver.endpoint,
@@ -259,6 +268,9 @@ internal class LanForeground(private val context: Context) {
                 listener.advertisedDevice = details
             }
         }
+        localResponder.update(if (visible == 0) emptyList() else listeners.map { (route, item) ->
+            LocalOffer(route, item.receiver.endpoint.port, item.fingerprint, details)
+        })
     }
 
     private fun postOffer(route: LanSubnet?, offer: LanReceiver.Offer) {

@@ -9,6 +9,7 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.os.Handler
+import android.os.SystemClock
 import android.os.Looper
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -88,10 +89,15 @@ internal fun lanSubnets(context: Context): List<LanSubnet> {
     // A USB tethering host can have a downstream interface without a ConnectivityManager Network.
     val downstream = runCatching {
         NetworkInterface.getNetworkInterfaces()?.toList().orEmpty().flatMap { nic ->
-            if (nic.name in knownInterfaces || !usbInterface.matches(nic.name) || !nic.isUp) return@flatMap emptyList()
+            if (nic.name in knownInterfaces || !nic.isUp) return@flatMap emptyList()
+            val kind = when {
+                usbInterface.matches(nic.name) -> LanLink.WIRED
+                hotspotInterface.matches(nic.name) -> LanLink.WIFI
+                else -> return@flatMap emptyList()
+            }
             nic.interfaceAddresses.mapNotNull { local ->
                 (local.address as? Inet4Address)?.let {
-                    LanSubnet(it, local.networkPrefixLength.toInt(), null, LanLink.WIRED, nic.name)
+                    LanSubnet(it, local.networkPrefixLength.toInt(), null, kind, nic.name)
                 }
             }
         }
@@ -99,7 +105,8 @@ internal fun lanSubnets(context: Context): List<LanSubnet> {
     return (connected + downstream).distinct()
 }
 
-private val usbInterface = Regex("(?:rndis|usb|ncm)[0-9]+")
+private val hotspotInterface = Regex("(?:wlan|ap|swlan|softap)[0-9]+")
+private val usbInterface = Regex("(?:rndis|usb|ncm|eth)[0-9]+")
 
 internal fun matchingLanRoutes(
     subnets: List<LanSubnet>,
@@ -121,10 +128,14 @@ internal fun matchingLanRoutes(
 
 internal class LanAdvertisement(private val nsd: NsdManager, endpoint: LanEndpoint,
                                 subnet: LanSubnet, device: LanDevice, fingerprint: String) : AutoCloseable {
+    @Volatile private var registered = false
+    @Volatile private var failed = false
+    private val started = SystemClock.elapsedRealtime()
+    fun needsRetry(): Boolean = failed || (!registered && SystemClock.elapsedRealtime() - started > 10_000)
     private val listener = object : NsdManager.RegistrationListener {
-        override fun onRegistrationFailed(info: NsdServiceInfo, error: Int) = Unit
+        override fun onRegistrationFailed(info: NsdServiceInfo, error: Int) { failed = true }
         override fun onUnregistrationFailed(info: NsdServiceInfo, error: Int) = Unit
-        override fun onServiceRegistered(info: NsdServiceInfo) = Unit
+        override fun onServiceRegistered(info: NsdServiceInfo) { registered = true }
         override fun onServiceUnregistered(info: NsdServiceInfo) = Unit
     }
 
@@ -150,9 +161,9 @@ internal class LanAdvertisement(private val nsd: NsdManager, endpoint: LanEndpoi
 }
 
 @Suppress("DEPRECATION")
-internal class LanDiscovery(private val context: Context, private val ownFingerprint: String?,
+internal class NsdRound(private val context: Context, private val ownFingerprint: String?,
                             private val changed: (List<LanPeer>) -> Unit) : AutoCloseable {
-    private data class ServiceKey(val name: String, val network: Network?, val wifiOnly: Boolean)
+    private data class ServiceKey(val name: String, val network: Network?, val scoped: Boolean)
     private data class Service(val endpoint: LanEndpoint, val fingerprint: String, val device: LanDevice,
                                val supportsTree: Boolean, val link: LanLink?, val network: Network?)
 
@@ -163,59 +174,75 @@ internal class LanDiscovery(private val context: Context, private val ownFingerp
     private val resolved = linkedMapOf<ServiceKey, Service>()
     private val waiting = ArrayDeque<ServiceKey>()
     private var lastPeers = emptyList<LanPeer>()
+    private val retries = mutableMapOf<ServiceKey, Long>()
+    private val attempts = mutableMapOf<ServiceKey, Int>()
+    private var sequence = 0L
+    private var cancelPending: (() -> Unit)? = null
     private val refresh = object : Runnable {
         override fun run() {
             synchronized(lock) {
                 if (closed) return
+                val now = SystemClock.elapsedRealtime()
+                retries.filterValues { it <= now }.keys.forEach {
+                    retries.remove(it)
+                    if (it in offered && it !in waiting) waiting.add(it)
+                }
+                resolveNext()
                 publish()
-                main.postDelayed(this, 1500)
+                main.postDelayed(this, 1000)
             }
         }
     }
     private var resolving = false
     private var closed = false
-    private fun discoveryListener(wifiOnly: Boolean) = object : NsdManager.DiscoveryListener {
+    private fun discoveryListener(scoped: Boolean) = object : NsdManager.DiscoveryListener {
         override fun onDiscoveryStarted(type: String) = Unit
         override fun onDiscoveryStopped(type: String) = Unit
         override fun onStartDiscoveryFailed(type: String, code: Int) {
-            if (!wifiOnly && Build.VERSION.SDK_INT < 33) close()
+            // The owner starts a fresh round if discovery remains empty.
         }
         override fun onStopDiscoveryFailed(type: String, code: Int) = Unit
         override fun onServiceFound(info: NsdServiceInfo) {
             synchronized(lock) {
-                val key = info.key(wifiOnly)
-                if (closed || offered.size >= 64 || offered.putIfAbsent(key, info) != null) return
-                waiting.add(key)
+                val key = info.key(scoped)
+                if (closed || (offered.size >= 64 && key !in offered)) return
+                offered[key] = info
+                retries.remove(key)
+                if (key !in waiting) waiting.add(key)
                 resolveNext()
             }
         }
         override fun onServiceLost(info: NsdServiceInfo) {
             synchronized(lock) {
-                val key = info.key(wifiOnly)
+                val key = info.key(scoped)
                 offered.remove(key)
+                attempts.remove(key)
+                retries.remove(key)
                 waiting.remove(key)
                 if (resolved.remove(key) != null) publish()
             }
         }
     }
 
-    private val listener = discoveryListener(wifiOnly = false)
-    private val wifiListener = discoveryListener(wifiOnly = true)
+    private val listener = discoveryListener(scoped = false)
+    private val scopedListener = discoveryListener(scoped = true)
 
     init {
-        nsd.discoverServices(LAN_SERVICE, NsdManager.PROTOCOL_DNS_SD, listener)
+        runCatching { nsd.discoverServices(LAN_SERVICE, NsdManager.PROTOCOL_DNS_SD, listener) }
         if (Build.VERSION.SDK_INT >= 33) {
-            val wifi = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build()
+            val request = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
+                .addTransportType(NetworkCapabilities.TRANSPORT_USB).build()
             // Discover Wi-Fi even when the system selected an Ethernet network as default.
-            runCatching { nsd.discoverServices(LAN_SERVICE, NsdManager.PROTOCOL_DNS_SD, wifi,
-                context.mainExecutor, wifiListener) }
+            runCatching { nsd.discoverServices(LAN_SERVICE, NsdManager.PROTOCOL_DNS_SD, request,
+                context.mainExecutor, scopedListener) }
         }
         main.post(refresh)
     }
 
     private fun NsdServiceInfo.networkOrNull() = if (Build.VERSION.SDK_INT >= 33) network else null
 
-    private fun NsdServiceInfo.key(wifiOnly: Boolean) = ServiceKey(serviceName, networkOrNull(), wifiOnly)
+    private fun NsdServiceInfo.key(scoped: Boolean) = ServiceKey(serviceName, networkOrNull(), scoped)
 
     private fun publish() {
         val subnets = lanSubnets(context)
@@ -238,27 +265,46 @@ internal class LanDiscovery(private val context: Context, private val ownFingerp
         val key = waiting.removeFirstOrNull() ?: return
         val info = offered[key] ?: return resolveNext()
         resolving = true
+        val token = ++sequence
+        lateinit var timeout: Runnable
         fun complete(service: NsdServiceInfo?) {
             synchronized(lock) {
+                if (closed || token != sequence) return
+                sequence++
+                main.removeCallbacks(timeout)
+                cancelPending = null
                 resolving = false
-                if (closed) return
-                if (offered[key] === info && service != null) {
-                    readService(service, key.network)?.takeIf { it.fingerprint != ownFingerprint }?.let {
-                        resolved[key] = it
-                        publish()
+                if (offered[key] === info) {
+                    val peer = service?.let { runCatching { readService(it, key.network) }.getOrNull() }
+                    if (peer != null) {
+                        attempts.remove(key)
+                        if (peer.fingerprint != ownFingerprint) {
+                            resolved[key] = peer
+                            retries[key] = SystemClock.elapsedRealtime() + 20_000
+                            publish()
+                        }
+                    } else {
+                        val failures = (attempts[key] ?: 0) + 1
+                        attempts[key] = failures
+                        if (failures >= 3 && resolved.remove(key) != null) publish()
+                        retries[key] = SystemClock.elapsedRealtime() + retryDelay(failures)
                     }
                 }
-                resolveNext()
+                main.post { synchronized(lock) { resolveNext() } }
             }
         }
-        try {
-            nsd.resolveService(info, object : NsdManager.ResolveListener {
-                override fun onResolveFailed(service: NsdServiceInfo, code: Int) = complete(null)
-                override fun onServiceResolved(service: NsdServiceInfo) = complete(service)
-            })
-        } catch (_: RuntimeException) {
-            complete(null)
+        val callback = object : NsdManager.ResolveListener {
+            override fun onResolveFailed(service: NsdServiceInfo, code: Int) = complete(null)
+            override fun onServiceResolved(service: NsdServiceInfo) = complete(service)
         }
+        val stop: () -> Unit = {
+            if (Build.VERSION.SDK_INT >= 34) runCatching { nsd.stopServiceResolution(callback) }
+            Unit
+        }
+        timeout = Runnable { complete(null); stop() }
+        cancelPending = { main.removeCallbacks(timeout); stop() }
+        main.postDelayed(timeout, 4000)
+        try { nsd.resolveService(info, callback) } catch (_: RuntimeException) { complete(null) }
     }
 
     private fun readService(info: NsdServiceInfo, observedNetwork: Network?): Service? {
@@ -285,10 +331,12 @@ internal class LanDiscovery(private val context: Context, private val ownFingerp
             if (closed) return
             closed = true
             waiting.clear()
+            cancelPending?.invoke()
+            cancelPending = null
             main.removeCallbacks(refresh)
         }
         runCatching { nsd.stopServiceDiscovery(listener) }
-        if (Build.VERSION.SDK_INT >= 33) runCatching { nsd.stopServiceDiscovery(wifiListener) }
+        if (Build.VERSION.SDK_INT >= 33) runCatching { nsd.stopServiceDiscovery(scopedListener) }
     }
 }
 

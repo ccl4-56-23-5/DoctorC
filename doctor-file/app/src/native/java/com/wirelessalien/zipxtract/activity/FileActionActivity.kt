@@ -229,6 +229,8 @@ abstract class FileActionActivity : Activity() {
     private var incomingDialog: MotionDialog? = null
     private var displayedOffer: LanReceiver.Offer? = null
     private var deviceChooser: MotionDialog? = null
+    private var chooserVisibility: ((Boolean) -> Unit)? = null
+    private var lanStarted = false
 
     protected fun releaseMigration(file: File) {
         lan.release { BookMigration.discard(file) }
@@ -245,9 +247,13 @@ abstract class FileActionActivity : Activity() {
     override fun onStart() {
         super.onStart()
         lan.enter(LanDevice.current(this, foldDetected))
+        lanStarted = true
+        chooserVisibility?.invoke(true)
     }
 
     override fun onStop() {
+        lanStarted = false
+        chooserVisibility?.invoke(false)
         lan.leave()
         super.onStop()
     }
@@ -329,6 +335,15 @@ abstract class FileActionActivity : Activity() {
         var pendingRelease = onRelease
         var networkPeers = emptyList<LanPeer>()
         var unavailable = false
+        var searchRound = 0
+        lateinit var startSearch: () -> Unit
+        fun retryButton() = primary("重新搜索") {
+            if (!dismissed && !chosen) {
+                lan.retryDiscovery()
+                startSearch()
+                notice("正在重新搜索有线和无线设备")
+            }
+        }
         data class Target(val device: LanDevice, val link: LanLink, val directUsb: Boolean, val send: () -> Boolean)
         fun render() {
             if (dismissed || chosen) return
@@ -341,7 +356,8 @@ abstract class FileActionActivity : Activity() {
             }
             if (peers.isEmpty()) {
                 val title = if (unavailable && usb.hint == null) "暂时无法发现设备" else "正在搜索接收设备"
-                content.lanRow(emptyState(title, usb.hint ?: "让接收设备保持打开 FileDoctorC", "transfer"))
+                content.lanRow(emptyState(title, usb.hint ?: "请让两台设备打开 FileDoctorC，连接同一局域网，或通过 USB 数据线连接并授权。", "transfer"))
+                content.lanRow(retryButton())
                 return
             }
             usb.hint?.let { content.lanRow(label(it, 13f, colors.secondary)) }
@@ -364,33 +380,52 @@ abstract class FileActionActivity : Activity() {
                 repeat(columns - group.size) { row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)) }
                 content.lanRow(row)
             }
+            content.lanRow(retryButton())
         }
-        render()
+        startSearch = {
+            val token = ++searchRound
+            discovery?.close()
+            discovery = null
+            unavailable = false
+            networkPeers = emptyList()
+            render()
+            scope.launch {
+                try {
+                    val own = lan.ownFingerprint()
+                    if (!dismissed && token == searchRound) discovery = LanDiscovery(this@FileActionActivity, own) { peers ->
+                        if (token == searchRound) { networkPeers = peers; render() }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    if (token == searchRound) { unavailable = true; render() }
+                }
+            }
+        }
+        chooserVisibility = { visible ->
+            if (visible && !chosen && !dismissed) startSearch()
+            else {
+                ++searchRound
+                discovery?.close()
+                discovery = null
+            }
+        }
         val usbUpdates = scope.launch { lan.usbStatus.collect { render() } }
         page.dialog.setOnDismissListener {
             dismissed = true
             usbUpdates.cancel()
             discovery?.close()
-            if (deviceChooser === page.dialog) deviceChooser = null
+            if (deviceChooser === page.dialog) {
+                deviceChooser = null
+                chooserVisibility = null
+            }
             lan.release(pendingRelease)
             pendingRelease = null
             openDialogs.remove(page.dialog)
         }
         sizeDialog(page)
         page.dialog.show()
-        scope.launch {
-            try {
-                val own = lan.ownFingerprint()
-                if (!dismissed) discovery = LanDiscovery(this@FileActionActivity, own) { peers ->
-                    runOnUiThread { networkPeers = peers; render() }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                unavailable = true
-                render()
-            }
-        }
+        if (lanStarted) startSearch()
     }
 
     private fun showIncoming(offer: LanReceiver.Offer?) {

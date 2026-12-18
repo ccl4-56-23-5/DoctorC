@@ -46,7 +46,15 @@ internal class UsbCable(
     private val _status = MutableStateFlow(Status())
     val status = _status.asStateFlow()
     private val requested = mutableSetOf<String>()
-    private val probed = mutableSetOf<String>()
+    private var probe = AccessoryProbe()
+
+    fun retry() {
+        if (_status.value.peer != null) return
+        if ((opening || link != null) && SystemClock.elapsedRealtime() - startTime >= 3000) reset(attachedKey)
+        requested.clear()
+        probe.retry()
+        retryAt = 0
+    }
     private var link: UsbTransfer? = null
     private var attachedKey: String? = null
     private var startTime = 0L
@@ -57,7 +65,12 @@ internal class UsbCable(
     init {
         if (usb != null) ContextCompat.registerReceiver(context, object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) { refresh() }
-        }, IntentFilter(permissionAction), ContextCompat.RECEIVER_NOT_EXPORTED)
+        }, IntentFilter(permissionAction).apply {
+            addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
+            addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+            addAction(UsbManager.ACTION_USB_ACCESSORY_ATTACHED)
+            addAction(UsbManager.ACTION_USB_ACCESSORY_DETACHED)
+        }, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
     fun reconcile(device: LanDevice?, visible: Boolean, active: Boolean) {
@@ -75,7 +88,7 @@ internal class UsbCable(
         requested.retainAll(devices.mapTo(mutableSetOf()) { it.deviceName }.apply {
             if (accessory != null && key != null) add(key)
         })
-        probed.retainAll(devices.map { it.deviceName }.toSet())
+
         if (key != attachedKey) reset(key)
         if (key == null) return
         if (opening || link != null) {
@@ -95,14 +108,20 @@ internal class UsbCable(
                 request(key) { usb.requestPermission(host, permissionIntent()) }
             } else if (isAccessoryMode(host)) {
                 open(device) { hostPipe(host) }
-            } else if (probed.add(key)) {
+            } else if (probe.begin(SystemClock.elapsedRealtime())) {
                 val round = generation
                 _status.value = Status(hint = "正在协商 USB 直连，请在另一台设备确认配件授权")
                 scope.launch(Dispatchers.IO) {
                     val supported = runCatching { startAccessoryMode(host) }.getOrDefault(false)
                     scope.launch(Dispatchers.Main.immediate) {
-                        if (round == generation && !supported) {
-                            _status.value = Status(hint = "对端未开放 USB 配件协议，请保持文件传输模式并重新插线")
+                        if (round == generation) {
+                            probe.finish(SystemClock.elapsedRealtime(), supported)
+                            _status.value = Status(hint = when {
+                                supported -> "等待对端切换 USB 配件模式并授权"
+                                probe.exhausted -> "请在对端选择 USB 文件传输模式，再点重新搜索"
+                                else -> "正在重试 USB 直连，请保持两端应用打开"
+                            })
+                            refresh()
                         }
                     }
                 }
@@ -113,7 +132,7 @@ internal class UsbCable(
     private fun request(key: String, run: () -> Unit) {
         _status.value = Status(hint = "请完成系统 USB 授权，并保持两端 FileDoctorC 打开")
         if (requested.add(key) && runCatching(run).isFailure) {
-            _status.value = Status(hint = "USB 授权未能打开，请重新插线")
+            _status.value = Status(hint = "USB 授权未能打开，请点重新搜索")
         }
     }
 
@@ -172,6 +191,7 @@ internal class UsbCable(
         val previous = link
         generation++
         attachedKey = key
+        probe = AccessoryProbe()
         link = null
         opening = false
         retryAt = 0
@@ -201,8 +221,12 @@ internal class UsbCable(
     }
 
     private fun hostPipe(device: UsbDevice): UsbPipe? {
-        if (device.interfaceCount == 0) return null
-        val iface = device.getInterface(0)
+        val iface = (0 until device.interfaceCount).map(device::getInterface).firstOrNull {
+            !(it.interfaceClass == UsbConstants.USB_CLASS_VENDOR_SPEC && it.interfaceSubclass == 0x42 &&
+                it.interfaceProtocol == 1) && (0 until it.endpointCount).map(it::getEndpoint)
+                    .filter { ep -> ep.type == UsbConstants.USB_ENDPOINT_XFER_BULK }
+                    .map { ep -> ep.direction }.toSet().containsAll(listOf(UsbConstants.USB_DIR_IN, UsbConstants.USB_DIR_OUT))
+        } ?: return null
         val endpoints = (0 until iface.endpointCount).map(iface::getEndpoint)
             .filter { it.type == UsbConstants.USB_ENDPOINT_XFER_BULK }
         val receive = endpoints.firstOrNull { it.direction == UsbConstants.USB_DIR_IN } ?: return null
@@ -219,7 +243,7 @@ internal class UsbCable(
         usb.openAccessory(accessory)?.let(::AccessoryPipe)
 
     private fun isAccessoryMode(device: UsbDevice) =
-        device.vendorId == 0x18d1 && device.productId in 0x2d00..0x2d01
+        device.vendorId == 0x18d1 && device.productId in setOf(0x2d00, 0x2d01, 0x2d04, 0x2d05)
 
     private fun isAndroidUsbCandidate(device: UsbDevice) = (0 until device.interfaceCount).any { index ->
         val iface = device.getInterface(index)
