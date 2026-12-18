@@ -29,7 +29,8 @@ final class AudiobookPage {
     final View background;
     private final LinearLayout transport, tools;
     private boolean settled;
-    private final TextView album, track, elapsed, length, chapters;
+    private final TextView album, track, elapsed, length;
+    private final View chapters;
     private final ImageButton play, previous, next;
     private final SeekBar seek;
     final TurntableDeck deck;
@@ -78,7 +79,7 @@ final class AudiobookPage {
         this.ui = ui;
         this.playback = playback;
         view = ui.column();
-        background = new View(activity);
+        background = new View(ui.context);
         colors = Colors.forMode(ui.dark);
         background.setBackgroundColor(colors.paper());
         var screen = activity.getResources().getConfiguration();
@@ -93,15 +94,9 @@ final class AudiobookPage {
         FrameLayout slot = new FrameLayout(activity);
         screenFrame = new FrameLayout(activity) {
             @Override protected void onMeasure(int widthSpec, int heightSpec) {
-                if (ratio > 0) {
-                    int w = MeasureSpec.getSize(widthSpec);
-                    int h = MeasureSpec.getMode(heightSpec) == MeasureSpec.UNSPECIFIED ? deckHeight
-                            : Math.min(deckHeight, MeasureSpec.getSize(heightSpec));
-                    widthSpec = MeasureSpec.makeMeasureSpec(Math.min(w, Math.round(h * ratio)), MeasureSpec.EXACTLY);
-                    heightSpec = MeasureSpec.makeMeasureSpec(Math.min(h, Math.round(w / ratio)), MeasureSpec.EXACTLY);
-                } else {
-                    heightSpec = MeasureSpec.makeMeasureSpec(deckHeight, MeasureSpec.EXACTLY);
-                }
+                int w = MeasureSpec.getSize(widthSpec);
+                int height = deck.getVisibility() == View.VISIBLE ? deckHeight : (int)Math.round(w / Math.sqrt(2));
+                heightSpec = MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY);
                 super.onMeasure(widthSpec, heightSpec);
             }
         };
@@ -114,7 +109,15 @@ final class AudiobookPage {
         view.setTag(R.id.podcast_screen,screenFrame);
         screenFrame.setOutlineProvider(roundedVideo);
         screenFrame.addView(deck);
-        video = new android.view.TextureView(activity);
+        video = new android.view.TextureView(activity) {
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                int w = MeasureSpec.getSize(widthSpec), h = MeasureSpec.getSize(heightSpec);
+                // Fit only the texture. Fullscreen uses its actual bounds as the transition endpoint.
+                if (ratio > 0) {
+                    setMeasuredDimension(Math.min(w, Math.round(h * ratio)), Math.min(h, Math.round(w / ratio)));
+                } else super.onMeasure(widthSpec, heightSpec);
+            }
+        };
         VideoTaps.bind(video, playback);
         video.setOutlineProvider(roundedVideo);
         video.setClipToOutline(true);
@@ -211,14 +214,16 @@ final class AudiobookPage {
 
         ui.spacer(controls, 12);
         tools = ui.row();
+        tools.setGravity(Gravity.CENTER_VERTICAL);
         tools.setPadding(ui.dp(5), ui.dp(3), ui.dp(5), ui.dp(3));
         tools.setBackground(ui.rounded(colors.control(),24));
         chapters = utility("章节目录", Symbol.LIST, activity::showAudioChapters);
         tools.addView(chapters, new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
-        View split = new View(activity);
-        split.setBackgroundColor(colors.border());
-        tools.addView(DanmakuOptions.button(activity,ui),new LinearLayout.LayoutParams(ui.dp(62),ui.dp(42)));
-        tools.addView(split, new LinearLayout.LayoutParams(ui.dp(1), ui.dp(19)));
+        addDivider();
+        View comments = utility("弹幕", Symbol.COMMENTS, v -> DanmakuOptions.show(activity, ui));
+        comments.setContentDescription("内嵌弹幕设置");
+        tools.addView(comments, new LinearLayout.LayoutParams(0, ShelfUi.WRAP, .78f));
+        addDivider();
         tools.addView(utility("播放设置", Symbol.SETTINGS, activity::showAudioSettings),
                 new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
         controls.addView(tools);
@@ -326,11 +331,12 @@ final class AudiobookPage {
         if (ratio != nextRatio) {
             ratio = nextRatio;
             scheduleFullscreen();
-            screenFrame.requestLayout();
+            video.requestLayout();
         }
         // A missing video size may just mean that the decoder has not delivered a frame yet.
         boolean audioOnly = ready && playback.getAudioOnly();
         if (audioOnly != (deck.getVisibility() == View.VISIBLE)) {
+            screenFrame.requestLayout();
             deck.setVisibility(audioOnly ? View.VISIBLE : View.INVISIBLE);
             screenFrame.setClipToOutline(!audioOnly);
             screenFrame.setBackgroundColor(audioOnly ? Color.TRANSPARENT : Color.BLACK);
@@ -415,25 +421,38 @@ final class AudiobookPage {
         action.setScaleType(ImageView.ScaleType.CENTER);
         action.setPadding(0, 0, 0, 0);
         action.setOnClickListener(v -> click.run());
-        action.setElevation(ui.dp(primary ? 3 : 1));
-        if (primary) {
-            action.setBackground(press(ui,ui.rounded(colors.accent(),40),40));
-        } else {
-            action.setBackground(press(ui, ui.rounded(Color.TRANSPARENT, 32), 32));
-        }
+        action.setStateListAnimator(null);
+        GradientDrawable disk = new GradientDrawable();
+        disk.setShape(GradientDrawable.OVAL);
+        disk.setColor(primary ? colors.accent() : colors.control());
+        GradientDrawable mask = new GradientDrawable();
+        mask.setShape(GradientDrawable.OVAL);
+        mask.setColor(Color.WHITE);
+        action.setBackground(new RippleDrawable(ColorStateList.valueOf(0x30ffffff), disk, mask));
         return action;
     }
 
-    private TextView utility(String label, Symbol symbol, View.OnClickListener click) {
-        TextView action = button(ui, colors, label, () -> {});
-        action.setTextSize(13);
-        action.setSingleLine(false);
-        action.setMaxLines(2);
+    private void addDivider() {
+        View split = new View(ui.context);
+        split.setBackgroundColor(colors.border());
+        tools.addView(split, new LinearLayout.LayoutParams(ui.dp(1), ui.dp(18)));
+    }
+
+    private View utility(String label, Symbol symbol, View.OnClickListener click) {
+        LinearLayout action = ui.row();
         action.setGravity(Gravity.CENTER);
-        action.setMinHeight(ui.dp(44));
-        action.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4));
-        action.setCompoundDrawablePadding(ui.dp(8));
-        action.setCompoundDrawablesRelativeWithIntrinsicBounds(glyph(symbol, 15, colors.accent()), null, null, null);
+        action.setMinimumHeight(ui.dp(48));
+        ImageView icon = new ImageView(ui.context);
+        icon.setImageDrawable(glyph(symbol, 18, colors.accent()));
+        action.addView(icon, new LinearLayout.LayoutParams(ui.dp(18), ui.dp(18)));
+        TextView text = ui.text(label, 13, colors.accent(), true);
+        text.setGravity(Gravity.CENTER);
+        text.setMaxLines(2);
+        text.setIncludeFontPadding(false);
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(ShelfUi.WRAP, ShelfUi.WRAP);
+        size.setMarginStart(ui.dp(4));
+        action.addView(text, size);
+        action.setContentDescription(label);
         action.setBackground(press(ui, ui.rounded(Color.TRANSPARENT, 24), 24));
         action.setOnClickListener(click);
         return action;
@@ -464,7 +483,7 @@ final class AudiobookPage {
         return new PlayerGlyph(symbol, ui.dp(size), ink);
     }
 
-    enum Symbol { PLAY, PAUSE, PREVIOUS, NEXT, SETTINGS, LIST, COLLAPSE }
+    enum Symbol { PLAY, PAUSE, PREVIOUS, NEXT, SETTINGS, COMMENTS, LIST, COLLAPSE }
 
     static final class PlayerGlyph extends Drawable {
         private final Symbol symbol;
@@ -520,10 +539,19 @@ final class AudiobookPage {
                     triangle(canvas, 5, 17, 5, 19);
                 }
                 case SETTINGS -> {
-                    canvas.drawLine(4, 8, 20, 8, paint);
-                    canvas.drawLine(4, 16, 20, 16, paint);
-                    canvas.drawRoundRect(8, 5, 11, 11, 1, 1, paint);
-                    canvas.drawRoundRect(14, 13, 17, 19, 1, 1, paint);
+                    paint.setStrokeWidth(2);
+                    canvas.drawCircle(12, 12, 7, paint);
+                    canvas.drawCircle(12, 12, 2.6f, paint);
+                    paint.setStrokeWidth(3);
+                    for (int i=0; i<8; i++) {
+                        canvas.drawLine(12, 4, 12, 2.6f, paint);
+                        canvas.rotate(45, 12, 12);
+                    }
+                }
+                case COMMENTS -> {
+                    canvas.drawRoundRect(2, 4, 22, 20, 4, 4, paint);
+                    canvas.drawLine(6, 10, 13, 10, paint);
+                    canvas.drawLine(11, 14, 18, 14, paint);
                 }
                 case LIST -> {
                     for (int y = 6; y <= 18; y += 6) {

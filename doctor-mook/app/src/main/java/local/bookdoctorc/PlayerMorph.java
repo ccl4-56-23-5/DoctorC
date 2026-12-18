@@ -68,19 +68,21 @@ final class PlayerMorph {
         float size = mix(start.width(), end.width(), p);
         float left = mix(start.left, end.left, p);
         float top = mix(start.top, end.top, p) - .32f * bend;
-        art.set(left, top, left + size, top + size);
+        float height = mix(start.height(), end.height(), p);
+        art.set(left, top, left + size, top + height);
         float radius = mix(row.radius, player.radius, p);
         int saved = c.save();
         outline.rewind();
         ContinuousShape.add(outline, art, radius);
         c.clipPath(outline);
-        drawAt(c, player.art, left, top, size, size);
+        float side = Math.max(size, height);
+        drawAt(c, player.art, left + (size - side) / 2, top + (height - side) / 2, side, side);
         c.restoreToCount(saved);
 
         float dx = 1.08f * bend, dy = .68f * bend;
         text(c, row.title, player.title, p, dx, dy);
         text(c, row.subtitle, player.subtitle, p, dx, dy);
-        if (!row.mini && row.tail.length() > 0) text(c, row.tail, player.duration, p, 0, 0);
+        if (!row.mini && row.tail != null && row.tail.length() > 0) text(c, row.tail, player.duration, p, 0, 0);
         else growBottom(c, player.duration, box, p, dy);
         grow(c, player.header, box, p);
         grow(c, player.rate, box, p);

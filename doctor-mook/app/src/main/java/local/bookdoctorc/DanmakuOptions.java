@@ -14,7 +14,7 @@ final class DanmakuOptions {
         return v;
     }
 
-    private static void show(MainActivity a,ShelfUi ui){
+    static void show(MainActivity a,ShelfUi ui){
         var prefs=a.getSharedPreferences("embedded_comments",0);
         LinearLayout panel=ui.column();
         var colors=DesignHome.podcast(ui.dark);
