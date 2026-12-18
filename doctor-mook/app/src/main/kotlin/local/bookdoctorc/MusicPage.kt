@@ -34,11 +34,10 @@ internal class MusicPage(
     private val viewport: TrackViewport, private val music: MusicPlayback, host: FrameLayout
 ) {
     internal val colors = colors(ui)
-    private val poster = FrameLayout(activity)
-    private var pick: MusicStore.Song? = null
-    private var pickArt: ArtBinding? = null
-    private val pickTitle = label(ui, "", 23, Color.WHITE, true)
-    private val pickArtist = label(ui, "", 13, 0xffdae7fa.toInt(), false)
+    private val picksHeader = ui.text("猜你想听", 17, colors.ink(), true)
+    private val rail = HorizontalScrollView(activity)
+    private val posters = ui.row()
+    private val picks = ArrayList<Pick>()
     private val featured = FrameLayout(activity)
     private val playlists = ui.row()
     private val songs = ui.column()
@@ -83,8 +82,13 @@ internal class MusicPage(
             columns.addView(tracks, LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1.05f))
             content.addView(columns)
         }
-        setupPoster()
-        library.addView(poster, LinearLayout.LayoutParams(ShelfUi.MATCH, ui.px(if (wide) 224 else 182)))
+        library.addView(picksHeader)
+        rail.isHorizontalScrollBarEnabled = false
+        rail.addView(posters, FrameLayout.LayoutParams(ShelfUi.WRAP, ShelfUi.WRAP))
+        library.addView(rail, LinearLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP).apply { topMargin = ui.px(9) })
+        rail.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
+            if (right - left != oldRight - oldLeft) sizePosters(right - left)
+        }
         library.addView(featured, LinearLayout.LayoutParams(ShelfUi.MATCH, ui.px(64)).apply { topMargin = ui.px(10) })
         ui.spacer(library, 13)
         library.addView(ui.text("歌单", 17, colors.ink(), true))
@@ -120,7 +124,7 @@ internal class MusicPage(
     private fun render() {
         if (generation != music.revision) {
             generation = music.revision
-            selectPick()
+            populatePicks()
             val oldRows = visibleRows.toList()
             playlists.removeAllViews()
             playlistArt.clear()
@@ -182,13 +186,7 @@ internal class MusicPage(
     }
 
     private fun refreshArtwork() {
-        pickArt?.let { binding ->
-            binding.refresh(music)
-            binding.tags?.let {
-                update(pickTitle, it.title)
-                update(pickArtist, it.artist)
-            }
-        }
+        picks.forEach { it.refresh() }
         feature?.art?.refresh(music)
         playlistArt.forEach { it.refresh(music) }
         val key = music.current?.key
@@ -198,59 +196,94 @@ internal class MusicPage(
         visibleRows.forEach { it.refresh(music, it.view === highlighted) }
     }
 
-    private fun setupPoster() {
-        poster.background = ui.rounded(0xff182438.toInt(), 24)
-        poster.clipToOutline = true
-        val cover = image(ui, 0)
-        poster.addView(cover, FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH))
-        poster.addView(View(activity).apply {
-            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(0xfa14243b.toInt(), 0xb6223852.toInt(), 0x24263852))
-        }, FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH))
-        val inset = ui.px(20)
-        poster.addView(ui.text("猜你想听", 14, 0xffd2e6ff.toInt(), true),
-            FrameLayout.LayoutParams(ShelfUi.WRAP, ShelfUi.WRAP).apply { setMargins(inset, inset, 0, 0) })
-        val words = ui.column()
-        words.addView(pickTitle)
-        ui.spacer(words, 4)
-        words.addView(pickArtist)
-        poster.addView(words, FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP, Gravity.BOTTOM).apply {
-            setMargins(inset, 0, ui.px(82), inset)
-        })
-        val play = ImageView(activity).apply {
-            background = ui.rounded(0xffedf5ff.toInt(), 24)
-            setImageResource(R.drawable.play_glyph)
-            setColorFilter(0xff1e344e.toInt())
-            scaleType = ImageView.ScaleType.CENTER
+    private inner class Pick(val song: MusicStore.Song, fallback: String) {
+        val card = FrameLayout(activity)
+        private val cover = image(ui, 0)
+        private val art = ArtBinding(song, cover, large = true, fallback = fallback)
+        private val title = label(ui, song.displayName, 15, Color.WHITE, true)
+        private val artist = label(ui, song.folder.substringAfterLast('/'), 11, 0xffdae7fa.toInt(), false)
+
+        init {
+            card.background = ui.rounded(0xff182438.toInt(), 18)
+            card.clipToOutline = true
+            artwork(cover, null, fallback)
+            card.addView(cover, FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH))
+            card.addView(View(activity).apply {
+                background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
+                    intArrayOf(0xfa0a1629.toInt(), 0xa7142339.toInt(), 0x10142339, 0x00142339))
+            }, FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH))
+            val words = ui.column()
+            words.addView(title)
+            ui.spacer(words, 2)
+            words.addView(artist)
+            card.addView(words, FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP, Gravity.BOTTOM).apply {
+                setMargins(ui.px(12), 0, ui.px(12), ui.px(13))
+            })
+            val play = ImageView(activity).apply {
+                background = ui.rounded(0x80122237.toInt(), 16)
+                setImageResource(R.drawable.play_glyph)
+                scaleType = ImageView.ScaleType.CENTER
+            }
+            card.addView(play, FrameLayout.LayoutParams(ui.px(30), ui.px(30), Gravity.TOP or Gravity.END).apply {
+                setMargins(0, ui.px(10), ui.px(10), 0)
+            })
+            card.setTag(R.id.track_key, song.key)
+            card.setTag(R.id.motion_art, cover)
+            card.setTag(R.id.track_parts, PlayerMorph.Row(cover, title, artist, null, ui.dp(18f), false))
+            card.setOnClickListener { playSong(activity, music, song, it) }
+            Transitions.attachPress(card, .985f)
         }
-        poster.addView(play, FrameLayout.LayoutParams(ui.px(46), ui.px(46), Gravity.BOTTOM or Gravity.END).apply {
-            setMargins(0, 0, inset, inset)
-        })
-        poster.setTag(R.id.motion_art, cover)
-        poster.setTag(R.id.track_parts, PlayerMorph.Row(cover, pickTitle, pickArtist, null, ui.dp(24f), false))
-        poster.setOnClickListener { origin -> pick?.let { playSong(activity, music, it, origin) } }
-        Transitions.attachPress(poster, .985f)
+
+        fun refresh() {
+            art.refresh(music)
+            art.tags?.let {
+                update(title, it.title)
+                update(artist, it.artist)
+            }
+        }
     }
 
-    private fun selectPick() {
+    private fun sizePosters(width: Int) {
+        if (width <= 0) return
+        val gap = ui.px(10)
+        val cardWidth = when (picks.size) {
+            1 -> width
+            2 -> (width - gap) / 2
+            else -> minOf(ui.px(190), ((width - 2 * gap) / 2.23f).roundToInt())
+        }
+        val height = if (picks.size == 1) ui.px(182) else (cardWidth * 1.26f).roundToInt().coerceIn(ui.px(150), ui.px(224))
+        picks.forEachIndexed { i, pick ->
+            pick.card.layoutParams = LinearLayout.LayoutParams(cardWidth, height).apply {
+                if (i > 0) marginStart = gap
+            }
+        }
+    }
+
+    private fun populatePicks() {
         val heard = music.history.take(30)
         val skipped = heard.mapTo(HashSet()) { it.key }
-        music.current?.let { skipped.add(it.key) }
+        val current = music.current?.key
+        if (current != null) skipped.add(current)
         val affinity = heard.groupingBy { it.folderId }.eachCount()
         val day = System.currentTimeMillis() / 86400000L
-        val song = music.tracks.maxWithOrNull(compareBy<MusicStore.Song>(
-            { it.key !in skipped }, { it.key != music.current?.key },
-            { affinity[it.folderId] ?: 0 }, { kotlin.random.Random(it.key.hashCode().toLong() xor day).nextInt() }))
-        pick = song
-        poster.visibility = if (song == null) View.GONE else View.VISIBLE
-        val cover = poster.getTag(R.id.motion_art) as ImageView
-        pickArt = song?.let {
-            artwork(cover, null, it.folderId)
-            update(pickTitle, it.displayName)
-            update(pickArtist, it.folder.substringAfterLast('/'))
-            poster.setTag(R.id.track_key, it.key)
-            ArtBinding(it, cover, large = true)
+        val order = compareBy<MusicStore.Song>({ it.key !in skipped }, { it.key != current },
+            { affinity[it.folderId] ?: 0 }, { kotlin.random.Random(it.key.hashCode().toLong() xor day).nextInt() })
+        val best = java.util.PriorityQueue(12, order)
+        for (song in music.tracks) {
+            if (best.size == 12 && order.compare(song, best.peek()) <= 0) continue
+            if (best.size == 12) best.poll()
+            best.add(song)
         }
+        posters.removeAllViews()
+        picks.clear()
+        for (song in best.sortedWith(order.reversed())) {
+            val pick = Pick(song, "pick-" + (picks.size % FALLBACK.size))
+            picks.add(pick)
+            posters.addView(pick.card)
+        }
+        rail.visibility = if (picks.isEmpty()) View.GONE else View.VISIBLE
+        picksHeader.visibility = rail.visibility
+        sizePosters(rail.width.takeIf { it > 0 } ?: ui.px(350))
     }
 
     private fun showFeature(playlist: MusicStore.Playlist?, caption: String) {
@@ -462,7 +495,7 @@ internal class MusicPage(
     }
 
     internal class ArtBinding(private val song: MusicStore.Song, private val view: ImageView,
-                             private val large: Boolean = false) {
+                             private val large: Boolean = false, private val fallback: String = song.folderId) {
         var tags: MusicMetadata.Preview? = null
             private set
         private var largeCover: Bitmap? = null
@@ -481,7 +514,7 @@ internal class MusicPage(
             val latest = model.cachedPreview(song)
             if (latest != null && tags !== latest) {
                 tags = latest
-                if (largeCover == null) artwork(view, latest.thumbnail, song.folderId)
+                if (largeCover == null) artwork(view, latest.thumbnail, fallback)
             }
             val preview = tags
             if (preview != null && (!large || largeCover != null || preview.thumbnail == null)) return
