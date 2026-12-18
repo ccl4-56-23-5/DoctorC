@@ -11,7 +11,7 @@ internal object SpeedSheet {
         val colors = MusicPage.colors(ui)
         val shell = ui.column().apply {
             setPadding(ui.dp(16f), ui.dp(17f), ui.dp(16f), ui.dp(12f))
-            background = ui.rounded(colors.card(), 24)
+            background = ContinuousShape.card(colors.card(), ui.dp(24f).toFloat())
         }
         var single = music.rates.overrideOf(song.key) != null
         val scope = ui.row()

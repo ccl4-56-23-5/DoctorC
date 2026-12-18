@@ -18,7 +18,6 @@ import kotlin.math.roundToInt
 
 import local.bookdoctorc.MusicPage.Companion.colors
 import local.bookdoctorc.MusicPage.Companion.iconButton
-import local.bookdoctorc.MusicPage.Companion.image
 import local.bookdoctorc.MusicPage.Companion.label
 import local.bookdoctorc.MusicPage.Companion.artwork
 import local.bookdoctorc.MusicPage.Companion.update
@@ -32,7 +31,7 @@ import local.bookdoctorc.MusicPage.Row
 internal class MusicPlayerView(private val activity: MainActivity, private val ui: ShelfUi, private val music: MusicPlayback) {
     val view = ui.column()
     val backdrop = MusicPlayerBackdrop(ui)
-    private val cover = image(ui, 30)
+    private val cover = MusicPage.cardImage(ui)
     private val colors = colors(ui)
     private val title = label(ui, "", 26, colors.ink(), true).apply {
         letterSpacing = -.026f
@@ -190,7 +189,7 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
         buttons.setPadding(ui.px(4),ui.px(5),ui.px(4),ui.px(5))
         controls.addView(buttons)
         view.setTag(R.id.player_parts, PlayerMorph.Player(backdrop, artStage, title, sub,
-            rateButton, seek, position, duration, buttons, ui.dp(30f)))
+            rateButton, seek, position, duration, buttons, cover))
         lyricFrame(0f)
         view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) = Unit
@@ -345,7 +344,7 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
     private fun showQueue(anchor: View) {
         val shell = ui.column()
         shell.setPadding(ui.px(13), ui.px(8), ui.px(13), ui.px(12))
-        shell.background = ui.rounded(colors.card(), 24)
+        shell.background = ContinuousShape.card(colors.card(), ui.dp(24f).toFloat())
         val header = ui.row()
         header.gravity = Gravity.CENTER_VERTICAL
         header.addView(ui.text("播放队列", 18, colors.ink(), true), LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1f))

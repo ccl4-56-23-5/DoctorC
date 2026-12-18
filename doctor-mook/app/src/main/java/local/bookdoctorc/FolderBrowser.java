@@ -289,7 +289,7 @@ final class FolderBrowser {
             row.setPadding(ui.dp(12),0,ui.dp(12),0);
             row.setMinimumHeight(ui.dp(54));
             boolean checked=selected.containsKey(item.uri);
-            row.setBackground(ui.rounded(checked?(ui.dark?0xff574432:0xffeddcc2):android.graphics.Color.TRANSPARENT,12));
+            row.setBackground(ui.cardShape(checked?(ui.dark?0xff574432:0xffeddcc2):android.graphics.Color.TRANSPARENT));
             TextView icon=ui.text(item.directory?"▰":"▤",19,ui.accent,true);
             row.addView(icon,new LinearLayout.LayoutParams(ui.dp(33),ShelfUi.WRAP));
             TextView name=ui.text(item.name,15,ui.ink,false);

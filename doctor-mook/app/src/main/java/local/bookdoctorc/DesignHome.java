@@ -124,7 +124,7 @@ final class DesignHome {
 
     static Drawable cardSurface(ShelfUi ui,int fill,int border) {
         ContinuousShape shape=ui.cardShape(fill);
-        shape.setStroke(Math.max(1,ui.dp(.65f)),border);
+        if (border!=0) shape.setStroke(Math.max(1,ui.dp(.65f)),border);
         return new RippleDrawable(ColorStateList.valueOf(ui.dark ? 0x28ffffff : 0x160a1830),shape,ui.cardShape(android.graphics.Color.WHITE));
     }
 

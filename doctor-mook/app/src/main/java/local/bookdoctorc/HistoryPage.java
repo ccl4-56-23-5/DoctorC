@@ -402,7 +402,7 @@ final class HistoryPage {
             int foreground = foreground(fill);
             boolean chosen = date.equals(selected);
             day.setTextColor(foreground);
-            var tile = ui.rounded(fill, 7);
+            var tile = ui.cardShape(fill);
             if (chosen) tile.setStroke(ui.dp(2), foreground);
             day.setBackground(tile);
             day.setSelected(chosen);
@@ -416,7 +416,7 @@ final class HistoryPage {
             legend.addView(ui.text("少  ", 11, muted(), false));
             for (int i = 0; i < colors().length; i++) {
                 View swatch = new View(ui.context);
-                var shape = ui.rounded(colors()[i], 3);
+                var shape = ui.cardShape(colors()[i]);
                 shape.setStroke(ui.dp(1), ui.rule);
                 swatch.setBackground(shape);
                 swatch.setContentDescription(i == 0 && (listening || isMusic) ? "无播放" : RANGES[i]);
@@ -494,7 +494,7 @@ final class HistoryPage {
                 LinearLayout row = ui.row();
                 row.setMinimumHeight(ui.dp(64));
                 row.setPadding(ui.dp(5), ui.dp(6), ui.dp(5), ui.dp(6));
-                row.setBackground(PaperMenu.press(ui, Color.TRANSPARENT, 9));
+                row.setBackground(DesignHome.cardSurface(ui, Color.TRANSPARENT, 0));
                 VinylFace disc = addAlbumCover(row, recordCovers, entry, 52);
                 LinearLayout copy = ui.column();
                 copy.setPadding(ui.dp(11), 0, 0, 0);

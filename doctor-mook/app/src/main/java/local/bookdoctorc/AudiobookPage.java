@@ -216,7 +216,7 @@ final class AudiobookPage {
         tools = ui.row();
         tools.setGravity(Gravity.CENTER_VERTICAL);
         tools.setPadding(ui.dp(5), ui.dp(3), ui.dp(5), ui.dp(3));
-        tools.setBackground(ui.rounded(colors.control(),24));
+        tools.setBackground(ui.cardShape(colors.control()));
         chapters = utility("章节目录", Symbol.LIST, activity::showAudioChapters);
         tools.addView(chapters, new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
         addDivider();
@@ -469,7 +469,7 @@ final class AudiobookPage {
     }
 
     static GradientDrawable surface(ShelfUi ui, Colors colors) {
-        var background = ui.rounded(colors.card(), 17);
+        var background = ui.cardShape(colors.card());
         background.setStroke(ui.dp(1), colors.border());
         return background;
     }

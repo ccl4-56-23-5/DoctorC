@@ -153,8 +153,8 @@ final class PanelFlight extends FrameLayout {
             moving.set(panel.getLeft(),panel.getTop()+offset,panel.getRight(),getHeight()+offset);
             canvas.translate(0,offset);
             outline.rewind();
-            ContinuousShape.add(outline,panel.getLeft(),panel.getTop(),panel.getRight(),panel.getBottom(),
-                    targetRadius,targetRadius,0,0);
+            ContinuousShape.topCardPath(outline,panel.getLeft(),panel.getTop(),panel.getRight(),
+                    panel.getBottom(),ContinuousShape.cardExtent(panel));
             canvas.clipPath(outline);
             canvas.drawColor(fallbackColor);
             drawChild(canvas,panel,time);
@@ -176,11 +176,14 @@ final class PanelFlight extends FrameLayout {
         float initialRadius = deck == null ? sourceRadius
                 : Math.min(sourceRadius, Math.min(origin.width(), origin.height()) / 2f);
         float radius = mix(initialRadius, targetRadius, fraction);
-        if (targetRadius > 0) shadow(canvas,radius,fraction);
+        float destination=targetRadius>0 ? ContinuousShape.cardExtent(panel) : 0;
+        float initial=ContinuousShape.cardExtent(source);
+        float extent=mix(initial>0 ? initial : initialRadius*CardGeometry.SCALE,destination,fraction);
+        if (targetRadius > 0) shadow(canvas,destination>0 ? extent : radius,fraction,destination>0);
         outline.rewind();
         if(fromMini())miniOutline(fraction);
-        else if (targetRadius==0 && ContinuousShape.cardExtent(source)>0)
-            ContinuousShape.cardPath(outline,moving,ContinuousShape.cardExtent(source)*(1-fraction));
+        else if (destination>0 || (targetRadius==0 && initial>0))
+            ContinuousShape.cardPath(outline,moving,extent);
         else ContinuousShape.add(outline, moving, radius);
         int saved = canvas.save();
         canvas.clipPath(outline);
@@ -263,14 +266,19 @@ final class PanelFlight extends FrameLayout {
     }
 
     // Taper the penumbra below the card. No elevation outline or solid offset copy.
-    private void shadow(Canvas c,float radius,float p) {
+    private void shadow(Canvas c,float radius,float p,boolean adaptive) {
         float dp=getResources().getDisplayMetrics().density*p;
         paint.setColor(0xff071527);
         for (int i=16;i>=1;i--) {
             float u=i/16f;
             float spread=(u*7-4)*dp;
             paint.setAlpha(Math.round((1-u*u)*5*p));
-            ContinuousShape.draw(c,moving.left-spread,moving.top+5*dp-spread,
+            if(adaptive){
+                outline.rewind();
+                ContinuousShape.cardPath(outline,moving.left-spread,moving.top+5*dp-spread,
+                        moving.right+spread,moving.bottom+5*dp+spread,Math.max(0,radius+spread));
+                c.drawPath(outline,paint);
+            } else ContinuousShape.draw(c,moving.left-spread,moving.top+5*dp-spread,
                     moving.right+spread,moving.bottom+5*dp+spread,Math.max(0,radius+spread),paint);
         }
     }

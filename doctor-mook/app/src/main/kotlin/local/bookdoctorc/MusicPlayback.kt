@@ -26,6 +26,12 @@ import kotlin.random.Random
 /** Only the live decoder has a position. Imported records never seed a new session. */
 internal fun musicPosition(live: Long?): Long = live?.coerceAtLeast(0L) ?: 0L
 
+// Only a user opening the live track may bypass selection. Queue navigation,
+// repeat and explicit recovery must still be able to start the same URI again.
+internal fun reuseMusicSession(key: String, active: Boolean, selected: String?, media: String?, state: Int) =
+    active && key == selected && key == media &&
+        (state == Player.STATE_READY || state == Player.STATE_BUFFERING)
+
 internal fun previousTrack(keys: Sequence<String>, current: String?, exists: (String) -> Boolean) =
     keys.firstOrNull { it != current && exists(it) }
 
@@ -447,6 +453,9 @@ internal class MusicPlayback private constructor(context: Context) {
 
     fun open(key: String): Boolean {
         if (moving) return false
+        val player = engine
+        if (player != null && reuseMusicSession(key, isActive, current?.key,
+                player.currentMediaItem?.mediaId, player.playbackState)) return true
         val song = find(key) ?: return false
         select(song, push = true)
         return true

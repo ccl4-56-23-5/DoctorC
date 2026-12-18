@@ -85,11 +85,11 @@ final class LibraryPages {
         LinearLayout item = ui.row();
         item.setMinimumHeight(ui.dp(62));
         item.setPaddingRelative(ui.dp(6), ui.dp(8), ui.dp(6), ui.dp(8));
-        item.setBackground(PaperMenu.press(ui, Color.TRANSPARENT, 14));
+        item.setBackground(DesignHome.cardSurface(ui, Color.TRANSPARENT, 0));
         Transitions.attachPress(item, 0.975f);
         ImageView icon = new ImageView(activity);
         icon.setImageResource(asset);
-        icon.setBackground(ui.rounded(DesignHome.profile(ui.dark).canvas(), 12));
+        icon.setBackground(ui.cardShape(DesignHome.profile(ui.dark).canvas()));
         int inset = ui.dp(4);
         icon.setPadding(inset, inset, inset, inset);
         icon.setScaleType(ImageView.ScaleType.FIT_CENTER);

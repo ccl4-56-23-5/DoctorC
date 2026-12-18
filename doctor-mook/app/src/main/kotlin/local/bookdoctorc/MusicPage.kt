@@ -132,7 +132,7 @@ internal class MusicPage(
             for (playlist in music.playlists) {
                 val tile = ui.column()
                 val first = playlist.songs.first()
-                val cover = image(ui, 0).apply { background = ui.cardShape(0xff2a4357.toInt()) }
+                val cover = cardImage(ui)
                 tile.addView(cover, LinearLayout.LayoutParams(width, (width * .8f).roundToInt()))
                 val title = label(ui, playlist.title, 13, colors.ink(), true)
                 title.setPadding(0, ui.px(6), 0, 0)
@@ -217,7 +217,7 @@ internal class MusicPage(
             ui.spacer(words, 2)
             words.addView(artist)
             card.addView(words, FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP, Gravity.BOTTOM).apply {
-                setMargins(ui.px(21), 0, ui.px(21), ui.px(20))
+                setMargins(ui.px(13), 0, ui.px(13), ui.px(14))
             })
             val play = ImageView(activity).apply {
                 background = ui.rounded(0x80122237.toInt(), 16)
@@ -225,7 +225,7 @@ internal class MusicPage(
                 scaleType = ImageView.ScaleType.CENTER
             }
             card.addView(play, FrameLayout.LayoutParams(ui.px(30), ui.px(30), Gravity.TOP or Gravity.END).apply {
-                setMargins(0, ui.px(19), ui.px(19), 0)
+                setMargins(0, ui.px(11), ui.px(11), 0)
             })
             card.setTag(R.id.track_key, song.key)
             card.setTag(R.id.motion_art, cover)
@@ -295,7 +295,7 @@ internal class MusicPage(
         val row = ui.row()
         row.gravity = Gravity.CENTER_VERTICAL
         row.setPadding(ui.px(10), 0, ui.px(14), 0)
-        val art = image(ui, 0).apply { background = ui.cardShape(0xff2a4357.toInt()) }
+        val art = cardImage(ui)
         row.addView(art, LinearLayout.LayoutParams(ui.px(44), ui.px(44)))
         val stack = ui.column()
         val category = ui.text(caption, 11, colors.accent(), true)
@@ -400,7 +400,7 @@ internal class MusicPage(
     private fun showPlaylist(list: MusicStore.Playlist, anchor: View) {
         val id = list.id
         val body = ui.column()
-        val cover = image(ui, 0).apply { background = ui.cardShape(0xff2a4357.toInt()) }
+        val cover = cardImage(ui)
         val art = ArtBinding(list.songs.first(), cover, large = true)
         body.addView(cover, LinearLayout.LayoutParams(ShelfUi.MATCH, ui.px(177)))
         val heading = label(ui, list.title, 22, colors.ink(), true)
@@ -526,20 +526,21 @@ internal class MusicPage(
     internal class Row(ui: ShelfUi, colors: AudiobookPage.Colors, val song: MusicStore.Song,
                       click: (MusicStore.Song, View) -> Unit) {
         val view = ui.row()
-        private val cover = image(ui, 11)
+        private val cover = cardImage(ui)
         private val title = label(ui, song.displayName, 15, colors.ink(), true)
         private val artist = label(ui, song.folder.substringAfterLast('/'), 12, colors.muted(), false)
         private val length = label(ui, "", 11, colors.muted(), false)
         var listened: Long? = null
         internal val artwork = ArtBinding(song, cover)
-        private val activeRow = ui.rounded(colors.control(), 16)
+        private val activeRow = DesignHome.cardSurface(ui, colors.control(), 0)
+        private val idleRow = DesignHome.cardSurface(ui, Color.TRANSPARENT, 0)
         private val currentColor = colors.accent()
         private val normalColor = colors.ink()
         init {
             view.gravity = Gravity.CENTER_VERTICAL
             view.minimumHeight = ui.px(61)
             view.setPadding(ui.px(6), ui.px(6), ui.px(10), ui.px(6))
-            view.background = PaperMenu.press(ui, Color.TRANSPARENT, 16)
+            view.background = idleRow
             Transitions.attachPress(view, .982f)
             view.addView(cover, LinearLayout.LayoutParams(ui.px(44), ui.px(44)))
             val words = ui.column()
@@ -560,7 +561,7 @@ internal class MusicPage(
             val active = chosen && model.current?.key == song.key
             if (view.isSelected != active) {
                 view.isSelected = active
-                view.background = if (active) activeRow else null
+                view.background = if (active) activeRow else idleRow
             }
             val ink = if (active) currentColor else normalColor
             if (title.currentTextColor != ink) title.setTextColor(ink)
@@ -744,6 +745,10 @@ internal class MusicPage(
             background = PaperMenu.press(ui, Color.TRANSPARENT, 18)
             Transitions.attachPress(this, 0.92f)
             isFocusable = true
+        }
+
+        internal fun cardImage(ui: ShelfUi) = image(ui, 0).apply {
+            background = ui.cardShape(0xff2a4357.toInt())
         }
 
         internal fun image(ui: ShelfUi, radius: Int) = ImageView(ui.context).apply {

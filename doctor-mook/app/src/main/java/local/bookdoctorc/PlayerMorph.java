@@ -18,11 +18,11 @@ final class PlayerMorph {
     static final class Player {
         final View background, art, rate, seek, position, buttons;
         final TextView title, subtitle, duration;
-        final int radius;
+        final View cover;
         View header;
 
         Player(View background, View art, TextView title, TextView subtitle, View rate, View seek,
-               View position, TextView duration, View buttons, int radius) {
+               View position, TextView duration, View buttons, View cover) {
             this.background = background;
             this.art = art;
             this.title = title;
@@ -32,7 +32,7 @@ final class PlayerMorph {
             this.position = position;
             this.duration = duration;
             this.buttons = buttons;
-            this.radius = radius;
+            this.cover = cover;
         }
     }
 
@@ -70,12 +70,15 @@ final class PlayerMorph {
         float top = mix(start.top, end.top, p) - .32f * bend;
         float height = mix(start.height(), end.height(), p);
         art.set(left, top, left + size, top + height);
-        float radius = mix(row.radius, player.radius, p);
+        float endExtent = ContinuousShape.cardExtent(player.cover);
         int saved = c.save();
         outline.rewind();
-        float extent=row.cover.getParent() instanceof View parent ? ContinuousShape.cardExtent(parent) : 0;
-        if(extent>0) ContinuousShape.playerPath(outline,art,extent,player.radius,p);
-        else ContinuousShape.add(outline, art, radius);
+        float extent=ContinuousShape.cardExtent(row.cover);
+        if(extent==0 && row.cover.getParent() instanceof View parent)
+            extent=ContinuousShape.cardExtent(parent);
+        if (extent>0) ContinuousShape.cardPath(outline,art,mix(extent,endExtent,p));
+        else ContinuousShape.fromRoundCover(outline,art,
+                Math.min(row.radius,.5f*Math.min(start.width(),start.height())),endExtent,p);
         c.clipPath(outline);
         float side = Math.max(size, height);
         drawAt(c, player.art, left + (size - side) / 2, top + (height - side) / 2, side, side);

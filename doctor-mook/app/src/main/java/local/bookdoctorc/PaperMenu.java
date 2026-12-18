@@ -58,9 +58,9 @@ final class PaperMenu {
         } : ui.column();
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setPadding(ui.dp(20), ui.dp(16), ui.dp(20), ui.dp(18));
-        GradientDrawable paper = new ContinuousShape(GradientDrawable.Orientation.TOP_BOTTOM,
+        ContinuousShape paper = new ContinuousShape(GradientDrawable.Orientation.TOP_BOTTOM,
                 ui.dark ? new int[]{0xff202f42, 0xff162130} : new int[]{0xffffffff, 0xfff4f8fc});
-        paper.setCornerRadius(ui.dp(26));
+        paper.adaptive(ui.dp(26));
         paper.setStroke(ui.dp(1), ui.dark ? 0xff32465e : 0xffd7e2ee);
         panel.setBackground(paper);
         panel.setElevation(ui.dp(10));
@@ -145,7 +145,7 @@ final class PaperMenu {
         ListView list = new GentleEdge.Rows(ui.context);
         list.setDivider(new ColorDrawable(ui.rule));
         list.setDividerHeight(ui.dp(1));
-        list.setSelector(press(ui, Color.TRANSPARENT, 9));
+        list.setSelector(DesignHome.cardSurface(ui, Color.TRANSPARENT, 0));
         list.setAdapter(new BaseAdapter() {
             @Override public int getCount() { return excerpts.length; }
             @Override public String getItem(int position) { return excerpts[position]; }
@@ -257,12 +257,12 @@ final class PaperMenu {
         line.setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8));
         int color = danger ? (ui.dark ? 0xffff8f8f : 0xffc63d3d) : ui.accent;
         int fill = primary ? DesignHome.books(ui.dark).selected() : Color.TRANSPARENT;
-        line.setBackground(press(ui, fill, 14));
+        line.setBackground(DesignHome.cardSurface(ui, fill, 0));
         Transitions.attachPress(line, 0.975f);
         if (icon != null) {
             View tile = glyph(ui, icon, color, 18);
             int tileBg = danger ? (ui.dark ? 0x33ff6b6b : 0x18c63d3d) : DesignHome.books(ui.dark).canvas();
-            tile.setBackground(ui.rounded(tileBg, 11));
+            tile.setBackground(ui.cardShape(tileBg));
             LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(ui.dp(36), ui.dp(36));
             size.rightMargin = ui.dp(12);
             line.addView(tile, size);
@@ -285,7 +285,7 @@ final class PaperMenu {
     }
 
     static GradientDrawable outline(ShelfUi ui, int color, int radius) {
-        GradientDrawable background = ui.rounded(color, radius);
+        GradientDrawable background = ContinuousShape.card(color,ui.dp(radius));
         background.setStroke(ui.dp(1), ui.rule);
         return background;
     }

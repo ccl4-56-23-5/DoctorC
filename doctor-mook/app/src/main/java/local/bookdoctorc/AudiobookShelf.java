@@ -159,7 +159,7 @@ final class AudiobookShelf {
         progress.setProgressTintList(android.content.res.ColorStateList.valueOf(0xffff9867));
         progress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x55ffffff));
         FrameLayout.LayoutParams bar=new FrameLayout.LayoutParams(-1,ui.dp(8),Gravity.BOTTOM);
-        bar.setMargins(ui.dp(44),0,ui.dp(44),ui.dp(10));
+        bar.setMargins(ui.dp(25),0,ui.dp(25),ui.dp(9));
         spotlight.addView(progress,bar);
         intro.addView(spotlight);
         ui.spacer(intro, 4);
@@ -319,7 +319,7 @@ final class AudiobookShelf {
             ImageView photo=new ImageView(activity);
             thumbnails.put(group,photo);
             photo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            photo.setBackground(ui.rounded(colors.paper(),wide?10:15));
+            photo.setBackground(ui.cardShape(colors.paper()));
             photo.setClipToOutline(true);
             int side=ui.dp(wide?44:30);
             station.addView(photo,new LinearLayout.LayoutParams(side,side));
@@ -457,7 +457,7 @@ final class AudiobookShelf {
         LinearLayout row = ui.row();
         row.setPadding(ui.dp(8), ui.dp(8), ui.dp(6), ui.dp(8));
         row.setMinimumHeight(ui.dp(56));
-        row.setBackground(DesignHome.surface(ui, 0, 0, 12));
+        row.setBackground(DesignHome.cardSurface(ui, 0, 0));
         Transitions.attachPress(row, 0.98f);
         TextView play = ui.text("▶", 10, colors.accent(), true);
         play.setBackground(ui.rounded(colors.selected(), 20));

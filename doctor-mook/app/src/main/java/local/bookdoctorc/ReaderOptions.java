@@ -33,7 +33,7 @@ final class ReaderOptions {
         ui.spacer(view, 10);
         LinearLayout header = ui.row();
         header.setPadding(ui.dp(11), 0, ui.dp(11), 0);
-        header.setBackground(PaperMenu.press(ui, ui.dark ? 0xff544133 : 0xffeddcc1, 12));
+        header.setBackground(DesignHome.cardSurface(ui, ui.dark ? 0xff544133 : 0xffeddcc1, 0));
         TextView heading = ui.text(name, 17, ui.ink, true);
         header.addView(heading, new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
         if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
@@ -139,7 +139,7 @@ final class ReaderOptions {
         LinearLayout item = ui.row();
         item.setPadding(ui.dp(11), 0, ui.dp(10), 0);
         item.setMinimumHeight(ui.dp(48));
-        item.setBackground(PaperMenu.press(ui, ui.dark ? 0xff44362c : 0xfff8ead8, 9));
+        item.setBackground(DesignHome.cardSurface(ui, ui.dark ? 0xff44362c : 0xfff8ead8, 0));
         item.addView(ui.text(name, 15, ui.ink, false), new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
         TextView value = ui.text(current, 13, ui.accent, true);
         value.setGravity(Gravity.END);

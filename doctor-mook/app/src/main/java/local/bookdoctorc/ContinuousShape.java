@@ -12,35 +12,41 @@ final class ContinuousShape extends GradientDrawable {
     private boolean card;
     static ContinuousShape card(int color,float radius) {
         ContinuousShape shape=new ContinuousShape();
-        shape.card=true;
+        shape.adaptive(radius);
         shape.setColor(color);
-        shape.setCornerRadius(radius);
         return shape;
+    }
+    void adaptive(float limit) {
+        card=true;
+        setCornerRadius(limit);
     }
     static float cardExtent(android.view.View view) {
         if(view==null || !(view.getBackground() instanceof ContinuousShape shape) || !shape.card) return 0;
         return CardGeometry.extent(shape.radius,view.getWidth(),view.getHeight());
     }
-    // Transition to the player's original 30dp profile using the same control points as corner().
-    static void playerPath(Path path,RectF b,float start,float end,float progress){
-        float e=Math.min(.5f*Math.min(b.width(),b.height()),start+(1.25f*end-start)*progress);
-        float a=start*CardGeometry.HANDLE*(1-progress)+.799784f*end*progress;
-        float m=start*CardGeometry.MID*(1-progress)+.30689322f*end*progress;
+    // The now-playing strip keeps a circular thumbnail. Interpolate both
+    // controls of each half arc to the destination card, including the tangent.
+    static void fromRoundCover(Path path,RectF b,float start,float end,float p){
+        float circle=start*(1-p), card=end*p;
+        float e=circle+card;
+        float a=circle*.734784f+card*CardGeometry.HANDLE;
+        float m=circle*.29289322f+card*CardGeometry.MID;
+        float near=circle*.105357f;
         path.moveTo(b.centerX(),b.top);
-        bend(path,b.right,b.top,-1,0,e,a,m);
-        bend(path,b.right,b.bottom,0,-1,e,a,m);
-        bend(path,b.left,b.bottom,1,0,e,a,m);
-        bend(path,b.left,b.top,0,1,e,a,m);
+        bend(path,b.right,b.top,-1,0,e,a,m,near);
+        bend(path,b.right,b.bottom,0,-1,e,a,m,near);
+        bend(path,b.left,b.bottom,1,0,e,a,m,near);
+        bend(path,b.left,b.top,0,1,e,a,m,near);
         path.close();
     }
     private static void bend(Path p,float x,float y,float u,float v,float e){
-        bend(p,x,y,u,v,e,e*CardGeometry.HANDLE,e*CardGeometry.MID);
+        bend(p,x,y,u,v,e,e*CardGeometry.HANDLE,e*CardGeometry.MID,0);
     }
-    private static void bend(Path p,float x,float y,float u,float v,float e,float a,float m){
-        float b=2*m;
+    private static void bend(Path p,float x,float y,float u,float v,float e,float a,float m,float near){
+        float b=2*m-near;
         p.lineTo(x+e*u,y+e*v);
-        p.cubicTo(x+a*u,y+a*v,x+b*u,y+b*v,x+m*(u+v),y+m*(v-u));
-        p.cubicTo(x+b*v,y-b*u,x+a*v,y-a*u,x+e*v,y-e*u);
+        p.cubicTo(x+a*u,y+a*v,x+b*u+near*v,y+b*v-near*u,x+m*(u+v),y+m*(v-u));
+        p.cubicTo(x+b*v+near*u,y-b*u+near*v,x+a*v,y-a*u,x+e*v,y-e*u);
     }
     static void cardPath(Path path,RectF box,float extent){
         cardPath(path,box.left,box.top,box.right,box.bottom,extent);
@@ -52,6 +58,14 @@ final class ContinuousShape extends GradientDrawable {
         bend(path,r,t,-1,0,e);
         bend(path,r,b,0,-1,e);
         bend(path,l,b,1,0,e);
+        bend(path,l,t,0,1,e);
+        path.close();
+    }
+    static void topCardPath(Path path,float l,float t,float r,float b,float e){
+        path.moveTo((l+r)*.5f,t);
+        bend(path,r,t,-1,0,e);
+        path.lineTo(r,b);
+        path.lineTo(l,b);
         bend(path,l,t,0,1,e);
         path.close();
     }

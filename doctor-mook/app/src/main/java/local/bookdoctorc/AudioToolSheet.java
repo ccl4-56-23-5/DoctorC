@@ -44,7 +44,7 @@ final class AudioToolSheet extends LinearLayout {
         setOrientation(VERTICAL);
         setFocusableInTouchMode(true);
         setPadding(ui.dp(16), ui.dp(9), ui.dp(16), ui.dp(14));
-        GradientDrawable card = ui.rounded(ui.dark ? 0xff17263e : 0xfff7f9fd, 26);
+        GradientDrawable card = ContinuousShape.card(ui.dark ? 0xff17263e : 0xfff7f9fd, ui.dp(26));
         card.setStroke(ui.dp(1), edge);
         setBackground(card);
 
@@ -98,7 +98,7 @@ final class AudioToolSheet extends LinearLayout {
         ListView list = new GentleEdge.Rows(ui.context);
         list.setDivider(null);
         list.setCacheColorHint(Color.TRANSPARENT);
-        list.setSelector(sheet.press(Color.TRANSPARENT, 13));
+        list.setSelector(DesignHome.cardSurface(ui,Color.TRANSPARENT,0));
         list.setAdapter(sheet.new Chapters(titles, selected));
         FrameLayout chapterHost=new FrameLayout(ui.context);
         chapterHost.addView(list);
@@ -168,7 +168,7 @@ final class AudioToolSheet extends LinearLayout {
             title.setText(value);
             title.setTypeface(Typeface.create(current ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
             badge.setVisibility(current ? VISIBLE : GONE);
-            setBackground(current ? ui.rounded(active, 13) : null);
+            setBackground(current ? ui.cardShape(active) : null);
             setSelected(current);
         }
     }
@@ -276,7 +276,7 @@ final class AudioToolSheet extends LinearLayout {
 
     private LinearLayout unitField(EditText input, String unit) {
         LinearLayout group = ui.row();
-        group.setBackground(ui.rounded(field, 13));
+        group.setBackground(ui.cardShape(field));
         group.setPadding(ui.dp(11), 0, ui.dp(10), 0);
         group.addView(input, new LayoutParams(0, ui.dp(46), 1));
         TextView suffix = ui.text(unit, 13, muted, false);

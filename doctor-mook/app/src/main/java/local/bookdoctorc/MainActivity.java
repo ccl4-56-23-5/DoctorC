@@ -575,7 +575,7 @@ public final class MainActivity extends Activity {
             return;
         }
         LinearLayout menu = ui.column();
-        menu.setBackground(ui.rounded(colors.paper(), 17));
+        menu.setBackground(ContinuousShape.card(colors.paper(),ui.dp(17)));
         menu.setPadding(ui.dp(15), ui.dp(13), ui.dp(15), ui.dp(15));
         LinearLayout heading = ui.row();
         TextView name = ui.text(title, 21, colors.ink(), true);
@@ -1954,7 +1954,7 @@ public final class MainActivity extends Activity {
         }
         if (title.startsWith("搜索")) {
             int surface=audio==null?ui.paper:audio.paper();
-            shell.setBackground(ui.rounded(surface,24));
+            shell.setBackground(ContinuousShape.card(surface,ui.dp(24)));
             View shade=new View(this);
             shade.setBackgroundColor(ui.dark?0x65101822:0x3b112036);
             shade.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
