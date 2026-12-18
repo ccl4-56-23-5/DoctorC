@@ -544,6 +544,7 @@ class SearchActivity : FileActionActivity() {
         val files = selectedFiles()
         if (files.isEmpty()) return
         val actions = mutableListOf<Pair<String, () -> Unit>>("分享" to { shareFiles(files) })
+        actions += "加入中转站" to { transferStation.stage(files.map { it.path }) { selected.toSet() } }
         addPhotoTimeSyncAction(actions, files)
         if (files.size == 1) actions.add("文件信息" to {
             val file = files.single()
@@ -690,7 +691,7 @@ class SearchActivity : FileActionActivity() {
             }
         }
         return matches.values.sortedWith(compareByDescending<Match> { it.folder }
-            .thenBy(String.CASE_INSENSITIVE_ORDER) { it.file.name }.thenBy { it.file.path })
+            .thenBy(com.wirelessalien.zipxtract.nativeui.browserOrder()) { it.file.name }.thenBy { it.file.path })
     }
 
     private fun publish(matches: List<Match>, complete: Boolean) {

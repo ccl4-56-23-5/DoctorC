@@ -203,7 +203,7 @@ abstract class FileActionActivity : Activity() {
 
     protected fun confirmDelete(paths: List<String>, folder: File) {
         if (paths.isEmpty()) return
-        messagePanel("删除 ${paths.size} 个项目？", "此操作会永久删除所选文件，无法撤销。", "删除", true) {
+        messagePanel("删除 ${paths.size} 个项目？", FilePrompts.deletion(paths), "删除", true) {
             startFileJob("delete", paths, folder)
         }
     }
@@ -536,9 +536,13 @@ abstract class FileActionActivity : Activity() {
 
     protected fun showSingleRename(path: File) {
         val file = AndroidFolderAccess.file(path)
-        val field = edit("名称").apply { setText(file.name) }
+        val field = edit("名称").apply {
+            setText(file.name)
+            setSelection(0, FilePrompts.selectionEnd(file.name, file.isDirectory))
+        }
         nativePrompt("重命名", field, "保存") {
             val wanted = field.text.toString()
+            if (wanted == file.name) return@nativePrompt
             Thread {
                 val outcome = runCatching {
                     if (file.isDirectory) {
@@ -759,7 +763,7 @@ abstract class FileActionActivity : Activity() {
                             rows += PickerEntry(data, true)
                         }
                     }
-                    val ordered = rows.sortedWith(compareBy<PickerEntry> { !it.directory }.thenBy { it.file.name.lowercase(Locale.ROOT) })
+                    val ordered = rows.sortedWith(compareBy<PickerEntry> { !it.directory }.thenBy(com.wirelessalien.zipxtract.nativeui.browserOrder()) { it.file.name })
                     val canWrite = listResult.isSuccess &&
                         runCatching { selectedFolder.isDirectory && selectedFolder.canWrite() }.getOrDefault(false)
                     Triple(ordered, canWrite, listResult.exceptionOrNull()?.message)

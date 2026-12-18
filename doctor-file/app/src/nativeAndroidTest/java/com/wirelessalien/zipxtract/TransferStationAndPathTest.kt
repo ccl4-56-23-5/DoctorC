@@ -319,6 +319,11 @@ class TransferStationAndPathTest {
             await("selected station card") { controlPointOrNull(selectedCard) != null }
             drag(controlPoint(selectedCard), checkNotNull(filePoint(child.name)))
 
+            await("conflict decision after background preparation") {
+                focusedModal { root -> views(root).filterIsInstance<TextView>().any {
+                    it.isShown && it.text.toString() == "覆盖同名项目"
+                } } == true
+            }
             val overwriteChoice = onView(withText("覆盖同名项目"))
             val skipChoice = onView(withText("跳过同名项目"))
             overwriteChoice.check(matches(isDisplayed()))

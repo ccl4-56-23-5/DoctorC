@@ -142,7 +142,7 @@ class Ui108RegressionTest {
             var ready = false
             onActivity { a ->
                 ready = items(a).count { row -> row.file != null } == expectedFiles &&
-                    field(a, "pageGhost") == null && a.recycler.findViewHolderForAdapterPosition(1) != null
+                    a.findViewById<android.view.View>(R.id.native_page_motion) == null && a.recycler.findViewHolderForAdapterPosition(1) != null
             }
             ready
         }
@@ -563,7 +563,7 @@ class Ui108RegressionTest {
         await("two-file rename directory rows loaded") {
             var ready = false
             onActivity { a ->
-                ready = items(a).count { it.file != null } == 2 && field(a, "pageGhost") == null &&
+                ready = items(a).count { it.file != null } == 2 && a.findViewById<android.view.View>(R.id.native_page_motion) == null &&
                     a.recycler.findViewHolderForAdapterPosition(1) != null && a.window.decorView.hasWindowFocus()
             }
             ready

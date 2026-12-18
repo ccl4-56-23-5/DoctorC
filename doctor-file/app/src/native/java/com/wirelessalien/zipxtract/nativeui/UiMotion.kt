@@ -27,16 +27,30 @@ import java.util.WeakHashMap
 object UiMotion {
     val ease=PathInterpolator(.2f,.75f,.2f,1f)
     private val leave=PathInterpolator(.3f,0f,.7f,1f)
-    const val ENTER=280L
-    const val EXIT=220L
+    const val ENTER=190L
+    const val EXIT=150L
     private class Run(val animator:ValueAnimator,var cancelled:Boolean=false)
     private val active=WeakHashMap<View,Run>()
     fun cancel(v:View){active.remove(v)?.let{it.cancelled=true;it.animator.cancel()};v.animate().cancel()}
     fun drive(v:View,from:Float,to:Float,duration:Long,frame:(Float)->Unit,done:()->Unit={}){
+        runFrames(v, from, to, (duration*kotlin.math.abs(to-from)).toLong(),
+            if(to<from)leave else ease, frame, done)
+    }
+    internal fun timeline(v: View, start: Float, end: Float, frame: (Float)->Unit, done: ()->Unit = {}) {
+        runFrames(v, start, end, MotionTimeline.duration(start, end),
+            android.view.animation.LinearInterpolator(), frame, done)
+    }
+    private fun runFrames(v: View, from: Float, to: Float, millis: Long,
+                          curve: android.animation.TimeInterpolator, frame: (Float)->Unit, done: ()->Unit) {
         cancel(v)
+        if (millis == 0L || (android.os.Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled())) {
+            frame(to)
+            done()
+            return
+        }
         val animator=ValueAnimator.ofFloat(from,to);val run=Run(animator);active[v]=run
-        animator.duration=(duration*kotlin.math.abs(to-from)).toLong().coerceAtLeast(1)
-        animator.interpolator=if(to<from)leave else ease
+        animator.duration=millis
+        animator.interpolator=curve
         animator.addUpdateListener{if(active[v]===run)frame(it.animatedValue as Float)}
         animator.addListener(object:AnimatorListenerAdapter(){
             override fun onAnimationCancel(animation:Animator){run.cancelled=true}
@@ -80,6 +94,17 @@ class MotionDialog(context:Context,theme:Int,private val page:Boolean=false):Dia
     private var disposed=false
     private var finished=false
     private var visibility=0f
+    private var motionTime = 0f
+    private fun move(to: Float, done: () -> Unit) {
+        if (morphOrigin == null || page) {
+            UiMotion.drive(motionContent, visibility, to, if (to == 1f) UiMotion.ENTER else UiMotion.EXIT, ::frame, done)
+        } else {
+            UiMotion.timeline(motionContent, motionTime, to, {
+                motionTime = it
+                frame(MotionTimeline.progress(it))
+            }, done)
+        }
+    }
     private var distance=1
     private var host:FrameLayout?=null
     private var dim:View?=null
@@ -173,7 +198,8 @@ class MotionDialog(context:Context,theme:Int,private val page:Boolean=false):Dia
         motionContent.alpha=1f;motionContent.scaleX=1f;motionContent.scaleY=1f
         if(page)distance=context.resources.displayMetrics.widthPixels.coerceAtLeast(1)
         else check(host!=null){"Modal panels must be measured by showPanel before showing"}
-        UiMotion.drive(motionContent,0f,1f,UiMotion.ENTER,::frame){onEntered?.invoke()}
+        motionTime = 0f
+        move(1f){onEntered?.invoke()}
     }
     private fun frame(value:Float){
         visibility=value
@@ -189,6 +215,8 @@ class MotionDialog(context:Context,theme:Int,private val page:Boolean=false):Dia
             host?.getLocationOnScreen(hostLocation)
             v.translationX=(origin.exactCenterX()-hostLocation[0]-v.left-w/2f)*(1-value)
             v.translationY=(origin.exactCenterY()-hostLocation[1]-(v.layoutParams as? FrameLayout.LayoutParams)?.topMargin.orZero()-h/2f)*(1-value)
+            // Return the final few frames to the visible source instead of exposing clipped text.
+            v.alpha = 1f - MotionFrames.sourceReveal(value)
             v.invalidateOutline();dim?.alpha=dimLevel*value
         }
         else{motionContent.translationX=0f;motionContent.translationY=MotionFrames.slide(distance,value).toFloat();dim?.alpha=dimLevel*value}
@@ -200,7 +228,7 @@ class MotionDialog(context:Context,theme:Int,private val page:Boolean=false):Dia
         if(!isShowing){finished=true;done();return}
         closing=true;finishAction=done
         // Keep the window modal, its bounds fixed and its paper opaque until fully off screen.
-        UiMotion.drive(motionContent,visibility,0f,UiMotion.EXIT,::frame){finishClose()}
+        move(0f){finishClose()}
     }
     private fun finishClose(){
         if(finished||disposed)return

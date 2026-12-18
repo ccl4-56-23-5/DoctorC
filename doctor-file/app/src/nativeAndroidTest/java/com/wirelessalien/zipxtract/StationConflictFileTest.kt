@@ -17,6 +17,26 @@ import java.io.File
 class StationConflictFileTest {
     @get:Rule val temp = TemporaryFolder(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir)
 
+    @Test fun transientWriteRetriesButContinuousWritesRetainSource() {
+        for (continuous in listOf(false, true)) {
+            val source = temp.newFolder("source$continuous")
+            val target = temp.newFolder("target$continuous")
+            val file = file(source, "incoming.txt", "abc")
+            val request = StationFileMove.prepare(listOf(item(file)), target)
+            var checks = 0
+            val result = StationFileMove.execute(request, {
+                checks++
+                check(checks < 100) { "Read did not stop at the initial file size" }
+                if (continuous || checks == 5) file.appendText("x")
+            }, {})
+            assertEquals(continuous, file.exists())
+            assertEquals(!continuous, File(target, file.name).exists())
+            if (continuous) assertTrue(result.failures.single().contains("读取时源文件变化"))
+            else assertEquals("abcx", File(target, file.name).readText())
+            assertNoStationTemps(source, target)
+        }
+    }
+
     @Test
     fun overwritesSameNameDirectoryAndRetainsTypeMismatch() {
         val source = temp.newFolder("source")

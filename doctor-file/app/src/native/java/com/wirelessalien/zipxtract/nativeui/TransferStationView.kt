@@ -276,6 +276,23 @@ internal class TransferStationView(
         render()
     }
 
+    fun stage(paths: List<String>, selection: (() -> Set<String>)? = null) {
+        scope.launch {
+            val requested = paths.toSet()
+            val added = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                TransferStation.stage(paths)
+            }
+            val present = TransferStation.items.value.count { it.path in requested }
+            val message = when {
+                present < requested.size -> "中转站已有 $present 项，另有 ${requested.size - present} 项无法加入，请检查权限"
+                !added -> "所选项目已在中转站"
+                else -> "已加入中转站，到目标目录拖出即可移动"
+            }
+            android.widget.Toast.makeText(host.context, message, android.widget.Toast.LENGTH_LONG).show()
+            if (present == requested.size && selection?.invoke() == requested) onStaged()
+        }
+    }
+
     fun startIncoming(paths: List<String>): Boolean = paths.isNotEmpty() && start(Payload.Incoming(paths))
 
     fun suspendDrag() {
@@ -403,7 +420,7 @@ internal class TransferStationView(
         val start = frame
         if (next.width > 0) panel.visibility = View.VISIBLE
         animation = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 245
+            duration = 175
             interpolator = PathInterpolator(.18f, .76f, .25f, 1f)
             addUpdateListener {
                 val t = it.animatedValue as Float

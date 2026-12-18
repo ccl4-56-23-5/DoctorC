@@ -295,15 +295,60 @@ class Navigation113Test {
         store.setSaved(second, true)
         assertNull(store.name(second))
     }
+    @Test fun chineseNamesNumericRunsAndCase() {
+        val names = listOf("张", "B10", "b2", "阿", "Apple")
+        val sorted = names.sortedWith(com.wirelessalien.zipxtract.nativeui.browserOrder())
+        assertTrue(sorted.indexOf("阿") < sorted.indexOf("张"))
+        assertTrue(sorted.indexOf("b2") < sorted.indexOf("B10"))
+        assertTrue(sorted.indexOf("Apple") < sorted.indexOf("b2"))
+    }
+
+    @Test fun singleDeleteCancelKeepsNormalBrowsing() {
+        launch()
+        expectRealDirectory()
+        scenario!!.onActivity { a ->
+            val text = all(a.recycler).filterIsInstance<TextView>().first { it.text.toString() == "ordinary.txt" }
+            var row: View = text
+            while (row.id != R.id.file_row) row = row.parent as View
+            assertTrue(row.findViewById<View>(R.id.file_trailing).performClick())
+        }
+        assertTrue(windowText("删除", click = true))
+        assertTrue(windowText("取消", click = true))
+        SystemClock.sleep(500)
+        scenario!!.onActivity { a -> assertTrue((field(a,"selected") as Set<*>).isEmpty()) }
+        assertEquals("original file", File(root,"ordinary.txt").readText())
+        click("navigation.zip")
+        assertTrue(windowText("智能解压"))
+    }
+
     @Test fun archiveMenuOpensTextAndCanExtractFromPreviewToCurrentPath() {
         launch()
         click("navigation.zip")
         assertTrue(windowText("解压到当前路径"))
         assertTrue(windowText("智能解压"))
+        SystemClock.sleep(120)
+        scenario!!.onActivity { activity ->
+            val title = all(activity.window.decorView).filterIsInstance<TextView>()
+                .first { it.text.toString() == "navigation.zip" && it.isShown }
+            var row: View = title
+            while (row.id != R.id.file_row) row = row.parent as View
+            assertEquals(1f, row.alpha, 0f)
+        }
         assertTrue(windowText("预览", click = true))
         expect(MainActivity.Page.ARCHIVE)
         click("top.txt")
-        assertTrue(windowText("archive payload"))
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            val visible = java.util.concurrent.atomic.AtomicBoolean()
+            await("archive text in document viewer") {
+                android.view.inspector.WindowInspector.getGlobalWindowViews()
+                    .flatMap(::all).filterIsInstance<android.webkit.WebView>()
+                    .firstOrNull { it.isShown && it.hasWindowFocus() }
+                    ?.evaluateJavascript("document.body.innerText") { text ->
+                        if (text?.contains("archive payload") == true) visible.set(true)
+                    }
+                visible.get()
+            }
+        } else assertTrue(windowText("archive payload"))
         ins.uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
         SystemClock.sleep(380)
         click(description = "全部解压")

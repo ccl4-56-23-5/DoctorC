@@ -105,8 +105,11 @@ class NativePopups(private val activity:Activity){
         val height=minOf(scroller.measuredHeight,maxHeight)
         val right = if (hasAnchor) source.right else frame.right - c.dp(12)
         val x = (right-width).coerceIn(frame.left+c.dp(12),maxOf(frame.left+c.dp(12),frame.right-width-c.dp(12)))
+        val fileRow = anchor?.id == R.id.file_row
         val y = when {
             !hasAnchor -> safeTop
+            fileRow && safeBottom - source.bottom >= height -> source.bottom
+            fileRow && source.top - safeTop >= height -> source.top - height
             below >= height -> source.top
             else -> source.bottom - height
         }.coerceIn(safeTop, maxOf(safeTop, safeBottom - height))
@@ -119,7 +122,7 @@ class NativePopups(private val activity:Activity){
         val destination = RectF((x-frame.left).toFloat(),(y-frame.top).toFloat(),
             (x-frame.left+width).toFloat(),(y-frame.top+height).toFloat())
         val rows = List(column.childCount, column::getChildAt)
-        popup=MotionPopup(c,scroller,frame,destination,origin,radius,visibleAnchor,rows)
+        popup=MotionPopup(c,scroller,frame,destination,origin,radius,visibleAnchor?.takeUnless { fileRow },rows)
         active=popup;popup.setOnDismissListener{if(active===popup)active=null}
         try{popup.show(parent)}catch(_:WindowManager.BadTokenException){popup.dispose();if(active===popup)active=null}
     }

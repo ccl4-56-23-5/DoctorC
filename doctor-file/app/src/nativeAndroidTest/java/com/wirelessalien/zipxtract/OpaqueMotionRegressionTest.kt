@@ -80,7 +80,7 @@ class OpaqueMotionRegressionTest {
         scenario!!.onActivity{a->
             a.openDirectory(child)
             a.recycler.postDelayed({try{
-                val ghost=MainActivity::class.java.getDeclaredField("pageGhost").apply{isAccessible=true}.get(a) as View
+                val ghost=requireNotNull(a.findViewById<View>(R.id.native_page_motion))
                 val live=a.recycler;val width=(live.parent as View).width
                 assertEquals(1f,ghost.alpha);assertEquals(1f,live.alpha)
                 assertEquals(ghost.translationX.toInt().toFloat(),ghost.translationX);assertEquals(live.translationX.toInt().toFloat(),live.translationX)
@@ -90,6 +90,42 @@ class OpaqueMotionRegressionTest {
         }
         assertTrue(sampled.await(3,TimeUnit.SECONDS));error.get()?.let{throw it}
     }
+    @Test fun cancellingSelectionDoesNotReverseTheNextDirectoryAndBackKeepsTheEdge() {
+        val child = File(root, "child").apply { mkdirs() }
+        val sampled = CountDownLatch(1)
+        val error = java.util.concurrent.atomic.AtomicReference<Throwable?>()
+        scenario!!.onActivity { a ->
+            val list = a.recycler
+            var row: View = (0 until list.childCount)
+                .mapNotNull { list.getChildAt(it).findViewById<TextView>(R.id.file_title) }
+                .first { it.text.startsWith("fixture-") }
+            while (!row.isLongClickable) row = row.parent as View
+            assertTrue(row.performLongClick())
+            a.onBackPressed()
+            a.openDirectory(child)
+            assertEquals(list.width.toFloat(), list.translationX)
+            list.postDelayed({
+                try {
+                    val old = requireNotNull(a.findViewById<View>(R.id.native_page_motion))
+                    val oldX = old.translationX
+                    val liveX = list.translationX
+                    a.onBackPressed()
+                    val outgoing = requireNotNull(a.findViewById<View>(R.id.native_page_motion))
+                    assertEquals(liveX, outgoing.translationX)
+                    assertEquals(oldX, list.translationX)
+                } catch (t: Throwable) { error.set(t) }
+                finally { sampled.countDown() }
+            }, 180)
+        }
+        assertTrue(sampled.await(4, TimeUnit.SECONDS))
+        error.get()?.let { throw it }
+        android.os.SystemClock.sleep(500)
+        scenario!!.onActivity { a ->
+            assertNull(a.findViewById<View>(R.id.native_page_motion))
+            assertEquals(0f, a.recycler.translationX)
+        }
+    }
+
     @Test fun morphNeverRelayoutsOrTranslatesItsTextBody(){
         scenario!!.onActivity{a->
             val body=TextView(a).apply{text="名称\n日期\n大小";textSize=18f}

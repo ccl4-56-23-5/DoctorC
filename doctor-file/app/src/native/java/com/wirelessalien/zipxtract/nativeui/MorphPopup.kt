@@ -117,6 +117,7 @@ class MotionPopup(
     }
     val motionSurface = MorphSurface(context, origin, target, body, originRadius, rows)
     private var anchorAlpha: Float? = null
+    private var motionTime = 0f
     private var closing = false
     private var finished = false
 
@@ -142,10 +143,12 @@ class MotionPopup(
         anchorAlpha = anchor?.alpha
         frame(0f)
         showAtLocation(parent, Gravity.TOP or Gravity.LEFT, frame.left, frame.top)
-        UiMotion.drive(motionSurface, 0f, 1f, 360L, ::frame)
+        UiMotion.timeline(motionSurface, 0f, 1f, ::frame)
     }
 
-    private fun frame(progress: Float) {
+    private fun frame(time: Float) {
+        motionTime = time
+        val progress = MotionTimeline.progress(time)
         val reveal = MotionFrames.sourceReveal(progress)
         motionSurface.updateShape(progress, reveal)
         anchorAlpha?.let { anchor?.alpha = it * reveal }
@@ -159,7 +162,7 @@ class MotionPopup(
             return
         }
         closing = true
-        UiMotion.drive(motionSurface, motionSurface.progress, 0f, 260L, ::frame) {
+        UiMotion.timeline(motionSurface, motionTime, 0f, ::frame) {
             dispose()
             done()
         }

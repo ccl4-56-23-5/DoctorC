@@ -107,7 +107,7 @@ class Ui109DragSelectionTest {
             var ready = false
             onActivity { a ->
                 ready = items(a).count { row -> row.file != null } == expectedFiles &&
-                    field(a, "pageGhost") == null && a.recycler.findViewHolderForAdapterPosition(1) != null
+                    a.findViewById<android.view.View>(R.id.native_page_motion) == null && a.recycler.findViewHolderForAdapterPosition(1) != null
             }
             ready
         }

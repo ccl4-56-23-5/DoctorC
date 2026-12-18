@@ -5,8 +5,6 @@ import android.Manifest
 import android.app.*
 import android.content.*
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -105,7 +103,6 @@ class MainActivity:FileActionActivity(){
     private val listItems=mutableListOf<Item>()
     private var firstResume=true
     private val glass by lazy{GlassMaterial(this)}
-    private var pageAnimator:android.animation.ValueAnimator?=null
     private var pendingAnchor:ViewportAnchor?=null
     private val folderViewports = object : LinkedHashMap<String, ViewportAnchor>(24, .75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ViewportAnchor>?): Boolean = size > 24
@@ -189,9 +186,15 @@ class MainActivity:FileActionActivity(){
     private var restoredScroll:Parcelable?=null
     private var renderedKey=""
     private var renderedSearch=""
-    private var motionDirection=1
-    private var pageGhost:ImageView?=null
-    private var pageBitmap:Bitmap?=null
+    private lateinit var pageMotion: PageMotion
+    private var settlingTo: Float? = null
+    private var motionDirection = 1
+
+    private inline fun navigate(direction: Int, change: () -> Unit) {
+        val previous = motionDirection
+        motionDirection = direction
+        try { change() } finally { motionDirection = previous }
+    }
     private fun screen()=Screen(page,directory.path,category,query,recycler.layoutManager?.onSaveInstanceState())
     private fun restore(value:Screen){
         val destination=if(value.page==Page.ARCHIVE&&archive==null)Screen(Page.HUB,value.directory)else value
@@ -219,53 +222,29 @@ class MainActivity:FileActionActivity(){
     }
     private fun switchTab(index:Int){
         if(index==tabIndex()&&(page==Page.ARCHIVES||page in listOf(Page.HUB,Page.DIRECTORY))){settleDock(index.toFloat());return}
-        motionDirection=if(index==1)1 else -1
         val browser=fileBrowserScreen()
         if(browser!=null)fileScreen=browser
         clearArchivePreview();selected.clear();sourcePicker=false
-        if(index==0){page=Page.ARCHIVES;query="";loadPage()}
-        else restore(fileScreen?.takeIf{it.isFileBrowser()}?:Screen(Page.HUB,directory.path))
+        navigate(if (index == 1) 1 else -1) {
+            if(index==0){page=Page.ARCHIVES;query="";loadPage()}
+            else restore(fileScreen?.takeIf{it.isFileBrowser()}?:Screen(Page.HUB,directory.path))
+        }
     }
-    private fun clearPageMotion(){
-        pageAnimator?.removeAllListeners();pageAnimator?.cancel();pageAnimator=null
-        recycler.animate().cancel();recycler.alpha=1f;recycler.translationX=0f
-        pageGhost?.let{it.setImageDrawable(null);target.removeView(it)};pageGhost=null
-        pageBitmap?.recycle();pageBitmap=null
-    }
-    private fun preparePageMotion(){
-        val key=routeKey();if(key==renderedKey)return
-        val initial=renderedKey.isEmpty();renderedKey=key;pendingAnchor=folderViewports[key]
-        dock.cancelGesture();dockDragging=false;dockHolding=false;settleDock(tabIndex().toFloat())
-        // Capture the current composition before cancelling an interrupted transition.
-        val bitmap=if(!initial&&target.width>0&&target.height>0)Bitmap.createBitmap(target.width,target.height,Bitmap.Config.ARGB_8888).also{
-            val canvas=Canvas(it);canvas.drawColor((target.background as? android.graphics.drawable.ColorDrawable)?.color?:colors.page);target.draw(canvas)
-        }else null
-        clearPageMotion()
-        if(bitmap!=null){
-            pageBitmap=bitmap
-            pageGhost=ImageView(this).apply{setImageBitmap(bitmap);isClickable=true;scaleType=ImageView.ScaleType.FIT_XY;alpha=1f}
-            target.addView(pageGhost,FrameLayout.LayoutParams(bitmap.width,bitmap.height))
-            val frame=MotionFrames.pages(bitmap.width,0f,motionDirection)
-            recycler.translationX=frame.newX.toFloat()
-            topFade.visibility=View.INVISIBLE;topControls.visibility=View.INVISIBLE
+    private fun preparePageMotion() {
+        val key = routeKey()
+        if (key == renderedKey) return
+        val previous = renderedKey
+        renderedKey = key
+        pendingAnchor = folderViewports[key]
+        dock.cancelGesture()
+        dockDragging = false
+        dockHolding = false
+        pageMotion.prepare(previous, key, motionDirection)
+        if (pageMotion.active) {
+            topFade.visibility = View.INVISIBLE
+            topControls.visibility = View.INVISIBLE
         }
         recycler.scrollToPosition(0)
-    }
-    private fun playPageMotion(){
-        val ghost=pageGhost?:return
-        if(ghost.getTag(R.id.native_page_motion)==true)return
-        ghost.setTag(R.id.native_page_motion,true)
-        val direction=motionDirection;motionDirection=1
-        val width=target.width.coerceAtLeast(1)
-        pageAnimator=android.animation.ValueAnimator.ofFloat(0f,1f).apply{
-            duration=300;interpolator=UiMotion.ease
-            addUpdateListener{
-                val frame=MotionFrames.pages(width,it.animatedValue as Float,direction)
-                recycler.translationX=frame.newX.toFloat();ghost.translationX=frame.oldX.toFloat()
-            }
-            addListener(object:android.animation.AnimatorListenerAdapter(){override fun onAnimationEnd(a:android.animation.Animator){if(pageGhost===ghost){clearPageMotion();updateFloating()}}})
-            start()
-        }
     }
 
     override fun onCreate(state:Bundle?){
@@ -302,7 +281,7 @@ class MainActivity:FileActionActivity(){
         if (state == null || intent.action != BookMigration.SEND_ACTION) handleIntent(intent)
     }
     override fun onNewIntent(value:Intent){super.onNewIntent(value);intent=value;handleIntent(value)}
-    override fun onPause(){hostResumed=false;transferStation.suspendDrag();renameIconView?.setHostResumed(false);if(::dragSelection.isInitialized)dragSelection.cancelGesture();pausedAnchor=captureViewport();dock.cancelGesture();dockDragging=false;dockHolding=false;dockAnimator?.cancel();dockModeMotion.finish();dockStrength=0f;renderDock();clearPageMotion();super.onPause()}
+    override fun onPause(){hostResumed=false;transferStation.suspendDrag();renameIconView?.setHostResumed(false);if(::dragSelection.isInitialized)dragSelection.cancelGesture();pausedAnchor=captureViewport();dock.cancelGesture();dockDragging=false;dockHolding=false;dockAnimator?.cancel();dockModeMotion.finish();dockStrength=0f;renderDock();pageMotion.clear();super.onPause()}
     override fun onResume(){super.onResume();hostResumed=true;renameIconView?.setHostResumed(true);if(!firstResume){if(restoredScroll==null)pendingAnchor=pausedAnchor;loadPage()};pausedAnchor=null;firstResume=false;presentBookMigration()}
     override fun onSaveInstanceState(out:Bundle){
         val restorable=if(page==Page.ARCHIVE)archiveReturn?.takeIf{it.page!=Page.ARCHIVE}?:Screen(Page.ARCHIVES,directory.path) else screen()
@@ -319,11 +298,13 @@ class MainActivity:FileActionActivity(){
         })
         super.onSaveInstanceState(out)
     }
-    override fun onDestroy(){androidDataObserver?.close();if(::transferStation.isInitialized)transferStation.dispose();if(::dragSelection.isInitialized)dragSelection.dispose();clearPageMotion();dockAnimator?.cancel();if(::dockModeMotion.isInitialized)dockModeMotion.finish();loading?.cancel();pendingBookMigration?.let(::releaseMigration);pendingBookMigration=null;categoryCatalog.close();super.onDestroy()}
+    override fun onDestroy(){androidDataObserver?.close();if(::transferStation.isInitialized)transferStation.dispose();if(::dragSelection.isInitialized)dragSelection.dispose();pageMotion.clear();dockAnimator?.cancel();if(::dockModeMotion.isInitialized)dockModeMotion.finish();loading?.cancel();pendingBookMigration?.let(::releaseMigration);pendingBookMigration=null;categoryCatalog.close();super.onDestroy()}
     @Deprecated("Deprecated in Java") override fun onBackPressed(){
         dragSelection.cancelGesture()
         if (transferStation.closePanel()) return
-        motionDirection=-1
+        navigate(-1) { handleBack() }
+    }
+    private fun handleBack() {
         when{
             selected.isNotEmpty()||selectedEntries.isNotEmpty()->{selected.clear();selectedEntries.clear();refreshViews()}
             query.isNotBlank()->{query="";loadPage()}
@@ -366,6 +347,7 @@ class MainActivity:FileActionActivity(){
             }
         }).apply{topInsetPx=dp(108);bottomInsetPx=dp(116)}
         target.addView(recycler,FrameLayout.LayoutParams(-1,-1));root.addView(target,FrameLayout.LayoutParams(-1,-1))
+        pageMotion = PageMotion(target, recycler, ::updateFloating)
         topFade=FadeMask(this).apply{id=R.id.native_top_fade;visibility=View.INVISIBLE;isClickable=false}
         topBlur=BlurView(this)
         topBlur.setupWith(target).setFrameClearDrawable(android.graphics.drawable.ColorDrawable(colors.page)).setBlurRadius(10f)
@@ -522,14 +504,14 @@ class MainActivity:FileActionActivity(){
         for((i,file) in chain.withIndex()){
             if(i>0)row.addView(ImageView(this).apply{setImageDrawable(Art.drawable(context,"chevron"));imageAlpha=85;setPadding(dp(5),dp(11),dp(5),dp(11))},LinearLayout.LayoutParams(dp(20),-1))
             val chip=label(if(file==base)"内部存储"else AndroidFolderAccess.displayFile(file).name,13f,if(i==chain.lastIndex)0xffffad24.toInt() else colors.secondary).apply{
-                gravity=Gravity.CENTER;setPadding(dp(13),0,dp(13),0);background=colors.background(if(i==chain.lastIndex)0xfffff5dc.toInt() else colors.surface,dp(19).toFloat());setOnClickListener{openDirectory(file)}
+                gravity=Gravity.CENTER;setPadding(dp(13),0,dp(13),0);background=colors.background(if(i==chain.lastIndex)0xfffff5dc.toInt() else colors.surface,dp(19).toFloat());setOnClickListener{navigate(-1) { openDirectory(file) }}
             };row.addView(chip,LinearLayout.LayoutParams(-2,dp(36)))
         }
         scroll.addView(row);scroll.post{scroll.fullScroll(View.FOCUS_RIGHT)};return scroll
     }
     private fun updateFloating(){
         if(!::recycler.isInitialized)return
-        if(pageGhost!=null){topFade.visibility=View.INVISIBLE;topControls.visibility=View.INVISIBLE;return}
+        if(pageMotion.active){topFade.visibility=View.INVISIBLE;topControls.visibility=View.INVISIBLE;return}
         val manager=recycler.layoutManager as LinearLayoutManager
         val header=manager.findViewByPosition(0)
         val first=manager.findFirstVisibleItemPosition()
@@ -608,16 +590,24 @@ class MainActivity:FileActionActivity(){
         dock.setSelectionLens(dockSelector)
     }
     private fun animateDockPress(pressed:Boolean){
+        settlingTo = null
         dockHolding=pressed
         dockAnimator?.cancel()
         dockAnimator=android.animation.ValueAnimator.ofFloat(dockStrength,if(pressed)1f else 0f).apply{
-            duration=if(pressed)180L else UiMotion.ENTER
+            duration=if(pressed)115L else UiMotion.ENTER
             interpolator=UiMotion.ease
             addUpdateListener{dockStrength=it.animatedValue as Float;renderDock()}
             start()
         }
     }
     private fun settleDock(position:Float){
+        if (settlingTo == position && dockAnimator?.isRunning == true) return
+        settlingTo = position
+        if (dockPosition == position && dockStrength == 0f) {
+            dockAnimator?.cancel()
+            renderDock()
+            return
+        }
         dockAnimator?.cancel()
         val from = dockPosition
         val strength = dockStrength
@@ -665,7 +655,7 @@ class MainActivity:FileActionActivity(){
         updateDock();updateBanner()
     }
     private fun refreshViews(finalRows:Boolean=true){
-        if(finalRows&&pendingAnchor==null&&restoredScroll==null&&pageGhost==null)pendingAnchor=captureViewport()
+        if(finalRows&&pendingAnchor==null&&restoredScroll==null&&!pageMotion.active)pendingAnchor=captureViewport()
         val background=if(page in listOf(Page.ARCHIVES,Page.HUB))colors.surface else colors.page
         root.setBackgroundColor(background);target.setBackgroundColor(background)
         installListLayout();adapter.notifyDataSetChanged()
@@ -674,7 +664,7 @@ class MainActivity:FileActionActivity(){
         updateDock();updateBanner()
         if(finalRows)restoreViewport()
         // Navigation starts on the next frame; catalog completion never owns its start time.
-        recycler.post{updateFloating();playPageMotion()}
+        recycler.post{updateFloating()}
     }
     private fun updateDock(){
         dock.dragEnabled=selectionCount()==0&&page!=Page.ARCHIVE
@@ -893,7 +883,11 @@ class MainActivity:FileActionActivity(){
                 }
             }
             val rest = sortFiles(children.orEmpty().filter { it.name !in known && included(it) }).map { fileItem(it) }
-            val rows = entries + rest
+            val rows = if (prefs.getString("sort","name") == "name") {
+                val names = browserOrder()
+                val order = if (prefs.getBoolean("descending",false)) names.reversed() else names
+                (entries + rest).sortedWith(compareBy<Item> { it.icon != "folder" && !it.directory }.thenBy(order) { it.title })
+            } else entries + rest
             return rows.ifEmpty { listOf(Item("没有找到文件", kind = "empty")) } to
                 (Build.VERSION.SDK_INT < 30 && children != null && folder.canWrite())
         }
@@ -926,7 +920,7 @@ class MainActivity:FileActionActivity(){
             if(ticket!=loadGeneration||requestedRoute!=routeKey())return
             dragSelection.cancelGesture()
             // Snapshot the old identities before progressive results replace the data.
-            if(restore&&pendingAnchor==null&&restoredScroll==null&&pageGhost==null)pendingAnchor=captureViewport()
+            if(restore&&pendingAnchor==null&&restoredScroll==null&&!pageMotion.active)pendingAnchor=captureViewport()
             listItems.clear();listItems.addAll(prefix);listItems.addAll(rows);refreshViews(restore)
         }
         if(!sameRoute||listItems.isEmpty()){listItems.clear();listItems.addAll(prefix);listItems+=Item("正在读取…",kind="empty");refreshViews(false)}
@@ -1003,7 +997,7 @@ class MainActivity:FileActionActivity(){
     private fun categoryRows(sections:List<CategorySection> = categorySections):MutableList<Item>{
         val result=mutableListOf<Item>()
         for(group in sections){
-            result+=Item(group.title,kind="date",groupKey=group.key,count=group.items.size)
+            if(group.title.isNotEmpty())result+=Item(group.title,kind="date",groupKey=group.key,count=group.items.size)
             if(group.key !in collapsedGroups)result.addAll(group.items)
         }
         return result
@@ -1014,14 +1008,23 @@ class MainActivity:FileActionActivity(){
         val date=SimpleDateFormat("yyyy-MM-dd",Locale.ROOT)
         val groups=LinkedHashMap<String,MutableList<Item>>();val titles=HashMap<String,String>()
         val task=currentCoroutineContext()
-        for((index,entry) in entries.withIndex()){
+        val by = prefs.getString("sort", "date")
+        val descending = prefs.getBoolean("descending", by == "date")
+        val names = browserOrder()
+        val comparator = when (by) {
+            "name" -> compareBy<CategoryCatalog.Entry,String>(names) { it.file.name }
+            "size" -> compareBy<CategoryCatalog.Entry> { it.bytes }.thenBy(names) { it.file.name }
+            else -> compareBy<CategoryCatalog.Entry> { it.modified }
+        }
+        val ordered = entries.sortedWith(if (descending) comparator.reversed() else comparator)
+        for((index,entry) in ordered.withIndex()){
             if(index%64==0)task.ensureActive()
-            val day=date.format(Date(entry.modified))
+            val day=if (by == "date") date.format(Date(entry.modified)) else ""
             val item=cache[entry.file.path]?.takeIf{it.first==entry}?.second?:fileItem(entry.file,entry).let{
                 val row=if(grid)it.copy(kind="media",duration=entry.duration)else it
                 cache[entry.file.path]=entry to row;row
             }
-            groups.getOrPut(day){titles[day]=DateSections.title(entry.modified,now);mutableListOf()}.add(item)
+            groups.getOrPut(day){titles[day]=if(day.isEmpty()) "" else DateSections.title(entry.modified,now);mutableListOf()}.add(item)
         }
         return groups.map{(day,items)->CategorySection("$name|$day",titles.getValue(day),items)}
     }
@@ -1032,7 +1035,14 @@ class MainActivity:FileActionActivity(){
     }
     private fun sortFiles(files:List<File>):List<File>{
         val by=prefs.getString("sort","name");val order=if(prefs.getBoolean("descending",false))-1 else 1
-        return files.sortedWith(Comparator{a,b->if(a.isDirectory!=b.isDirectory)if(a.isDirectory)-1 else 1 else order*when(by){"date"->a.lastModified().compareTo(b.lastModified());"size"->a.length().compareTo(b.length());else->a.name.compareTo(b.name,true)}})
+        val names = browserOrder()
+        data class Key(val file:File, val folder:Boolean, val value:Long)
+        return files.map { f ->
+            Key(f, f.isDirectory, when(by) { "date" -> f.lastModified(); "size" -> f.length(); else -> 0L })
+        }.sortedWith { a,b ->
+            if (a.folder != b.folder) b.folder.compareTo(a.folder)
+            else order * (a.value.compareTo(b.value).takeIf { it != 0 } ?: names.compare(a.file.name,b.file.name))
+        }.map { it.file }
     }
     private fun matches(f:File,type:String):Boolean=CategoryCatalog.matches(type,f.name)
     private fun isArchive(f:File):Boolean=CategoryCatalog.matches("压缩包",f.name)
@@ -1266,7 +1276,7 @@ class MainActivity:FileActionActivity(){
             val full=archivePrefix+top
             children[full]=if(hasChildren)Entry(full,true,0)else e.copy(name=full)
         }
-        for(e in children.values.sortedWith(compareBy<Entry>{!it.directory}.thenBy{it.name.lowercase()})){
+        for(e in children.values.sortedWith(compareBy<Entry>{!it.directory}.thenBy(browserOrder()){it.name})){
             listItems+=Item(e.name.substringAfterLast('/'),if(e.directory)"文件夹"else if(e.size>=0)size(e.size)else "大小未知",if(e.directory)"folder"else fileArt(File(e.name)),entry=e.name,directory=e.directory)
         }
         if(children.isEmpty())listItems+=Item("这里没有条目",kind="empty")
@@ -1487,13 +1497,21 @@ class MainActivity:FileActionActivity(){
         val actions=mutableListOf<Pair<String,()->Unit>>()
         if(!folder&&isArchive(file))actions+="解压到其他位置" to {showExtract(file)}
         actions+="压缩" to {showCreate(listOf(file.path))}
-        actions+="复制" to {selected.clear();selected.add(file.path);fileOperation("copy")}
+        actions+="复制" to {fileOperation("copy",directory,listOf(file.path))}
         actions+="重命名" to {showSingleRename(file)}
         actions+="分享" to {shareFiles(listOf(file))}
         if (folder || AndroidFolderAccess.remote(file) || file.isFile) actions += "传输" to { showLanSend(listOf(file)) }
-        actions+="收藏 / 取消收藏" to {val set=prefs.getStringSet("favorites",emptySet())!!.toMutableSet();if(!set.add(file.path))set.remove(file.path);prefs.edit().putStringSet("favorites",set).apply();notice("收藏已更新")}
+        actions += "加入中转站" to { transferStation.stage(listOf(file.path)) }
+        val saved = file.path in prefs.getStringSet("favorites",emptySet()).orEmpty()
+        actions += (if (saved) "取消收藏" else "收藏") to {
+            val next = prefs.getStringSet("favorites", emptySet()).orEmpty().toMutableSet()
+            if (saved) next.remove(file.path) else next.add(file.path)
+            prefs.edit().putStringSet("favorites",next).apply()
+            notice(if (saved) "已取消收藏" else "已收藏")
+            if (page == Page.FAVORITES) { pendingAnchor = captureViewport(); loadPage() }
+        }
         actions+="文件信息" to {showFileInfo(file)}
-        actions+="删除" to {selected.clear();selected.add(file.path);confirmDelete()}
+        actions+="删除" to {confirmDelete(listOf(file.path), directory)}
         menu(file.name,actions.map{it.first}){actions[it].second()}
     }
     private fun showFileInfo(file:File) = showInfoPanel(file) { revealFile(file) }
@@ -1526,6 +1544,7 @@ class MainActivity:FileActionActivity(){
         val files = selectedFiles()
         if (files.isEmpty()) return
         val actions = mutableListOf<Pair<String, () -> Unit>>("分享" to { shareFiles(files) })
+        actions += "加入中转站" to { transferStation.stage(files.map { it.path }) { selected.toSet() } }
         addPhotoTimeSyncAction(actions, files)
         if (files.size == 1) actions += "文件信息" to { showFileInfo(files.single()) }
         actions += "取消选择" to { selected.clear(); refreshViews() }
@@ -1623,7 +1642,18 @@ class MainActivity:FileActionActivity(){
         trailing.imageAlpha=if(chosen)255 else if(selectionCount()>0)77 else 170
     }
     private fun emptyView(item: Item): View = emptyState(item.title, item.subtitle, item.icon)
-    private fun showSort(){menu("排序",listOf("名称","日期","大小",if(prefs.getBoolean("descending",false))"切换为升序"else"切换为降序"),listOf("name","date","size").indexOf(prefs.getString("sort","name"))){i->if(i<3)prefs.edit().putString("sort",listOf("name","date","size")[i]).apply()else prefs.edit().putBoolean("descending",!prefs.getBoolean("descending",false)).apply();loadPage()}}
+    private fun showSort(){
+        val categoryMode = page == Page.CATEGORY
+        val keys = listOf("name","date","size")
+        val current = prefs.getString("sort", if(categoryMode) "date" else "name")
+        val descending = prefs.getBoolean("descending",categoryMode && current=="date")
+        menu("排序",listOf("名称","日期","大小",if(descending)"切换为升序" else "切换为降序"),keys.indexOf(current)){i->
+            val next = if(i<3) keys[i] else current
+            prefs.edit().putString("sort", next).putBoolean("descending",
+                if(i==3) !descending else if(next==current) descending else next=="date").apply()
+            loadPage()
+        }
+    }
     private fun homeActions(): View = LinearLayout(this).apply {
         setPadding(dp(8), dp(2), dp(8), dp(10))
         addView(homeCard("新建压缩", "archive", emphasized = true) {
@@ -1700,7 +1730,7 @@ class MainActivity:FileActionActivity(){
         trailing.id=R.id.file_trailing;configureTrailing(trailing,item,chosen)
         outer.addView(trailing,LinearLayout.LayoutParams(dp(48),dp(48)).apply{leftMargin=dp(8)})
         if(item.kind=="create"){outer.id=R.id.create_archive}
-        outer.setOnClickListener{when{item.action!=null->item.action.invoke();item.file!=null->{if(!item.directory&&isArchive(item.file))outer.menuAnchor();fileClick(item.file,item.directory)};item.entry!=null->{if(selectedEntries.isNotEmpty()){if(!selectedEntries.add(item.entry))selectedEntries.remove(item.entry);refreshViews()}else if(item.directory)changeArchiveFolder(item.entry.trimEnd('/')+"/")else previewArchiveEntry(item.entry)}}}
+        outer.setOnClickListener{when{item.action!=null->item.action.invoke();item.file!=null->{if(selected.isEmpty()&&!item.directory&&isArchive(item.file))outer.menuAnchor();fileClick(item.file,item.directory)};item.entry!=null->{if(selectedEntries.isNotEmpty()){if(!selectedEntries.add(item.entry))selectedEntries.remove(item.entry);refreshViews()}else if(item.directory)changeArchiveFolder(item.entry.trimEnd('/')+"/")else previewArchiveEntry(item.entry)}}}
         outer.setOnLongClickListener{startDragSelection(item);true}
         icon.setOnClickListener{outer.performClick()}
         icon.setOnLongClickListener{outer.performLongClick()}

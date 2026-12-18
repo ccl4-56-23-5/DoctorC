@@ -1,6 +1,7 @@
 package com.wirelessalien.zipxtract.nativeui
 
 import android.system.OsConstants
+import com.wirelessalien.zipxtract.helper.ArchiveSafety
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -89,7 +90,7 @@ internal object StationFileMove {
                     }
                     root.existing != null && !request.overwrite -> skipped += root.staged.size
                     else -> {
-                        val warning = install(root, check) { percent ->
+                        val warning = installWhenStable(root, check) { percent ->
                             progress((index * 100 + percent) / request.roots.size)
                         }
                         moved += root.staged.map(TransferStation.Item::path)
@@ -112,6 +113,22 @@ internal object StationFileMove {
         return Result(moved, skipped, failures, recovery)
     }
 
+    // Only retry unstable reads. install has already rolled back and cleaned its workspace.
+    private fun installWhenStable(root: Root, check: () -> Unit, progress: (Int) -> Unit): String? {
+        for (attempt in 0..2) {
+            try {
+                return install(root, check, progress)
+            } catch (change: ArchiveSafety.SourceReadChanged) {
+                if (attempt == 2) throw change
+                repeat(3 shl attempt) { check(); Thread.sleep(50) }
+                check()
+                checkTarget(root)
+                if (root.staged.any { TransferStation.identity(it.path) != it.identity }) throw change
+            }
+        }
+        error("Unreachable")
+    }
+
     private fun install(root: Root, check: () -> Unit, progress: (Int) -> Unit): String? {
         val sourceState = entry(root.source) ?: throw IOException("源项目已不存在")
         checkSources(root, sourceState)
@@ -132,6 +149,9 @@ internal object StationFileMove {
             if (!incoming.mkdir()) throw IOException("无法创建移动临时目录")
             FileManagerKernel.copyOrMove(listOf(root.source.path), incoming, false, check, progress = progress)
             check()
+            val afterRead = entry(root.source)
+            if (sourceState.owns(afterRead) && afterRead != sourceState)
+                throw ArchiveSafety.SourceReadChanged(root.source)
             checkSources(root, sourceState)
             checkTarget(root)
             sourceWorkspace = workspace(root.source.parentFile!!)

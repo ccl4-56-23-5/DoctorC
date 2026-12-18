@@ -10,6 +10,7 @@ import java.util.concurrent.CancellationException
 
 /** A closed inventory: no following links, silent unreadable directories, or recursive deletion. */
 class ArchiveSafety private constructor(val roots: List<File>, val base: File, val entries: List<Entry>) {
+    class SourceReadChanged(file: File) : IOException("读取时源文件变化：${file.name}，请等待写入完成，原件已保留")
     val entriesByName: Map<String, Entry> = entries.associateBy { it.name }
     data class Entry(val file: File, val name: String, val directory: Boolean, val size: Long,
                      val modified: Long, val hash: String)
@@ -60,15 +61,21 @@ class ArchiveSafety private constructor(val roots: List<File>, val base: File, v
             AndroidFolderAccess.identity(file)?.let { android.system.OsConstants.S_ISLNK(it.mode) } == true
         } else file.canonicalFile != File(file.parentFile?.canonicalFile, file.name)
 
-        fun digest(input: InputStream, check: () -> Unit): String {
+        fun digest(input: InputStream, check: () -> Unit): String = readDigest(input, check, null, 0)
+
+        private fun readDigest(input: InputStream, check: () -> Unit, file: File?, size: Long): String {
+            var bytes = 0L
             val hash = MessageDigest.getInstance("SHA-256")
             val buffer = ByteArray(64 * 1024)
             while (true) {
                 check()
                 val count = input.read(buffer)
                 if (count < 0) break
+                bytes += count
+                if (file != null && bytes > size) throw SourceReadChanged(file)
                 hash.update(buffer, 0, count)
             }
+            if (file != null && bytes != size) throw SourceReadChanged(file)
             return hash.digest().joinToString("") { "%02x".format(it) }
         }
 
@@ -93,8 +100,8 @@ class ArchiveSafety private constructor(val roots: List<File>, val base: File, v
                 if (!directory && !file.isFile) throw IOException("不支持的文件类型: ${file.name}")
                 val modified = file.lastModified()
                 val size = if (directory) 0L else file.length()
-                val hash = if (directory) "" else AndroidFolderAccess.input(file).use { digest(it, check) }
-                if (!directory && (file.length() != size || file.lastModified() != modified)) throw IOException("读取时源文件变化")
+                val hash = if (directory) "" else AndroidFolderAccess.input(file).use { readDigest(it, check, file, size) }
+                if (!directory && (file.length() != size || file.lastModified() != modified)) throw SourceReadChanged(file)
                 entries += Entry(file, file.relativeTo(base).invariantSeparatorsPath, directory, size, modified, hash)
                 if (directory) (file.listFiles() ?: throw IOException("目录不可读取: ${file.name}"))
                     .sortedBy { it.name }.forEach(::visit)

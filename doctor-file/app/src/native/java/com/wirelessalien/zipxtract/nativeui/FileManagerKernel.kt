@@ -42,7 +42,16 @@ object FileManagerKernel {
                 AndroidFolderAccess.input(entry.file).use{input->AndroidFolderAccess.output(target, exclusive = privileged).use{output->
                     onCreated(target)
                     val buffer=ByteArray(65536)
-                    while(true){check();val n=input.read(buffer);if(n<0)break;output.write(buffer,0,n)}
+                    var remaining = entry.size
+                    while (true) {
+                        check()
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        remaining -= n
+                        if (remaining < 0) throw ArchiveSafety.SourceReadChanged(entry.file)
+                        output.write(buffer, 0, n)
+                    }
+                    if (remaining != 0L) throw ArchiveSafety.SourceReadChanged(entry.file)
                 }}
                 if(AndroidFolderAccess.input(target).use{ArchiveSafety.digest(it,check)}!=entry.hash)throw IOException("复制校验失败，源文件已保留")
                 target.setLastModified(entry.modified)
