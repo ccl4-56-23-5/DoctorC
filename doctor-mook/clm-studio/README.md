@@ -1,8 +1,10 @@
 # CLM Studio 与 CLM 2
 
-CLM Studio 是 MookDoctorC 配套的 Windows x64 音视频归档制作器。把一组有顺序的音视频章节、一张封面和一个节目标题打包成单个 .clm 文件，适合存放播客系列、广播剧或分集有声书。Windows 安装包和 Android APK 位于同一个 GitHub Release。
+CLM Studio 是 MookDoctorC 配套的 Windows x64 音视频归档制作器。把一组有顺序的音视频章节、一张封面和一个节目标题打包成单个 .clm 文件，适合存放播客系列、广播剧或分集有声书。Windows安装包以clm-studio-v版本标签单独发布。
 
 ## 制作并导入
+
+Studio 0.2.3+7自动将同目录、完整同名的B站XML放入对应视频章节。列表标出匹配项，调整顺序不改变配对。无XML的章节仍可封装。请先核对文件来源，任意改名后的XML无法仅靠视频推断CID。重复CID、空弹幕、非法时间或两轮无损压缩后目录仍超过4MiB时停止封装。封面可加右下角圆形头像，保留原文件。ClmPack与桌面版共用弹幕逻辑。Windows上运行dotnet run --project tests -- test可验证调序、混合章节、错误及重复CID。
 
 1. **整理音视频。** 准备本机音视频文件，一套节目可以包含多集。尽量采用手机能解码的格式，视频可选MP4、M4V、MKV、WebM、MOV，建议先用H.264和AAC的MP4测试。音频可选MP3、M4A或AAC。封装保留输入的编码和字节，播放能力由手机解码器决定。
 2. **添加并排序。** 点「添加音视频」多选文件。首次按文件名自然数字排序，让第 2 集排在第 10 集前。可拖动条目手调，按最终可见顺序播放。达到 100 项时，可识别的集号至少显示三位，这只影响归档中的名称。
@@ -37,3 +39,8 @@ CLM Studio 是 MookDoctorC 配套的 Windows x64 音视频归档制作器。把�
 GitHub源码仅包含封装接口及独立测试值。Android发行包在本机打包时注入加密的读取材料，打开对应CLM时自动使用。Windows制作端的口令只在本次运行时使用。
 
 安装包随附所用 Microsoft .NET 和 Windows Desktop 运行时的许可证与第三方声明，安装后可在程序目录的 licenses 子目录查看。
+
+
+## 0.2.4+8 大弹幕目录
+
+桌面和ClmPack先按普通GZip封装。若压缩数据或完整JSON超出4MiB，自动重试LibDeflate.Native 1.19.0的12级GZip，每章选较小的结果。中文目录直接以UTF-8存储。播放器仍按CLM2的gzip+base64读取，无需转换旧包。两轮均超限时停止并提示分卷，不截断XML或覆盖已有文件。Windows x64安装版包含libdeflate.dll及许可，开发构建使用NuGet恢复依赖。

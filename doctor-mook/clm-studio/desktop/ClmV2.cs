@@ -3,6 +3,11 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.IO.Compression;
+using System.Xml;
+using System.Xml.Linq;
+using System.Globalization;
+using System.Runtime.InteropServices;
 
 namespace ClmStudio;
 
@@ -28,6 +33,73 @@ public static class ClmV2
     };
     public static Task WriteAsync(string outputPath, string title, IReadOnlyList<AudioTrack> tracks, string coverPath, string passphrase,
         CancellationToken cancellationToken = default) => Task.Run(() => Write(outputPath, title, tracks, coverPath, passphrase, cancellationToken), cancellationToken);
+
+    internal static string? Sidecar(string path)
+    {
+        var xml = Path.ChangeExtension(path, ".xml");
+        return Mime(path).StartsWith("video/") && File.Exists(xml) ? xml : null;
+    }
+
+    private const int ManifestLimit = 4 * 1024 * 1024;
+    private static class DenseGzip
+    {
+        [DllImport("libdeflate", CallingConvention = CallingConvention.Cdecl)]
+        private static extern IntPtr libdeflate_alloc_compressor(int level);
+        [DllImport("libdeflate", CallingConvention = CallingConvention.Cdecl)]
+        private static extern void libdeflate_free_compressor(IntPtr compressor);
+        [DllImport("libdeflate", CallingConvention = CallingConvention.Cdecl)]
+        private static extern nuint libdeflate_gzip_compress(IntPtr compressor, byte[] input, nuint length, [Out] byte[] output, nuint capacity);
+
+        public static byte[] Smaller(byte[] xml, byte[] normal)
+        {
+            var handle = libdeflate_alloc_compressor(12);
+            if (handle == IntPtr.Zero) throw new OutOfMemoryException();
+            try
+            {
+                var result = new byte[normal.Length - 1];
+                var n = libdeflate_gzip_compress(handle, xml, (nuint)xml.Length, result, (nuint)result.Length);
+                return n == 0 ? normal : result[..checked((int)n)];
+            }
+            finally { libdeflate_free_compressor(handle); }
+        }
+    }
+
+    private sealed class DirectoryFull : Exception { }
+
+    private static object? Comments(string path, HashSet<long> ids, ref long budget, bool dense)
+    {
+        if (Sidecar(path) is not string xml) return null;
+        using var source = File.OpenRead(xml);
+        if (source.Length is < 1 or > 16777216) throw new InvalidDataException($"弹幕文件大小异常：{xml}");
+        var bytes = new byte[source.Length];
+        source.ReadExactly(bytes);
+        using var reader = XmlReader.Create(new MemoryStream(bytes), new XmlReaderSettings
+        {
+            DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 16777216
+        }, xml);
+        var root = XElement.Load(reader);
+        var cid = root.Element("chatid")?.Value;
+        if (root.Name != "i" || !long.TryParse(cid, out var id) || id <= 0 || !ids.Add(id))
+            throw new InvalidDataException($"B站分P编号缺失、无效或重复：{xml}");
+        int count = 0;
+        foreach (var item in root.Elements("d"))
+        {
+            var p = item.Attribute("p")?.Value.Split(',');
+            if (p == null || p.Length < 4 || !double.TryParse(p[0], NumberStyles.Float,
+                CultureInfo.InvariantCulture, out var time) || !double.IsFinite(time) || time < 0)
+                throw new InvalidDataException($"弹幕时间或格式错误：{xml}");
+            count++;
+        }
+        if (count == 0) throw new InvalidDataException($"弹幕为空：{xml}");
+        using var buffer = new MemoryStream();
+        using (var gzip = new GZipStream(buffer, CompressionLevel.Optimal, true)) gzip.Write(bytes);
+        var data = buffer.ToArray();
+        if (dense) data = DenseGzip.Smaller(bytes, data);
+        budget -= ((data.LongLength + 2) / 3) * 4;
+        if (budget < 0) throw new DirectoryFull();
+        return new { format = "bilibili-xml", encoding = "gzip+base64", cid, count,
+            name = Path.GetFileName(xml), length = bytes.Length, data };
+    }
 
     private static void Write(string outputPath, string title, IReadOnlyList<AudioTrack> tracks, string coverPath, string passphrase, CancellationToken cancellationToken)
     {
@@ -59,12 +131,34 @@ public static class ClmV2
         Add(coverPath, "cover");
         foreach (var track in tracks) Add(track.Path, EpisodeNames.Format(track.Name, tracks.Count >= 100));
         object Meta(Entry e) => new { offset = e.Offset, length = e.Length, noncePrefix = Convert.ToBase64String(e.Prefix), mime = e.Mime };
-        var manifest = JsonSerializer.SerializeToUtf8Bytes(new
+        byte[] Manifest(bool dense)
         {
-            format = "clm", version = 2, title, cover = Meta(entries[0]),
-            tracks = entries.Skip(1).Select(e => new { name = e.Name, offset = e.Offset, length = e.Length, noncePrefix = Convert.ToBase64String(e.Prefix), mime = e.Mime })
-        });
-        if (manifest.Length > 4 * 1024 * 1024) throw new InvalidOperationException("目录过大。");
+            var ids = new HashSet<long>();
+            long budget = ManifestLimit;
+            object? ReadComments(string path)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                return Comments(path, ids, ref budget, dense);
+            }
+            var json = JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                format = "clm", version = 2, title, cover = Meta(entries[0]),
+                tracks = entries.Skip(1).Select(e => new { name = e.Name, offset = e.Offset, length = e.Length,
+                    noncePrefix = Convert.ToBase64String(e.Prefix), mime = e.Mime, danmaku = ReadComments(e.Path) })
+            }, new JsonSerializerOptions {
+                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+                DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull
+            });
+            if (json.Length > ManifestLimit) throw new DirectoryFull();
+            return json;
+        }
+        byte[] manifest;
+        try { manifest = Manifest(false); }
+        catch (DirectoryFull)
+        {
+            try { manifest = Manifest(true); }
+            catch (DirectoryFull) { throw new InvalidOperationException("无损高压缩后目录仍超过播放器的4MiB限制，请分卷封装。"); }
+        }
         var header = new byte[64];
         Magic.CopyTo(header, 0);
         BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(8), 2);

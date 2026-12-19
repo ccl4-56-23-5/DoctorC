@@ -31,7 +31,8 @@ public sealed class AudioTrack : INotifyPropertyChanged
             try
             {
                 var bytes = new FileInfo(Path).Length;
-                return bytes >= 1024L * 1024 * 1024 ? $"{bytes / (1024d * 1024 * 1024):0.0} GB" : $"{bytes / (1024d * 1024):0.0} MB";
+                var size = bytes >= 1024L * 1024 * 1024 ? $"{bytes / (1024d * 1024 * 1024):0.0} GB" : $"{bytes / (1024d * 1024):0.0} MB";
+                return ClmV2.Sidecar(Path) == null ? size : $"{size} · 已匹配同名弹幕";
             }
             catch { return "音视频文件"; }
         }

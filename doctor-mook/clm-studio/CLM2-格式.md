@@ -9,6 +9,8 @@
 
 ## 视频章节
 
+Studio 0.2.3+7起，视频章节可有可选对象字段danmaku，位于tracks对应元素内部。format为bilibili-xml，encoding为gzip+base64，cid为XML的chatid字符串，name为原XML文件名，count为d节点数，length为原始字节数，data为原XML经GZip无损压缩后的标准Base64。先认证目录，按章节取值，解压最多16MiB并校验原长度、CID和条数，禁止DTD和外部实体。旧读取器可以忽略该字段。目录仍限制4MiB，不追加分块，不改变媒体偏移和认证规则。
+
 自Studio 0.2.2+6起，tracks按可见顺序记录音视频，每个文件独立占一节。MP4和M4V写video/mp4，MKV写video/x-matroska，WebM写video/webm，MOV写video/quicktime。仅含声音的容器依据实际轨道显示音频界面。分块、偏移、认证与旧音频包一致。
 
 ## 数值、字符串与基本限制
@@ -97,3 +99,8 @@ AAD（20 字节）=
 - NIST GCM 规范：https://csrc.nist.gov/pubs/sp/800/38/d/final
 - Android MediaPlayer / MediaDataSource：https://developer.android.com/reference/android/media/MediaPlayer
 - Android Os.pread：https://developer.android.com/reference/android/system/Os
+
+
+## 0.2.4+8 大弹幕目录
+
+桌面和ClmPack先按普通GZip封装。若压缩数据或完整JSON超出4MiB，自动重试LibDeflate.Native 1.19.0的12级GZip，每章选较小的结果。中文目录直接以UTF-8存储。播放器仍按CLM2的gzip+base64读取，无需转换旧包。两轮均超限时停止并提示分卷，不截断XML或覆盖已有文件。Windows x64安装版包含libdeflate.dll及许可，开发构建使用NuGet恢复依赖。

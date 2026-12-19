@@ -12,6 +12,29 @@ public partial class MainWindow : Window
 {
     public ObservableCollection<AudioTrack> Tracks { get; } = [];
     private string? _coverPath;
+    private BitmapSource? _badged;
+
+    private void Avatar_Click(object sender, RoutedEventArgs e)
+    {
+        if (_coverPath == null) { StatusText.Text = "请先选择封面。"; return; }
+        try
+        {
+            if (_badged != null)
+            {
+                using var input = File.OpenRead(_coverPath);
+                CoverPreview.Source = BitmapFrame.Create(input, BitmapCreateOptions.IgnoreImageCache, BitmapCacheOption.OnLoad);
+                _badged = null;
+                AvatarButton.Content = "加头像";
+                return;
+            }
+            var dialog = new OpenFileDialog { Title = "选择右下角头像", Filter = "图片|*.jpg;*.jpeg;*.png;*.webp" };
+            if (dialog.ShowDialog(this) != true) return;
+            _badged = CoverBadge.Compose(_coverPath, dialog.FileName);
+            CoverPreview.Source = _badged;
+            AvatarButton.Content = "移除头像";
+        }
+        catch (Exception ex) { MessageBox.Show(this, ex.Message, "头像读取失败"); }
+    }
     private Point _dragOrigin;
     private AudioTrack? _draggedTrack;
     private bool _userOrdered;
@@ -78,6 +101,8 @@ public partial class MainWindow : Window
         }
 
         _coverPath = dialog.FileName;
+        _badged = null;
+        AvatarButton.Content = "加头像";
         CoverNameText.Text = System.IO.Path.GetFileName(_coverPath);
         try
         {
@@ -138,10 +163,17 @@ public partial class MainWindow : Window
         CreateButton.IsEnabled = false;
         var tracks = Tracks.ToArray();
         var cover = _coverPath;
+        string? temp = null;
         var title = System.IO.Path.GetFileNameWithoutExtension(dialog.FileName);
         try
         {
-            StatusText.Text = "正在封装音视频，请稍候…";
+            if (_badged != null)
+            {
+                temp = System.IO.Path.Combine(System.IO.Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".png");
+                CoverBadge.Save(_badged, temp);
+                cover = temp;
+            }
+            StatusText.Text = "正在封装音视频和配套弹幕，请稍候…";
             await ClmArchiveWriter.WriteAsync(dialog.FileName, title, tracks, cover, passphrase);
             var size = new FileInfo(dialog.FileName).Length;
             StatusText.Text = $"已生成 {System.IO.Path.GetFileName(dialog.FileName)} · {FormatSize(size)}";
@@ -155,6 +187,7 @@ public partial class MainWindow : Window
         finally
         {
             CreateButton.IsEnabled = true;
+            if (temp != null) File.Delete(temp);
         }
     }
 

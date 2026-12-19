@@ -66,7 +66,7 @@
             <StackPanel>
                 <TextBlock Text="CLM STUDIO" FontSize="12" FontWeight="Bold" Foreground="{StaticResource Accent}"/>
                 <TextBlock Text="加密音视频封装器" FontSize="30" FontWeight="Bold" Foreground="{StaticResource Ink}" Margin="0,5,0,0"/>
-                <TextBlock Text="整理章节顺序，加入封面，生成可在手机端播放的 CLM 文件。" FontSize="14" Foreground="{StaticResource Muted}" Margin="0,6,0,0"/>
+                <TextBlock Text="视频自动匹配同目录、同名的B站XML弹幕，调整顺序时一起移动。" FontSize="14" Foreground="{StaticResource Muted}" Margin="0,6,0,0"/>
             </StackPanel>
             <Border HorizontalAlignment="Right" VerticalAlignment="Top" Background="#E9EDFF" CornerRadius="14" Padding="14,9">
                 <TextBlock Text="CLM 2 · 加密流式播放" FontSize="12" FontWeight="SemiBold" Foreground="#4658C7"/>
@@ -151,10 +151,13 @@
                                 <TextBlock Text="尚未选择封面" FontSize="13" Foreground="{StaticResource Muted}" Margin="0,8,0,0"/>
                             </StackPanel>
                         </Border>
-                        <Image x:Name="CoverPreview" Stretch="UniformToFill" Visibility="Collapsed" ClipToBounds="True"/>
+                        <Image x:Name="CoverPreview" Stretch="Uniform" Visibility="Collapsed" ClipToBounds="True"/>
                     </Grid>
                     <StackPanel Grid.Row="2" Margin="0,14,0,20">
-                        <Button Style="{StaticResource SecondaryButton}" Click="ChooseCover_Click" Content="选择封面图片" HorizontalAlignment="Stretch"/>
+                        <UniformGrid Columns="2">
+                            <Button Style="{StaticResource SecondaryButton}" Click="ChooseCover_Click" Content="选择封面" Margin="0,0,4,0"/>
+                            <Button Style="{StaticResource SecondaryButton}" Click="Avatar_Click" x:Name="AvatarButton" Content="加头像" Margin="4,0,0,0"/>
+                        </UniformGrid>
                         <TextBlock x:Name="CoverNameText" Text="支持 JPEG、PNG、WebP" FontSize="11" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis" Margin="2,8,2,0"/>
                     </StackPanel>
                     <Border Grid.Row="3" Background="#F6F7FB" CornerRadius="14" Padding="14">
