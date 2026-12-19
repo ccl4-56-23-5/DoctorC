@@ -54,7 +54,7 @@ final class LibraryPages {
         LinearLayout libraryGroup=card(readingColumn,"书架资料");
         settingsRow(libraryGroup, R.drawable.setting_bookmark,
                 "书签", "继续阅读与标记", this::bookmarks);
-        settingsRow(libraryGroup, R.drawable.setting_backup, "坚果云同步", "仅同步阅读、播客与音乐记录", v -> RecordCloud.show(activity,library));
+        settingsRow(libraryGroup, R.drawable.setting_backup, "坚果云同步", "仅同步阅读、播客与音乐记录", v -> RecordCloud.show(activity,library,ui));
         settingsRow(libraryGroup, R.drawable.setting_backup,
                 "备份与恢复", "本地 ZIP", this::backup);
     }

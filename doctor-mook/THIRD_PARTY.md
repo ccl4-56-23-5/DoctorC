@@ -34,3 +34,6 @@
 感谢 [.NET Runtime](https://github.com/dotnet/runtime)、[WPF](https://github.com/dotnet/wpf) 和 [.NET Windows Forms](https://github.com/dotnet/winforms) 团队。CLM Studio 的 Windows 安装包是自包含发行，随附 .NET 与 Windows Desktop 运行时的 MIT 许可和各自的第三方声明。安装后的程序目录中可查阅 `licenses/`。
 
 安装程序使用 [Inno Setup](https://jrsoftware.org/isinfo.php) 构建。感谢 Jordan Russell、Martijn Laan 与贡献者。[安装器构建入口](clm-studio/installer/build-installer.ps1)
+
+## WebDAV
+OkHttp 4.12.0 (Square, https://github.com/square/okhttp) and Okio 3.6.0 (Square, https://github.com/square/okio) are used under the Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0).

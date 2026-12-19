@@ -133,7 +133,24 @@ public final class MainActivity extends Activity {
         if (fromMedia) pageIndex = moduleTabs.preferred(music.isActive() ? ModuleTabs.MUSIC : ModuleTabs.PODCAST);
         coverAtlas = BitmapFactory.decodeResource(getResources(), R.drawable.mook_cover_atlas);
         coverAtlas.prepareToDraw();
-        root = new FrameLayout(this);
+        root = new FrameLayout(this) {
+            @Override protected boolean drawChild(android.graphics.Canvas c, View child, long time) {
+                float depth=0;
+                if(child==stage || child instanceof PanelFlight){
+                    for(int i=indexOfChild(child)+1;i<getChildCount();i++)
+                        if(getChildAt(i) instanceof PanelFlight card)
+                            depth=Math.max(depth,card.depth());
+                }
+                if(depth==0) return super.drawChild(c,child,time);
+                int state=c.save();
+                float scale=1-.018f*depth;
+                c.translate(0,ui.dp(5)*depth);
+                c.scale(scale,scale,getWidth()*.5f,getHeight()*.5f);
+                boolean result=super.drawChild(c,child,time);
+                c.restoreToCount(state);
+                return result;
+            }
+        };
         root.setClipToPadding(false);
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {

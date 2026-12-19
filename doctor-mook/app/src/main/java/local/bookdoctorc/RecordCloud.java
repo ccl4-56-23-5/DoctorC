@@ -17,66 +17,39 @@ import org.json.*;
 
 /** Device snapshots are disjoint. Imported rows cannot be exported again. */
 final class RecordCloud {
-    private static final String FILE="https://dav.jianguoyun.com/dav/MookDoctorC-records-v1.json";
+    private static final okhttp3.OkHttpClient HTTP=new okhttp3.OkHttpClient.Builder()
+        .followRedirects(false).retryOnConnectionFailure(false)
+        .readTimeout(30,java.util.concurrent.TimeUnit.SECONDS).build();
     private static final int LIMIT=16*1024*1024;
-    static void show(MainActivity a,Library library){
-        LinearLayout box=new LinearLayout(a);
-        box.setOrientation(LinearLayout.VERTICAL);
-        int pad=(int)(22*a.getResources().getDisplayMetrics().density);
-        box.setPadding(pad,pad/2,pad,0);
-        EditText user=new EditText(a), password=new EditText(a);
-        user.setHint("坚果云邮箱");
-        user.setInputType(33);
-        SharedPreferences store=a.getSharedPreferences("record_cloud",0);
-        password.setHint(store.contains("token")?"留空使用已绑定账号":"第三方应用密码");
-        password.setInputType(129);
-        password.setSaveEnabled(false);
-        box.addView(user); box.addView(password);
-        AlertDialog dialog=new AlertDialog.Builder(a).setTitle("坚果云 · 记录同步")
-            .setMessage("每天首次打开自动同步，凭据加密保存在本机。上次成功："+store.getString("day","暂无")+"。\n请在坚果云安全选项中添加应用密码。合并各设备的记录、进度和每日时长，同名条目按设备保留。云盘根目录保存可读JSON，不上传原文件、封面或设置。")
-            .setView(box).setNeutralButton("解除绑定",null).setNegativeButton("取消",null).setPositiveButton("开始同步",null).show();
-        dialog.getButton(-3).setEnabled(store.contains("token"));
-        dialog.getButton(-3).setOnClickListener(v->{
-            if(running.get()){a.toast("同步中，请稍后再试");return;}
-            store.edit().remove("token").remove("day").apply();
-            dialog.dismiss();a.toast("已停止自动同步并移除本机凭据");
-        });
-        dialog.getButton(-1).setOnClickListener(v->{
-            String mail=user.getText().toString().trim(), key=password.getText().toString();
-            if(mail.isEmpty()&&key.isEmpty()&&store.contains("token")){
-                dialog.dismiss();launch(a,library,store,null);return;
-            }
-            if(mail.isEmpty()||key.isEmpty()){password.setError("请填写邮箱和应用密码");return;}
-            password.setText("");dialog.dismiss();
-            String auth="Basic "+Base64.encodeToString((mail+":"+key).getBytes(StandardCharsets.UTF_8),Base64.NO_WRAP);
-            launch(a,library,store,auth);
-        });
+    static void show(MainActivity a, Library library, ShelfUi ui){
+        new CloudForm(a,ui,a.getSharedPreferences("record_cloud",0),library).show();
     }
-
-    private static final java.util.concurrent.atomic.AtomicBoolean running=new java.util.concurrent.atomic.AtomicBoolean();
+    static final java.util.concurrent.atomic.AtomicBoolean running=new java.util.concurrent.atomic.AtomicBoolean();
     static void daily(MainActivity a,Library library){
         SharedPreferences store=a.getSharedPreferences("record_cloud",0);
         if(due(store.contains("token"),store.getString("day",""),LocalDate.now()))
-            launch(a,library,store,null);
+            launch(a,library,store,null,store.getString("folder",""));
     }
     static boolean due(boolean bound,String success,LocalDate today){
         return bound&&!today.toString().equals(success);
     }
-    private static void launch(MainActivity a,Library library,SharedPreferences store,String supplied){
+    static void launch(MainActivity a,Library library,SharedPreferences store,String supplied,String folder){
         if(!running.compareAndSet(false,true)){a.toast("记录正在同步");return;}
         if(supplied!=null)a.toast("正在验证并同步记录…");
         new Thread(()->{
             try{
                 String sealed=supplied!=null?crypt(supplied,true):store.getString("token","");
                 String auth=supplied!=null?supplied:crypt(sealed,false);
-                int count=sync(a,library.getWritableDatabase(),auth);
-                if(!store.edit().putString("day",LocalDate.now().toString()).putString("token",sealed).commit())
+                if(supplied!=null && !store.edit().putString("draft",sealed).putString("draftFolder",folder).commit())
+                    throw new IOException("无法保存配置");
+                int count=sync(a,library.getWritableDatabase(),auth,folder);
+                if(!store.edit().putString("day",LocalDate.now().toString()).putString("token",sealed).putString("folder",folder).commit())
                     throw new IOException("无法保存同步状态");
                 a.runOnUiThread(()->{if(!a.isDestroyed()){
                     a.recordsUpdated();a.toast("记录同步完成，读取其他设备记录 "+count+" 条");
                 }});
             }catch(Exception ex){
-                String msg=ex.getClass()==IOException.class?ex.getMessage():"请检查网络或重新绑定应用密码";
+                String msg=ex.getClass()==IOException.class?ex.getMessage():ex instanceof IOException?"网络连接失败，请稍后重试":ex instanceof java.security.GeneralSecurityException?"无法读取本机凭据，请重新绑定":"本机或云端记录处理失败";
                 a.runOnUiThread(()->{if(!a.isDestroyed())a.toast("同步未完成 · "+msg);});
             }finally{running.set(false);}
         },"Mook-records").start();
@@ -101,20 +74,28 @@ final class RecordCloud {
         cipher.init(Cipher.DECRYPT_MODE,key,new GCMParameterSpec(128,Base64.decode(value.substring(0,split),2)));
         return new String(cipher.doFinal(Base64.decode(value.substring(split+1),2)),StandardCharsets.UTF_8);
     }
-    private static HttpURLConnection connect(String auth)throws Exception{
-        HttpURLConnection c=(HttpURLConnection)new URL(FILE).openConnection();
-        c.setInstanceFollowRedirects(false);c.setUseCaches(false);
-        c.setConnectTimeout(12000);c.setReadTimeout(30000);
-        c.setRequestProperty("Authorization",auth);
-        return c;
+    static boolean validFolder(String name){
+        return !name.isEmpty() && !name.equals(".") && !name.equals("..")
+            && name.chars().noneMatch(c->c<32 || "/\\:*?\"<>|".indexOf(c)>=0);
     }
-    private static IOException failure(int status){
-        return new IOException(switch(status){
-            case 401,403->"请检查坚果云邮箱和第三方应用密码";
-            case 412->"另一台设备更新了记录，请重新同步";
+    static String directory(String folder) throws IOException {
+        if(folder.isEmpty()) return "https://dav.jianguoyun.com/dav/";
+        if(!validFolder(folder)) throw new IOException("文件夹名称无效");
+        return "https://dav.jianguoyun.com/dav/"+URLEncoder.encode(folder,"UTF-8").replace("+","%20")+"/";
+    }
+    private static okhttp3.Request.Builder request(String path,String auth){
+        return new okhttp3.Request.Builder().url(path).header("Authorization",auth);
+    }
+    static IOException failure(String stage,int status){
+        String reason=switch(status){
+            case 401->"请检查邮箱和应用密码";
+            case 403->"访问被拒绝，请检查授权与文件夹权限";
+            case 404,409->"请检查同步文件夹";
+            case 412->"记录已变化，请重新同步";
             case 429->"请求过于频繁，请稍后重试";
-            default->"坚果云同步失败 HTTP "+status;
-        });
+            default->"坚果云请求失败";
+        };
+        return new IOException(stage+" HTTP "+status+" · "+reason);
     }
     static byte[] read(InputStream input)throws IOException{
         try(input;ByteArrayOutputStream out=new ByteArrayOutputStream()){
@@ -126,39 +107,50 @@ final class RecordCloud {
             return out.toByteArray();
         }
     }
-    private static synchronized int sync(MainActivity a,SQLiteDatabase db,String auth)throws Exception{
+    private static synchronized int sync(MainActivity a,SQLiteDatabase db,String auth,String folder)throws Exception{
         String device=a.getSharedPreferences("record_cloud",0).getString("recordsDevice",null);
         if(device==null){
             device=UUID.randomUUID().toString();
             if(!a.getSharedPreferences("record_cloud",0).edit().putString("recordsDevice",device).commit())throw new IOException("无法保存同步标识");
         }
-        HttpURLConnection get=connect(auth);
+        String dir=directory(folder), file=dir+"MookDoctorC-records-v1.json";
         JSONObject root;String etag=null;
-        try{
-            int status=get.getResponseCode();
-            if(status==404)root=new JSONObject().put("version",1).put("devices",new JSONObject());
+        boolean missing;
+        try(okhttp3.Response get=HTTP.newCall(request(file,auth).build()).execute()){
+            int status=get.code();
+            missing=status==404;
+            if(missing)root=new JSONObject().put("version",1).put("devices",new JSONObject());
             else{
-                if(status!=200)throw failure(status);
-                etag=get.getHeaderField("ETag");
+                if(status!=200)throw failure("读取记录",status);
+                etag=get.header("ETag");
                 if(etag==null||etag.startsWith("W/"))throw new IOException("缺少有效版本标记，已停止覆盖");
-                root=new JSONObject(new String(read(get.getInputStream()),StandardCharsets.UTF_8));
+                root=new JSONObject(new String(read(get.body().byteStream()),StandardCharsets.UTF_8));
             }
-        }finally{get.disconnect();}
+        }
+        if(missing && !folder.isEmpty()){
+            int code;
+            try(okhttp3.Response check=HTTP.newCall(request(dir,auth).header("Depth","0")
+                    .method("PROPFIND",null).build()).execute()){
+                code=check.code();
+            }
+            if(code==404){
+                try(okhttp3.Response mk=HTTP.newCall(request(dir,auth).method("MKCOL",null).build()).execute()){
+                    if(mk.code()!=201 && mk.code()!=405)throw failure("创建文件夹",mk.code());
+                }
+            }else if(code!=207 && code!=200)throw failure("检查文件夹",code);
+        }
         if(root.getInt("version")!=1)throw new IOException("不支持的记录版本");
         JSONObject devices=root.getJSONObject("devices");
         devices.put(device,snapshot(db,a.getSharedPreferences("clm_player",0)));
         byte[] data=root.toString().getBytes(StandardCharsets.UTF_8);
         if(data.length>LIMIT)throw new IOException("记录超过16MB，已停止同步");
-        HttpURLConnection put=connect(auth);
-        try{
-            put.setRequestMethod("PUT");put.setDoOutput(true);
-            put.setFixedLengthStreamingMode(data.length);
-            put.setRequestProperty("Content-Type","application/json; charset=utf-8");
-            put.setRequestProperty(etag==null?"If-None-Match":"If-Match",etag==null?"*":etag);
-            try(OutputStream out=put.getOutputStream()){out.write(data);}
-            int status=put.getResponseCode();
-            if(status!=200&&status!=201&&status!=204)throw failure(status);
-        }finally{put.disconnect();}
+        okhttp3.Request upload=request(file,auth)
+            .header(etag==null?"If-None-Match":"If-Match",etag==null?"*":etag)
+            .put(okhttp3.RequestBody.create(data,okhttp3.MediaType.get("application/json; charset=utf-8"))).build();
+        try(okhttp3.Response put=HTTP.newCall(upload).execute()){
+            int status=put.code();
+            if(status!=200&&status!=201&&status!=204)throw failure("上传记录",status);
+        }
         return merge(db,devices,device);
     }
     private static String digest(String text)throws Exception{

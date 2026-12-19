@@ -13,8 +13,8 @@ android {
         applicationId 'local.bookdoctorc'
         minSdk 26
         targetSdk 37
-        versionCode 63
-        versionName '1.2.12+63'
+        versionCode 64
+        versionName '1.2.13+64'
     }
     compileOptions {
         coreLibraryDesugaringEnabled true
@@ -34,6 +34,7 @@ android {
     }
 }
 dependencies {
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation 'androidx.core:core:1.16.0'
     constraints {
         implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2'

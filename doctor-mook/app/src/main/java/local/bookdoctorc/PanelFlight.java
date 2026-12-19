@@ -130,10 +130,17 @@ final class PanelFlight extends FrameLayout {
         motion.stop();
     }
 
+    private final CardTravel travel = new CardTravel();
+    private float arc, opacity;
+    float depth() { return source == null || rise ? 0 : motion.progress(); }
+
     private void frame(float fraction) {
+        arc = travel.offset(fraction);
+        opacity = CardTravel.opacity(fraction);
+        if(getParent() instanceof View parent) parent.invalidate();
         if (source != null) {
             if (fraction < 1) refreshOrigin();
-            source.setAlpha(fraction > 0 ? 0 : sourceAlpha);
+            source.setAlpha(sourceAlpha * (1 - opacity));
         }
         if (shared != null) shared.travelling(fraction > 0 && fraction < 1);
         if (deck != null) deck.flightProgress(fraction);
@@ -143,6 +150,19 @@ final class PanelFlight extends FrameLayout {
     }
 
     @Override protected void dispatchDraw(Canvas canvas) {
+        int state = canvas.save();
+        if(source != null && !rise){
+            float density = getResources().getDisplayMetrics().density;
+            float span = Math.max(Math.abs(panel.getHeight()-origin.height()),
+                                  Math.abs(panel.getWidth()-origin.width()));
+            canvas.translate(0, arc * Math.min(18*density, span*.028f));
+            if(opacity < 1) canvas.saveLayerAlpha(0,0,getWidth(),getHeight(),Math.round(opacity*255));
+        }
+        drawFlight(canvas);
+        canvas.restoreToCount(state);
+    }
+
+    private void drawFlight(Canvas canvas) {
         float fraction = motion.progress();
         if (fraction <= 0 || panel.getWidth() <= 0 || panel.getHeight() <= 0) return;
         long time = getDrawingTime();
