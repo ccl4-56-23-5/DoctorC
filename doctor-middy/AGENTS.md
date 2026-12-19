@@ -1,21 +1,19 @@
-# Release authorization
+# MiddyDoctorC
 
-On 2026-10-29 the user authorized direct local installation to the existing target followed by publication of future updates to this existing GitHub repository after compilation and necessary automated validation, without waiting for personal testing or another confirmation. Publish source, tags and release assets, then verify actual downloaded source and executable hashes. Record automated checks and human acceptance separately.
+接续用本目录的[维护文档](维护文档.md)和[设定记录](设定记录.md)。
 
-Preserve user data and existing licenses. Exclude credentials, user settings, private paths, runtime logs and build caches. Verify downloaded source and release hashes before recycling older ordinary local versions; preserve registered baselines.
+## 项目与组件
 
-After verified publication, retain only the latest local source and current deliverables for each component. Keep protected baselines and uncommitted work. A standalone plugin release must use make_latest=false so that the host updater continues to receive its Setup release.
+2026-12-12从LiteLaunch更名为MiddyDoctorC 1.2.0+36，沿用累计序号。主程序归`ccl4-56-23-5/DoctorC`的`doctor-middy`，插件各自在`plugins/`。先核对目标组件的规则、标签及更新通道。
 
-## 2026-12-12 · LiteLaunch1.1.3+36与幕布1.0.8+8
+- [主程序](host/AGENTS.md)使用`middydoctorc-v`标签前缀。根目录构建入口`./build.ps1 -ReusePluginPackages`，旧单仓库发布脚本仅供历史追溯。
+- [批量重命名](plugins/batch-renamer/1.0.6/AGENTS.md)、[鼠标指针](plugins/cursor-switcher/)、[隐私幕布](plugins/privacy-curtain/1.0.10+10/AGENTS.md)分别发布、检查更新。插件Release必须`make_latest=false`，维护完整在线插件目录，主程序更新继续获取Setup。
 
-「你看你马」的插件程序和安装登记放在LiteLaunch.exe同目录下的Plugins/privacy-curtain中。密码记录沿用原Windows用户目录。用户要求无操作时前慢后快降至全黑，低亮度首次操作仅唤醒。当前默认时长60秒，阈值20%。
+## 覆盖升级
 
-## 2026-12-12 · 你看你马1.0.9+9
+- 首次从LiteLaunch更名升级用新安装包，安装文件夹随产品更名。后续覆盖按现有安装登记识别。先正常退出旧程序，保护应用列表、托盘、启动选项、插件槽、配置及数据，沿用插件身份和数据位置。检查实际进程、启动任务、快捷方式、安装登记、配置及插件文件。
 
-用户要求以现场遮挡且不影响Codex Computer Use为首要目标。禁止通过关闭显示器、锁定Windows会话或更改系统电源计划实现幕布黑屏。幕布全黑时请求Windows隐藏系统光标，唤醒或退出时恢复。显示器保持开启，液晶面板可能仍有背光。幕布排除在截图之外，Codex Computer Use可继续读取和操作底层窗口。
+## 本机核验后按组件发布
 
-## 2026-12-12 · MiddyDoctorC 1.2.0+36
-
-LiteLaunch更名为MiddyDoctorC。主程序归入ccl4-56-23-5/DoctorC的doctor-middy，插件分别保存在该项目的plugins子目录。仅更名沿用累计序号。主程序使用middydoctorc-v标签前缀，插件独立发布，按组件检查更新。
-
-安装目录随产品更名。保留用户原有的应用列表、托盘状态、启动选项、插件槽、插件配置及数据。沿用原插件的程序身份和用户数据位置。升级时先让旧程序正常退出。
+- 沿用2026-10-29授权。编译和必要自动验证后先安装到已有目标并核验，再向指定仓库推送源码、标签和发行件，无需重复确认或等待人工试用。分别记录自动验证、本机安装和人工验收。
+- 保留许可证。排除凭证、用户配置、个人路径、运行日志和构建缓存。远端实际下载源码和交付件并核对摘要后，按组件仅留最新普通版源码及交付件。保护登记基线、未提交改动和用户数据。
