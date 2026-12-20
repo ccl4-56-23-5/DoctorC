@@ -30,7 +30,8 @@ internal class DesktopCable(
         if (!foreground || device == null || worker?.isActive == true) return
         worker = scope.launch(Dispatchers.IO) {
             runCatching {
-                LocalServerSocket("filedoctorc.usb.v1").use { server ->
+                val server = LocalServerSocket("filedoctorc.usb.v1")
+                try {
                     while (isActive) {
                         val socket = server.accept()
                         try {
@@ -59,7 +60,7 @@ internal class DesktopCable(
                             disconnect(socket)
                         }
                     }
-                }
+                } finally { server.close() }
             }
         }
     }
