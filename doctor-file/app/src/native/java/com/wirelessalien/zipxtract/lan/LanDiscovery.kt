@@ -95,15 +95,22 @@ internal fun parseLocalReply(raw: String, nonce: String, route: LanSubnet, sourc
     LanPeer(LanEndpoint(source, port), id, LanDevice(DeviceModels.pretty(text("model").ifBlank { "附近设备" }), text("brand"), shape), true, route)
 }.getOrNull()
 
+internal fun LanSubnet.probeTargets(recent: List<Inet4Address>): List<Inet4Address> {
+    val directed = broadcastAddress() ?: return emptyList()
+    return (recent.filter { contains(it) && it != address && !it.isLoopbackAddress && !it.isMulticastAddress && !it.isAnyLocalAddress } +
+        listOf(directed, ipv4("255.255.255.255")!!)).distinct()
+}
+
 internal fun discoverLocal(route: LanSubnet, own: String?, onPeer: (LanPeer) -> Unit) {
-    val broadcast = route.broadcastAddress() ?: return
+    val destinations = route.probeTargets(RecentQueries.on(route))
+    if (destinations.isEmpty()) return
     val nonce = UUID.randomUUID().toString()
     DatagramSocket(null).use { socket ->
         socket.broadcast = true
         route.network?.bindSocket(socket)
         socket.bind(InetSocketAddress(route.address, 0))
         val query = (PREFIX + nonce).toByteArray()
-        val destinations = listOf(broadcast) + RecentQueries.on(route)
+        // A missed directed broadcast should not hide an already active desktop.
         destinations.forEach { ip -> runCatching { socket.reply(query, ip, DISCOVERY_PORT) } }
         val end = SystemClock.elapsedRealtime() + WAIT
         val bytes = ByteArray(LIMIT + 1)
@@ -160,7 +167,7 @@ internal class LanDiscovery(private val context: Context, private val own: Strin
                     } }.getOrNull()
                 }
                 if (now >= query) {
-                    query = now + 3000
+                    query = now + if (local.isEmpty() && nsd.isEmpty()) 1500 else 3000
                     val token = generation
                     routes.forEach { route ->
                         launch(Dispatchers.IO) {

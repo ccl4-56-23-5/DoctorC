@@ -32,6 +32,15 @@ class DiscoveryPolicyTest {
         assertEquals(listOf(1000L,2000L,4000L,8000L,8000L), (1..5).map(::retryDelay))
     }
 
+    @Test fun localPeersFirstAndBothBroadcastsAreBoundToTheRoute() {
+        val lan = LanSubnet(ipv4("192.168.5.6")!!, 24, null, LanLink.WIFI, "wlan0")
+        val recent = listOf("192.168.5.2", "192.168.5.2", "192.168.5.6", "10.0.0.1").map { ipv4(it)!! }
+        assertEquals(listOf("192.168.5.2", "192.168.5.255", "255.255.255.255"),
+            lan.probeTargets(recent).map { it.hostAddress })
+        assertTrue(lan.copy(prefix = 32).probeTargets(recent).isEmpty())
+        assertEquals(2, lan.probeTargets(emptyList()).size)
+    }
+
     @Test fun onlyDirectedBroadcastForUsableNetworks() {
         val route = LanSubnet(ipv4("192.168.43.67")!!, 26, null, LanLink.WIFI, "wlan0")
         assertEquals("192.168.43.127", route.broadcastAddress()?.hostAddress)

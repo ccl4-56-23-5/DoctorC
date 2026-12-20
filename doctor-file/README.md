@@ -1,6 +1,6 @@
 # FileDoctorC
 
-FileDoctorC是Android文件管理、压缩解压和设备互传工具。当前版本为**1.2.15+50**，维护和验收范围为Android 17及以上的ARM64设备。签名APK支持覆盖安装相同应用ID和签名的版本。
+FileDoctorC是Android文件管理、压缩解压和设备互传工具。当前版本为**1.2.16+51**，维护和验收范围为Android 17及以上的ARM64设备。签名APK支持覆盖安装相同应用ID和签名的版本。
 
 ## 文件管理
 
@@ -25,7 +25,7 @@ FileDoctorC是Android文件管理、压缩解压和设备互传工具。当前�
 
 设备列表会识别REDMI K Pad、Xiaomi 14 Ultra和Leica 17 Ultra并显示对应背面图案。其他设备按手机、平板或电脑显示。等待接收时请让应用保持在前台。
 
-连接电脑时可以分别选择USB有线和局域网。USB直连使用电脑本机已运行的ADB服务及已授权的USB调试连接，支持单台USB设备。只对信任的电脑授权。也可用系统USB网络共享提供的有线网络。电脑接收时先点「开启接收」。拔线不会把传输自动切换到其他通道。
+连接电脑时可以分别选择USB有线和局域网。USB直连使用电脑本机已运行的ADB服务及已授权的USB调试连接，支持单台USB设备。只对信任的电脑授权。也可用系统USB网络共享提供的有线网络。Windows 0.1.3+4及以上打开窗口即开启接收，可随时关闭。若电脑显示「开启接收」，请先点它。电脑需允许FileDoctorC在同一局域网内接收UDP与TCP端口42863的通信。拔线不会把传输自动切换到其他通道。
 
 1. 两台设备打开 FileDoctorC。Wi-Fi 和以太网使用可互通的 IPv4。两台 Android 手机通过数据线直连时，可从系统的「传输文件」模式开始，按系统提示授权 USB 设备和配件。
 2. 长按选中文件或文件夹，点「传输」后选择接收设备。USB 直连和有线网络均用原设备卡片右上角的插头区分。USB 直连需要两端使用 1.1.7+32 或以上。1.1.8+33 对可达的无线也显示 Wi-Fi 图标，并支持双方取消正在传输的批次。
@@ -50,7 +50,7 @@ Android 11及更高版本先安装并启动[Shizuku](https://shizuku.rikka.app/g
 
 ## 安装、构建与许可
 
-签名ARM64 APK和SHA-256见[1.2.15+50的GitHub发布页](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/filedoctorc-v1.2.15%2B50)。源码使用Android SDK Platform 37、Build Tools 37.0.0、NDK 28.2.13676358、CMake 3.22.1、JDK 21和Gradle Wrapper。构建、签名与验证入口见维护文档。
+签名ARM64 APK和SHA-256见[1.2.16+51的GitHub发布页](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/filedoctorc-v1.2.16%2B51)。源码使用Android SDK Platform 37、Build Tools 37.0.0、NDK 28.2.13676358、CMake 3.22.1、JDK 21和Gradle Wrapper。构建、签名与验证入口见维护文档。
 
 FileDoctorC 是 ZipXtract 的非官方衍生项目，保留 GPL-3.0-or-later 和第三方声明。感谢 ZipXtract、Liquid-Glass-Android、Haze、7-Zip 及各第三方项目的贡献者。压缩组件的对应源码随仓库提供。
 
