@@ -97,44 +97,100 @@ internal class TransferScene(context:Context, private val outgoing:Boolean, priv
         private val rect=RectF()
         private val density=resources.displayMetrics.density
         private val motion=android.provider.Settings.Global.getFloat(context.contentResolver,android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,1f)
+        private val shell = Path()
+        private val field = LinearGradient(-42f,0f,50f,0f,
+            intArrayOf(0xFF1757DE.toInt(),0xFF408FFF.toInt(),0xFF693AE6.toInt(),0xFF4430B2.toInt()),
+            null,Shader.TileMode.CLAMP)
+        private val glow = LinearGradient(0f,-20f,0f,20f,
+            intArrayOf(0xA8AAFFFF.toInt(),0x002488FF,0x887254FF.toInt()),null,Shader.TileMode.CLAMP)
         override fun onDraw(canvas:Canvas) {
-            if(!running)return
+            if(!running || width==0)return
             val now=SystemClock.uptimeMillis()
             val active=done==0L
             val seconds=if(motion<=0)0f else ((if(active)now else done)-start)/1000f/motion
-            val t=if(active)0f else if(motion<=0)1f else ((now-done)/760f/motion).coerceIn(0f,1f)
-            val ease=t*t*(3f-2f*t)
+            val t=if(active)0f else if(motion<=0)1f else ((now-done)/980f/motion).coerceIn(0f,1f)
+            val drift=seconds+t*.72f
+            val pulse=sin(seconds*5f)
+            val end=width/(2*density)-50f
+            val scale=min(1f,(end-22f)/87f).coerceAtLeast(.1f)
+            val half=min(78f,(end-22f)/scale*.51f)
+            val left=5f-half
+            val right=5f+half
+            val fade=(1f-t*t*t)
             canvas.save()
             canvas.translate(width/2f,height/2f)
-            canvas.scale(density,density)
-            val end=width/(2*density)-50
-            val breath=sin(seconds*5f)
+            canvas.scale(density*scale,density*scale)
+            // Flared mouths, a narrow waist and moving cross-sections.
+            val r=19f+.7f*sin(drift*4f)
+            shell.rewind()
+            shell.moveTo(left,-r)
+            shell.cubicTo(left+half*.5f,-5f,right-half*.5f,-5f,right,-r)
+            shell.lineTo(right,r)
+            shell.cubicTo(right-half*.5f,5f,left+half*.5f,5f,left,r)
+            shell.close()
+            pen.style=Paint.Style.FILL
+            pen.shader=field
+            pen.alpha=(220*fade).toInt()
+            canvas.drawPath(shell,pen)
+            pen.shader=glow
+            canvas.drawPath(shell,pen)
+            pen.shader=null
             pen.style=Paint.Style.STROKE
-            for(i in 0..4){
-                val r=1f+i*.15f+breath*.04f
-                rect.set(-9*r,-17*r,9*r,17*r)
-                pen.strokeWidth=1.6f
-                pen.color=if(i%2==0)0xFF2675F9.toInt() else 0xFF9262FF.toInt()
-                pen.alpha=((215-i*36)*(1-ease)).toInt()
+            pen.strokeWidth=.75f
+            for(i in 0..9) {
+                val u=(i+drift*3.6f)%10f/10f
+                val x=left+2*half*u
+                val h=r-3f*(r-5f)*u*(1-u)
+                rect.set(x-h*.29f,-h,x+h*.29f,h)
+                pen.color=Color.WHITE
+                pen.alpha=(fade*(43+65*abs(2*u-1))).toInt()
                 canvas.drawOval(rect,pen)
-                canvas.drawArc(rect,seconds*210+i*67,76f,false,pen)
+            }
+            for(i in 0..1) {
+                val x=if(i==0)left else right
+                val ink=if(i==0)0xFF209BFF.toInt() else 0xFF945AFF.toInt()
+                rect.set(x-7f,-r,x+7f,r)
+                pen.style=Paint.Style.FILL
+                pen.color=0xFF232383.toInt()
+                pen.alpha=(245*fade).toInt()
+                canvas.drawOval(rect,pen)
+                pen.style=Paint.Style.STROKE
+                for(j in 3 downTo 0) {
+                    pen.color=if(j==0)0xFF98FBFF.toInt() else ink
+                    pen.alpha=(fade*when(j){3->25;2->64;else->240}).toInt()
+                    pen.strokeWidth=when(j){3->10f;2->6f;1->3f;else->1.25f}
+                    canvas.drawOval(rect,pen)
+                }
+                pen.color=Color.WHITE
+                pen.alpha=(250*fade).toInt()
+                canvas.drawArc(rect,drift*220+i*135,78f,false,pen)
             }
             pen.style=Paint.Style.FILL
+            for(i in 0..34){
+                val u=(i*.618f+drift*(.42f+.12f*(i%3)))%1f
+                val x=left+2*half*u
+                val y=(r-3f*(r-5f)*u*(1-u))*sin(i*7.7f+5f*u+drift*2f)
+                pen.color=if(i%3==0)Color.WHITE else 0xFF90F8FF.toInt()
+                pen.alpha=(200*fade).toInt()
+                rect.set(x-1.4f,y-.46f,x+1.4f,y+.46f)
+                canvas.drawOval(rect,pen)
+            }
             for(i in 2 downTo 0) {
-                val f=(t*1.28f-i*.12f).coerceIn(0f,1f)
+                val f=(t*1.28f-i*.14f).coerceIn(0f,1f)
                 val k=f*f*(3f-2f*f)
-                val x0=-9f-i*13f+(4f+i)*breath
-                val x=x0+(end-x0)*k
-                val y=(i-1)*(4f+2f*sin(seconds*5f))*(1-k)
-                val size=(1f-.57f*sin(k*PI).toFloat())*(1f-k.pow(5))
+                val x0=left-6f-i*10f+(3f+i)*pulse
+                val x=x0+(end/scale-x0)*k
+                val y=(i-1)*(5f+1.5f*pulse)*(1-k)
+                val size=(1f-.52f*sin(k*PI).toFloat())*(1f-k.pow(5))
                 canvas.save()
                 canvas.translate(x,y)
-                canvas.rotate((i-1)*9f*(1-k))
-                canvas.scale(size*(.9f-.1f*breath),size)
-                pen.color=if(i==1)0xFFF4A62C.toInt() else 0xFF3687FE.toInt()
-                rect.set(-9f,-9f,9f,8f);canvas.drawRoundRect(rect,3f,3f,pen)
+                canvas.rotate((i-1)*11f*(1-k))
+                canvas.scale(size*(.9f-.1f*pulse),size)
+                pen.color=if(i==1)0xFFF4A62C.toInt() else 0xFF2673EF.toInt()
+                rect.set(-9f,-9f,0f,-4f);canvas.drawRoundRect(rect,2f,2f,pen)
+                rect.set(-9f,-7f,9f,8f);canvas.drawRoundRect(rect,2f,2f,pen)
                 pen.color=Color.WHITE
-                rect.set(-7f,-5f,7f,6f);canvas.drawRoundRect(rect,2f,2f,pen)
+                rect.set(-7f,-5f,7f,6f);canvas.drawRoundRect(rect,1f,1f,pen)
                 pen.color=if(i==1)0xFFFFC450.toInt() else 0xFF75BCFF.toInt()
                 rect.set(-9f,-2f,9f,8f);canvas.drawRoundRect(rect,2f,2f,pen)
                 canvas.restore()
