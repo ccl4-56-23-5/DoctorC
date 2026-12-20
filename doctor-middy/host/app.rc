@@ -11,12 +11,12 @@
 109 RCDATA "icons\\plugin-add.svg"
 110 RCDATA "plugins\\renamer.ico"
 111 RCDATA "plugins\\cursor.ico"
-112 RCDATA "..\\plugins\\privacy-curtain\\1.0.9+9\\assets\\icon.ico"
-113 RCDATA "..\\plugins\\privacy-curtain\\1.0.9+9\\assets\\icon.png"
+112 RCDATA "..\\plugins\\privacy-curtain\\1.0.11+11\\assets\\icon.ico"
+113 RCDATA "..\\plugins\\privacy-curtain\\1.0.11+11\\assets\\icon.png"
 
 1 VERSIONINFO
-FILEVERSION 1,2,0,0
-PRODUCTVERSION 1,2,0,0
+FILEVERSION 1,2,1,0
+PRODUCTVERSION 1,2,1,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x40004L
@@ -28,9 +28,9 @@ BEGIN
         BLOCK "080404b0"
         BEGIN
             VALUE "FileDescription", "MiddyDoctorC\0"
-            VALUE "FileVersion", "1.2.0\0"
+            VALUE "FileVersion", "1.2.1\0"
             VALUE "ProductName", "MiddyDoctorC\0"
-            VALUE "ProductVersion", "1.2.0+36\0"
+            VALUE "ProductVersion", "1.2.1+37\0"
             VALUE "OriginalFilename", "MiddyDoctorC.exe\0"
         END
     END

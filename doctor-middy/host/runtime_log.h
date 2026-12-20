@@ -5,7 +5,7 @@ static void runtimeLog(LPCWSTR format,...) {
     WCHAR root[MAX_PATH],path[MAX_PATH],previous[MAX_PATH],message[1600],line[1800];
     if(FAILED(SHGetFolderPathW(NULL,CSIDL_LOCAL_APPDATA,NULL,SHGFP_TYPE_CURRENT,root)))return;
     if(wcslen(root)>MAX_PATH-48)return;
-    lstrcatW(root,L"\\LiteLaunch");
+    lstrcatW(root,L"\\MiddyDoctorC");
     if(!CreateDirectoryW(root,NULL)&&GetLastError()!=ERROR_ALREADY_EXISTS)return;
     swprintf(path,MAX_PATH,L"%ls\\startup.log",root);
     WIN32_FILE_ATTRIBUTE_DATA data;

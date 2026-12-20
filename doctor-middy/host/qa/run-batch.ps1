@@ -2,7 +2,7 @@
 . "$PSScriptRoot\set-build-cache.ps1"
 $source=Split-Path $PSScriptRoot -Parent;$workspace=$liteLaunchWorkspace
 $compiler=$liteLaunchCompiler
-$build=Join-Path $workspace '.cache\MiddyDoctorC\1.2.0+36\batch-qa';New-Item -ItemType Directory -Path $build -Force|Out-Null
+$build=Join-Path $workspace '.cache\MiddyDoctorC\1.2.1+37\batch-qa';New-Item -ItemType Directory -Path $build -Force|Out-Null
 $scintilla=& "$PSScriptRoot\build-scintilla.ps1" -Compiler $compiler
 & "$PSScriptRoot\build-ever-regex.ps1" -OutputDirectory $build|Out-Null
 $exe=Join-Path $build 'batch_test.exe'

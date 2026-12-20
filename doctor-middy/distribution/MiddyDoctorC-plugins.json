@@ -1,38 +1,38 @@
-{
+﻿{
+  "schemaVersion": 1,
   "plugins": [
     {
       "id": "batch-renamer",
       "name": "批量重命名",
-      "version": "1.0.6",
-      "minHostVersion": "1.0.24",
-      "releaseTag": "middydoctorc-batch-renamer-v1.0.6",
-      "asset": "MiddyDoctorC-Plugin-BatchRenamer-1.0.6-x64.exe",
+      "version": "1.0.7",
+      "minHostVersion": "1.2.1",
+      "releaseTag": "middydoctorc-batch-renamer-v1.0.7",
+      "asset": "MiddyDoctorC-Plugin-BatchRenamer-1.0.7-x64.exe",
       "productName": "LiteLaunch Batch Renamer",
       "description": "按名称/拍摄时间/文件时间正序倒序，编号跟随排序",
-      "sha256": "0778A34E70EAE8E143D837A3CE9F88DD59DE66534442AADCC0F99BE7E38F442B"
+      "sha256": "0114A195B8AA08D47642C4F11048251D7929E48285D7C09E6A89F416BE67FEE1"
     },
     {
       "id": "cursor-switcher",
       "name": "鼠标指针样式",
-      "version": "1.0.1",
-      "minHostVersion": "1.0.24",
-      "releaseTag": "middydoctorc-cursor-switcher-v1.0.1",
-      "asset": "MiddyDoctorC-Plugin-CursorSwitcher-1.0.1-x64.exe",
+      "version": "1.0.2",
+      "minHostVersion": "1.2.1",
+      "releaseTag": "middydoctorc-cursor-switcher-v1.0.2",
+      "asset": "MiddyDoctorC-Plugin-CursorSwitcher-1.0.2-x64.exe",
       "productName": "LiteLaunch Cursor Switcher",
       "description": "仅显示后装方案，快速切换与恢复上一套",
-      "sha256": "3D50BED51228C903D262A97B476473D7DE208A487E63D79422F237F493BCBD2D"
+      "sha256": "E6E7D1736C57C8C457A15B87080BF738B1A15FBC3E22FCC6DFFBDD6883A0681F"
     },
     {
       "id": "privacy-curtain",
       "name": "你看你马",
-      "version": "1.0.10",
-      "minHostVersion": "1.1.3",
-      "releaseTag": "middydoctorc-privacy-curtain-v1.0.10",
-      "asset": "MiddyDoctorC-Plugin-PrivacyCurtain-1.0.10-x64.exe",
+      "version": "1.0.11",
+      "minHostVersion": "1.2.1",
+      "releaseTag": "middydoctorc-privacy-curtain-v1.0.11",
+      "asset": "MiddyDoctorC-Plugin-PrivacyCurtain-1.0.11-x64.exe",
       "productName": "LiteLaunch Privacy Curtain",
       "description": "单击开启多屏隐私幕布，右键设置解锁密码",
-      "sha256": "59DF69F4A00071027A1974A66F51FDF28C2A11F2E9E4CA4D3F454818449DA8E0"
+      "sha256": "7F9CD94F267E5FAA5890DBBC23462A86AED2E88FBC2F6C72D29B87581B2848B5"
     }
-  ],
-  "schemaVersion": 1
+  ]
 }

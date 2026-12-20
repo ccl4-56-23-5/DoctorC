@@ -18,7 +18,7 @@ namespace LiteLaunchCursor {
   public static void Round(Graphics g,Rectangle box,int radius,Color fill,Color border){using(GraphicsPath path=Shape(box,radius)){using(Brush b=new SolidBrush(fill))g.FillPath(b,path);using(Pen p=new Pen(border))g.DrawPath(p,path);}}
   public static void Text(Graphics g,string value,Font font,Color color,Rectangle box,TextFormatFlags flags){TextRenderer.DrawText(g,value??"",font,box,color,flags|TextFormatFlags.NoPrefix|TextFormatFlags.EndEllipsis);}
   [DllImport("kernel32.dll",CharSet=CharSet.Unicode)]static extern int GetPrivateProfileInt(string section,string name,int fallback,string path);
-  public static float LoadTheme(){string path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"LiteLaunch\LiteLaunch.ini");int i=GetPrivateProfileInt("Panel","Theme",0,path);int[,] colors={{122,106,216},{16,181,165},{242,107,58},{61,111,227},{225,75,133},{30,158,100},{217,154,22},{46,151,201},{150,119,92},{90,107,128}};i=Math.Max(0,Math.Min(9,i));Accent=Color.FromArgb(colors[i,0],colors[i,1],colors[i,2]);return Math.Max(75,Math.Min(200,GetPrivateProfileInt("Panel","ScalePercent",100,path)))/100f;}
+  public static float LoadTheme(){string path=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"MiddyDoctorC\MiddyDoctorC.ini");int i=GetPrivateProfileInt("Panel","Theme",0,path);int[,] colors={{122,106,216},{16,181,165},{242,107,58},{61,111,227},{225,75,133},{30,158,100},{217,154,22},{46,151,201},{150,119,92},{90,107,128}};i=Math.Max(0,Math.Min(9,i));Accent=Color.FromArgb(colors[i,0],colors[i,1],colors[i,2]);return Math.Max(75,Math.Min(200,GetPrivateProfileInt("Panel","ScalePercent",100,path)))/100f;}
  }
  public sealed class AnimationInfo {
   public int Frames=1;public int[] Sequence=new[]{0},Rates=new[]{6};
@@ -107,7 +107,7 @@ namespace LiteLaunchCursor {
   Func<List<Scheme>> enumerate;ICursorStore store;Func<bool> reload;bool ownIcon;
   int S(int value){return (int)Math.Round(value*scale);}
   internal float UiScale{get{return scale;}}
-  public CursorForm():this(Engine.Enumerate,new RegistryStore(),Engine.Reload,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"LiteLaunch\Plugins\cursor-switcher\previous-state.json")){}
+  public CursorForm():this(Engine.Enumerate,new RegistryStore(),Engine.Reload,Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),@"MiddyDoctorC\Plugins\cursor-switcher\previous-state.json")){}
   public CursorForm(Func<List<Scheme>> getSchemes,ICursorStore cursorStore,Func<bool> refreshSystem,string backupPath){
    enumerate=getSchemes;store=cursorStore;reload=refreshSystem;backup=backupPath;
    float preference=Ui.LoadTheme(),dpi;using(Graphics g=Graphics.FromHwnd(IntPtr.Zero))dpi=g.DpiX/96f;Rectangle area=Screen.FromPoint(Cursor.Position).WorkingArea;scale=Math.Min(preference*dpi,Math.Min((area.Width-24)/950f,(area.Height-54)/650f));scale=Math.Max(.65f,scale);

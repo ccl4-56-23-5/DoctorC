@@ -7,7 +7,7 @@ static void showGitHubUpdate(HWND owner){
     WCHAR root[MAX_PATH],folder[MAX_PATH],script[MAX_PATH],powershell[MAX_PATH],exe[MAX_PATH],command[4*MAX_PATH+180];
     if(!data||!size||FAILED(SHGetFolderPathW(NULL,CSIDL_LOCAL_APPDATA,NULL,SHGFP_TYPE_CURRENT,root)))goto failed;
     if(wcslen(root)>MAX_PATH-90)goto failed;
-    lstrcatW(root,L"\\LiteLaunch");CreateDirectoryW(root,NULL);lstrcatW(root,L"\\Updates");CreateDirectoryW(root,NULL);
+    lstrcatW(root,L"\\MiddyDoctorC");CreateDirectoryW(root,NULL);lstrcatW(root,L"\\Updates");CreateDirectoryW(root,NULL);
     swprintf(folder,MAX_PATH,L"%ls\\check-%lu-%llu",root,GetCurrentProcessId(),(unsigned long long)GetTickCount64());
     if(!CreateDirectoryW(folder,NULL))goto failed;
     swprintf(script,MAX_PATH,L"%ls\\update.ps1",folder);
@@ -19,7 +19,7 @@ static void showGitHubUpdate(HWND owner){
      BOOL ok=WriteFile(file,LockResource(LoadResource(NULL,ui)),length,&written,NULL);CloseHandle(file);if(!ok||written!=length)goto failed;}
     if(!GetSystemDirectoryW(powershell,MAX_PATH)||!GetModuleFileNameW(NULL,exe,MAX_PATH))goto failed;
     lstrcatW(powershell,L"\\WindowsPowerShell\\v1.0\\powershell.exe");
-    swprintf(command,sizeof(command)/sizeof(command[0]),L"\"%ls\" -NoProfile -STA -ExecutionPolicy Bypass -File \"%ls\" -ExecutablePath \"%ls\" -CurrentVersion 1.2.0 -OwnerPID %lu",powershell,script,exe,GetCurrentProcessId());
+    swprintf(command,sizeof(command)/sizeof(command[0]),L"\"%ls\" -NoProfile -STA -ExecutionPolicy Bypass -File \"%ls\" -ExecutablePath \"%ls\" -CurrentVersion 1.2.1 -OwnerPID %lu",powershell,script,exe,GetCurrentProcessId());
     /* Hide the console with CREATE_NO_WINDOW. SW_HIDE also hides the first
        WinForms dialog, so the repository/update prompt must start normally. */
     {STARTUPINFOW startup={0};PROCESS_INFORMATION process={0};startup.cb=sizeof(startup);startup.dwFlags=STARTF_USESHOWWINDOW;startup.wShowWindow=SW_SHOWNORMAL;

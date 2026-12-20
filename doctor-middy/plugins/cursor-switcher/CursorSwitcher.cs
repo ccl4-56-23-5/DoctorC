@@ -12,8 +12,8 @@ using Microsoft.Win32;
 using System.Reflection;
 [assembly: AssemblyTitle("LiteLaunch Cursor Switcher")]
 [assembly: AssemblyProduct("LiteLaunch Cursor Switcher")]
-[assembly: AssemblyVersion("1.0.1.0")]
-[assembly: AssemblyFileVersion("1.0.1.0")]
+[assembly: AssemblyVersion("1.0.2.0")]
+[assembly: AssemblyFileVersion("1.0.2.0")]
 
 namespace LiteLaunchCursor {
  public class Scheme {

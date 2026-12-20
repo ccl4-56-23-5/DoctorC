@@ -2,7 +2,7 @@
 $ErrorActionPreference='Stop'
 $source=Split-Path $PSScriptRoot -Parent
 $workspace=[IO.Path]::GetFullPath("$source\..\..\..")
-if(-not $OutputDirectory){$OutputDirectory=Join-Path $workspace 'temp\LiteLaunchBatchRenamer-build-1.0.6'}
+if(-not $OutputDirectory){$OutputDirectory=Join-Path $workspace 'temp\MiddyDoctorCBatchRenamer-build-1.0.7'}
 $root=Join-Path $workspace 'tools\fpc\3.2.2\{app}'
 $compiler=Join-Path $root 'bin\i386-win32\fpc.exe'
 if(-not (Test-Path -LiteralPath $compiler)){throw 'Free Pascal 3.2.2 Win32 compiler is required in tools/fpc/3.2.2/{app}.'}

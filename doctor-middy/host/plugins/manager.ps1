@@ -1,7 +1,7 @@
-﻿param([string]$CatalogPath,[string]$HostVersion='1.2.0',[string]$HostExecutable,[string]$RequestedPlugin,[string]$ActionFile,[string]$SourceWindow='0',[int]$Slot=-1,[switch]$LibraryOnly,[switch]$UpdateOnly)
+﻿param([string]$CatalogPath,[string]$HostVersion='1.2.1',[string]$HostExecutable,[string]$RequestedPlugin,[string]$ActionFile,[string]$SourceWindow='0',[int]$Slot=-1,[switch]$LibraryOnly,[switch]$UpdateOnly)
 $ErrorActionPreference='Stop'
 $Repository='ccl4-56-23-5/DoctorC'
-$PluginRoot=Join-Path $env:LOCALAPPDATA 'LiteLaunch\Plugins'
+$PluginRoot=Join-Path $env:LOCALAPPDATA 'MiddyDoctorC\Plugins'
 function Get-PluginFileHash([string]$Path){
  $stream=[IO.File]::OpenRead($Path);$algorithm=[Security.Cryptography.SHA256]::Create()
  try{return [BitConverter]::ToString($algorithm.ComputeHash($stream)).Replace('-','')}finally{$algorithm.Dispose();$stream.Dispose()}
@@ -11,6 +11,7 @@ if($LibraryOnly){return}
  try{('{0:o} {1} {2}' -f [DateTime]::Now,$Event,$Detail)|Add-Content -LiteralPath (Join-Path $PSScriptRoot 'launch.log') -Encoding utf8}catch{}
 }
 trap {
+ if($LibraryOnly){throw $_}
  Write-PluginLaunchLog 'failed' ($_.Exception.Message+' '+$_.ScriptStackTrace)
  try{Add-Type -AssemblyName System.Windows.Forms;[Windows.Forms.MessageBox]::Show(('插件未能启动：'+$_.Exception.Message+"`r`n诊断记录："+(Join-Path $PSScriptRoot 'launch.log')),'MiddyDoctorC插件')|Out-Null}catch{}
  break
@@ -61,7 +62,15 @@ function Assert-PluginBinary([string]$Path,$Plugin){
  if($file.Length -lt 4096 -or $file.Length -gt 67108864 -or (Get-PluginFileHash $Path) -ine $Plugin.sha256){throw '插件文件大小或SHA-256校验失败。'}
  if($file.VersionInfo.ProductName.Trim() -cne $Plugin.productName -or ([version]$file.VersionInfo.FileVersion) -ne ([version]($Plugin.version+'.0'))){throw '插件产品或版本与目录不匹配。'}
 }
+function Assert-PluginProfileVersion($Plugin){
+ # An older stable catalog may still refer to plugins writing the previous profile.
+ $minimum=@($builtin.plugins|Where-Object id -ceq $Plugin.id)
+ if($minimum.Count -eq 1 -and [version]$Plugin.version -lt [version]$minimum[0].version){
+  throw '该插件使用旧数据目录，请在主程序安装包旁放置配套新版插件，或选择本地安装。'
+ }
+}
 function Install-PluginBinary([string]$Path,$Plugin){
+ Assert-PluginProfileVersion $Plugin
  Assert-PluginBinary $Path $Plugin
  $rootPath=Get-PluginRoot $Plugin.id
  $folder=Assert-OwnedPluginPath (Join-Path $rootPath ($Plugin.id+'\'+$Plugin.version)) $rootPath
@@ -108,6 +117,7 @@ function Fetch-PluginCatalog {
  throw 'GitHub正式发布尚未提供插件目录。测试阶段可使用“本地安装”。'
 }
 function Launch-InstalledPlugin($Plugin,[string]$Action=''){
+ Assert-PluginProfileVersion $Plugin
  $installed=Resolve-PluginForLaunch $Plugin;if(-not $installed){throw '请先下载或本地安装此插件。'}
  if([version]$installed.Record.version -lt [version]$Plugin.version){throw ('请先把'+$Plugin.name+'更新到'+$Plugin.version+'。可使用同目录的新版插件EXE进行本地安装。')}
  if([version]$installed.Record.minHostVersion -gt [version]$HostVersion){throw '已安装插件需要更高版本的MiddyDoctorC。'}
@@ -187,6 +197,7 @@ function Update-PluginFromGitHub([string]$Id,$Info=$null){
   $valid=$false
   if($installed){try{$null=Get-InstalledPlugin $plugin;$valid=$true}catch{}}
   if($valid -and $installed.Record.version -eq $plugin.version -and $installed.Record.sha256 -ieq $plugin.sha256){return [pscustomobject]@{State='UpToDate';Plugin=$plugin;Catalog=$online.Catalog;Message=($plugin.name+' '+$plugin.version+' 已是最新版本。')}}
+  Assert-PluginProfileVersion $plugin
   $running=$installed -and (Test-PluginProcessActive $installed.Path)
   if($running -and $installed.Record.version -eq $plugin.version){throw '此插件正在运行，请先关闭插件窗口后再修复更新。'}
   $release=$online.Release
@@ -245,7 +256,7 @@ public static class LiteLaunchPluginIni {
 '@
 function Assign-PluginSlot([int]$Index,$Plugin){
  if($Index -lt 0 -or $Index -gt 3){throw '插件槽必须为1—4。'}
- $path=Join-Path $env:LOCALAPPDATA 'LiteLaunch\plugins.ini'
+ $path=Join-Path $env:LOCALAPPDATA 'MiddyDoctorC\plugins.ini'
  if(-not (Test-Path -LiteralPath $path)){[IO.File]::WriteAllText($path,"; LiteLaunch plugin slots`r`n",[Text.Encoding]::Unicode)}
  $id=if($Plugin){$Plugin.id}else{''};$name=if($Plugin){$Plugin.name}else{''}
  if(-not [LiteLaunchPluginIni]::WritePrivateProfileString('Slots',('Slot'+$Index),$id,$path) -or -not [LiteLaunchPluginIni]::WritePrivateProfileString('Labels',('Slot'+$Index),$name,$path)){throw '保存插件槽失败。'}

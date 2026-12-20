@@ -4,9 +4,9 @@
 [Setup]
 AppId={{AA91BC95-36ED-4203-8942-CC6327501020}
 AppName=MiddyDoctorC
-AppVersion=1.2.0+36
-VersionInfoVersion=1.2.0.0
-VersionInfoProductVersion=1.2.0.0
+AppVersion=1.2.1+37
+VersionInfoVersion=1.2.1.0
+VersionInfoProductVersion=1.2.1.0
 VersionInfoProductName=MiddyDoctorC
 VersionInfoDescription=MiddyDoctorC Setup
 AppPublisher=DoctorC
@@ -26,7 +26,7 @@ WizardStyle=modern
 SetupIconFile=app.ico
 UninstallDisplayIcon={app}\MiddyDoctorC.exe
 OutputDir={#OutputRoot}
-OutputBaseFilename=MiddyDoctorC-Setup-1.2.0-x64
+OutputBaseFilename=MiddyDoctorC-Setup-1.2.1-x64
 Compression=lzma2
 SolidCompression=yes
 CloseApplications=yes
@@ -99,7 +99,7 @@ begin
       ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ExitCode) then
       RaiseException('无法运行MiddyDoctorC的开机启动配置程序。');
     if ExitCode <> 0 then
-      RaiseException('无法更新MiddyDoctorC的开机启动任务。请查看%LOCALAPPDATA%\LiteLaunch\startup.log。');
+      RaiseException('无法更新MiddyDoctorC的开机启动任务。请查看%LOCALAPPDATA%\MiddyDoctorC\startup.log。');
     OldFolder := ExpandConstant('{app}');
     if MovedFrom <> '' then OldFolder := MovedFrom;
     RemoveOldShortcut(ExpandConstant('{userdesktop}\轻启 LiteLaunch.lnk'), OldFolder);

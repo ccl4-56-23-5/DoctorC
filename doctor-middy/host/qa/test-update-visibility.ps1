@@ -2,7 +2,7 @@
 $ErrorActionPreference='Stop'
 $source=Split-Path $PSScriptRoot -Parent
 $workspace=$liteLaunchWorkspace
-$build=Join-Path $workspace '.cache\MiddyDoctorC\1.2.0+36\update-visibility'
+$build=Join-Path $workspace '.cache\MiddyDoctorC\1.2.1+37\update-visibility'
 New-Item -ItemType Directory -Force -Path $build|Out-Null
 Add-Type -Path "$PSScriptRoot\launch-visibility-helper.cs"
 foreach($mode in @(0,1)){

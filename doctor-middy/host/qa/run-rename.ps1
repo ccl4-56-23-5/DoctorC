@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 if (-not $Compiler) { $Compiler = $liteLaunchCompiler }
 $source = Split-Path -Parent $PSScriptRoot
 $workspace = $liteLaunchWorkspace
-$build = Join-Path $workspace '.cache\MiddyDoctorC\1.2.0+36\rename-qa'
+$build = Join-Path $workspace '.cache\MiddyDoctorC\1.2.1+37\rename-qa'
 New-Item -ItemType Directory -Force -Path $build | Out-Null
 $exe = Join-Path $build 'rename_test.exe'
 $snapshot = Join-Path $build 'rename-ui.bmp'

@@ -1,7 +1,7 @@
 ﻿. "$PSScriptRoot\..\build-paths.ps1"
 $ErrorActionPreference='Stop'
 $source=Split-Path $PSScriptRoot -Parent;$workspace=$liteLaunchWorkspace
-$build=Join-Path $workspace '.cache\MiddyDoctorC\1.2.0+36\cursor-qa';New-Item -ItemType Directory -Path $build -Force|Out-Null
+$build=Join-Path $workspace '.cache\MiddyDoctorC\1.2.1+37\cursor-qa';New-Item -ItemType Directory -Path $build -Force|Out-Null
 $csc='C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $common=@('/nologo','/target:exe','/platform:x64','/r:System.Windows.Forms.dll','/r:System.Drawing.dll','/r:System.Web.Extensions.dll',"/win32icon:$source\plugins\cursor.ico")
 foreach($test in @('CursorTests','CursorUiTests')){

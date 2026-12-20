@@ -128,7 +128,7 @@ static std::wstring eHome() {
     if(!eTestHome.empty())return eTestHome;
 #endif
     wchar_t base[MAX_PATH]={}; if(FAILED(SHGetFolderPathW(nullptr,CSIDL_LOCAL_APPDATA,nullptr,SHGFP_TYPE_CURRENT,base)))throw std::runtime_error("Profile unavailable");
-    std::wstring root=std::wstring(base)+L"\\LiteLaunch";CreateDirectoryW(root.c_str(),nullptr);root+=L"\\Rename";if(!CreateDirectoryW(root.c_str(),nullptr)&&GetLastError()!=ERROR_ALREADY_EXISTS)throw std::runtime_error("Rename profile unavailable");return root+L"\\";
+    std::wstring root=std::wstring(base)+L"\\MiddyDoctorC";CreateDirectoryW(root.c_str(),nullptr);root+=L"\\Rename";if(!CreateDirectoryW(root.c_str(),nullptr)&&GetLastError()!=ERROR_ALREADY_EXISTS)throw std::runtime_error("Rename profile unavailable");return root+L"\\";
 }
 static std::wstring eSetting(const wchar_t *key,const wchar_t *fallback=L"") {std::vector<wchar_t>b(32768);GetPrivateProfileStringW(L"EVER",key,fallback,b.data(),(DWORD)b.size(),(eHome()+L"settings.ini").c_str());return b.data();}
 static void eSaveSetting(const wchar_t *key,const std::wstring &value);

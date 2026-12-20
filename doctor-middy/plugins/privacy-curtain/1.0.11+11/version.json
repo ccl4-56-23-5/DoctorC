@@ -1,6 +1,6 @@
 {
-  "version": "1.0.10+10",
-  "minimumHost": "1.1.3",
+  "version": "1.0.11+11",
+  "minimumHost": "1.2.1",
   "id": "privacy-curtain",
   "displayName": "你看你马",
   "productName": "LiteLaunch Privacy Curtain"

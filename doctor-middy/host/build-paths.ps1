@@ -1,6 +1,6 @@
 ﻿# Build paths shared by the host, installer and QA. No machine-specific paths are published.
-$liteLaunchVersion = '1.2.0'
-$liteLaunchDisplayVersion = '1.2.0+36'
+$liteLaunchVersion = '1.2.1'
+$liteLaunchDisplayVersion = '1.2.1+37'
 $liteLaunchRepository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $liteLaunchWorkspace = $liteLaunchRepository
 $workspaceCandidate = [IO.Path]::GetFullPath((Join-Path $liteLaunchRepository '..\..\..'))

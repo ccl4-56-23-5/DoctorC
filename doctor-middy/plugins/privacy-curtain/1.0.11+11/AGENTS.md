@@ -4,7 +4,7 @@
 ## 安装与用户入口
 
 - 单击插件槽开启多屏幕布，右键进入设置、管理及更新。安装和更新只部署插件，启动由用户选择。
-- 插件程序与安装登记位于`MiddyDoctorC.exe`同目录的`Plugins/privacy-curtain`。旧宿主名为LiteLaunch。密码沿用同一Windows用户目录，迁移旧DPAPI记录，全新安装由用户在本地设置数字密码。
+- 插件程序与安装登记位于`MiddyDoctorC.exe`同目录的`Plugins/privacy-curtain`。旧宿主名为LiteLaunch。密码由主程序随同一用户的数据目录原位迁移至%LOCALAPPDATA%\MiddyDoctorC\PrivacyCurtain，保留DPAPI记录，全新安装由用户在本地设置数字密码。
 - 改动按插件版本写入MiddyDoctorC根目录的两份长期文档。按[上级项目规则](../../../AGENTS.md)独立发布，插件不占主程序Latest。
 
 ## 遮挡与恢复

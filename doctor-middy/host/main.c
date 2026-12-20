@@ -192,22 +192,24 @@ static void loadIcon(Entry *e) {
 }
 static BOOL fileExists(LPCWSTR path) { return GetFileAttributesW(path)!=INVALID_FILE_ATTRIBUTES; }
 static BOOL setConfigPaths(LPCWSTR dataDirectory,LPCWSTR executableDirectory) {
-    if(wcslen(dataDirectory)+wcslen(L"\\LiteLaunch.initial.ini.tmp")>=MAX_PATH ||
-       wcslen(executableDirectory)+wcslen(L"\\LiteLaunch.ini")>=MAX_PATH)return FALSE;
-    swprintf(config,MAX_PATH,L"%ls\\LiteLaunch.ini",dataDirectory);
+    if(wcslen(dataDirectory)+wcslen(L"\\MiddyDoctorC.initial.ini.tmp")>=MAX_PATH ||
+       wcslen(executableDirectory)+wcslen(L"\\MiddyDoctorC.ini")>=MAX_PATH)return FALSE;
+    swprintf(config,MAX_PATH,L"%ls\\MiddyDoctorC.ini",dataDirectory);
     swprintf(configTemp,MAX_PATH,L"%ls.tmp",config);
     swprintf(configBackup,MAX_PATH,L"%ls.bak",config);
     swprintf(configBackupTemp,MAX_PATH,L"%ls.tmp",configBackup);
-    swprintf(configInitial,MAX_PATH,L"%ls\\LiteLaunch.initial.ini",dataDirectory);
+    swprintf(configInitial,MAX_PATH,L"%ls\\MiddyDoctorC.initial.ini",dataDirectory);
     swprintf(configInitialTemp,MAX_PATH,L"%ls.tmp",configInitial);
-    swprintf(legacyConfig,MAX_PATH,L"%ls\\LiteLaunch.ini",executableDirectory);
+    swprintf(legacyConfig,MAX_PATH,L"%ls\\MiddyDoctorC.ini",executableDirectory);
+    if(GetFileAttributesW(legacyConfig)==INVALID_FILE_ATTRIBUTES&&GetLastError()==ERROR_FILE_NOT_FOUND)
+        swprintf(legacyConfig,MAX_PATH,L"%ls\\LiteLaunch.ini",executableDirectory);
     return TRUE;
 }
 static BOOL initConfigPaths(void) {
     WCHAR appData[MAX_PATH],directory[MAX_PATH],exe[MAX_PATH];
     if(FAILED(SHGetFolderPathW(NULL,CSIDL_LOCAL_APPDATA|CSIDL_FLAG_CREATE,NULL,SHGFP_TYPE_CURRENT,appData)))return FALSE;
-    if(wcslen(appData)+wcslen(L"\\LiteLaunch")>=MAX_PATH)return FALSE;
-    swprintf(directory,MAX_PATH,L"%ls\\LiteLaunch",appData);
+    if(wcslen(appData)+wcslen(L"\\MiddyDoctorC")>=MAX_PATH)return FALSE;
+    swprintf(directory,MAX_PATH,L"%ls\\MiddyDoctorC",appData);
     if(!CreateDirectoryW(directory,NULL)&&GetLastError()!=ERROR_ALREADY_EXISTS)return FALSE;
     DWORD length=GetModuleFileNameW(NULL,exe,MAX_PATH);
     if(!length||length>=MAX_PATH)return FALSE;
@@ -271,7 +273,7 @@ static BOOL prepareConfig(void) {
         if(!validConfig(config)) {
             LPCWSTR recovery=validConfig(configBackup)?configBackup:(validConfig(configInitial)?configInitial:NULL);
             if(!recovery||!atomicConfigCopy(recovery,config,configTemp)) {
-                return configProblem(L"MiddyDoctorC 主配置损坏，备份和初始快照均不可用或无法恢复。已停止启动，避免用默认列表覆盖原配置。请检查 LocalAppData\\LiteLaunch 中的 INI。");
+                return configProblem(L"MiddyDoctorC 主配置损坏，备份和初始快照均不可用或无法恢复。已停止启动，避免用默认列表覆盖原配置。请检查 LocalAppData\\MiddyDoctorC 中的 INI。");
             }
         }
     } else if(fileExists(configBackup)||fileExists(configInitial)) {
@@ -281,21 +283,21 @@ static BOOL prepareConfig(void) {
         }
     } else if(_wcsicmp(config,legacyConfig)&&fileExists(legacyConfig)) {
         if(!validConfig(legacyConfig)||!atomicConfigCopy(legacyConfig,config,configTemp)) {
-            return configProblem(L"EXE 邻侧的旧 LiteLaunch.ini 无法校验或迁移。已停止启动；请保留旧文件并检查路径与读写权限。");
+            return configProblem(L"EXE 邻侧的旧配置文件 无法校验或迁移。已停止启动；请保留旧文件并检查路径与读写权限。");
         }
     }
     if(fileExists(config)&&!validConfig(config))return configProblem(L"MiddyDoctorC 配置迁移后未通过校验。已停止启动；请检查 INI 和 BAK。");
     if(fileExists(config)&&!validConfig(configBackup)&&!atomicConfigCopy(config,configBackup,configBackupTemp)) {
-        return configProblem(L"MiddyDoctorC 配置已找到，但无法创建有效备份。已停止启动以保护应用列表。请检查 LocalAppData\\LiteLaunch 的写入权限。");
+        return configProblem(L"MiddyDoctorC 配置已找到，但无法创建有效备份。已停止启动以保护应用列表。请检查 LocalAppData\\MiddyDoctorC 的写入权限。");
     }
     if(fileExists(config)&&!ensureInitialSnapshot(config)) {
-        return configProblem(L"MiddyDoctorC 初始恢复快照损坏或无法创建。已停止启动并保留原文件；请检查 LocalAppData\\LiteLaunch 中的 LiteLaunch.initial.ini 与写入权限。");
+        return configProblem(L"MiddyDoctorC 初始恢复快照损坏或无法创建。已停止启动并保留原文件；请检查 LocalAppData\\MiddyDoctorC 中的 MiddyDoctorC.initial.ini 与写入权限。");
     }
     return TRUE;
 }
 static BOOL saveConfig(void) {
     HANDLE f=CreateFileW(configTemp,GENERIC_WRITE,0,NULL,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,NULL);
-    if(f==INVALID_HANDLE_VALUE) { error(panel,L"无法写入配置。请检查 %LOCALAPPDATA%\\LiteLaunch 的写入权限。"); return FALSE; }
+    if(f==INVALID_HANDLE_VALUE) { error(panel,L"无法写入配置。请检查 %LOCALAPPDATA%\\MiddyDoctorC 的写入权限。"); return FALSE; }
     WORD bom=0xfeff; DWORD written;
     BOOL ok=WriteFile(f,&bom,2,&written,NULL) && written==2;
     CloseHandle(f);
@@ -777,9 +779,9 @@ static LRESULT CALLBACK HelpProc(HWND w,UINT msg,WPARAM wp,LPARAM lp){
         dialogFadeLine(dc,S(27),r.right-S(27),S(326),dialogColor,dialogBorder,255);
         SetTextColor(dc,dialogMuted);
         RECT configLine={S(27),S(336),r.right-S(27),S(362)};
-        DrawTextW(dc,L"配置：%LOCALAPPDATA%\\LiteLaunch\\LiteLaunch.ini",-1,&configLine,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
+        DrawTextW(dc,L"配置：%LOCALAPPDATA%\\MiddyDoctorC\\MiddyDoctorC.ini",-1,&configLine,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
         RECT performanceLine={S(27),S(365),r.right-S(27),S(391)};
-        DrawTextW(dc,L"列表异常少项时先退出，再核对同目录 LiteLaunch.initial.ini 手动恢复。",-1,&performanceLine,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
+        DrawTextW(dc,L"列表异常少项时先退出，再核对同目录 MiddyDoctorC.initial.ini 手动恢复。",-1,&performanceLine,DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
         EndPaint(w,&ps);return 0;}
     if(msg==WM_COMMAND&&(LOWORD(wp)==IDCANCEL||LOWORD(wp)==IDOK)){DestroyWindow(w);return 0;}
     if(msg==WM_CLOSE){DestroyWindow(w);return 0;}
@@ -1115,12 +1117,18 @@ static LRESULT CALLBACK PanelProc(HWND w,UINT msg,WPARAM wp,LPARAM lp) {
     }
     return DefWindowProcW(w,msg,wp,lp);
 }
+#include "data_paths.h"
 int WINAPI wWinMain(HINSTANCE h,HINSTANCE prev,LPWSTR cmd,int show) {
     (void)prev;(void)show;
     BOOL renameRequested=FALSE;WCHAR requestedAction[8192]=L"";HWND renameInputWindow=GetForegroundWindow();
     int argumentCount=0;LPWSTR *arguments=CommandLineToArgvW(GetCommandLineW(),&argumentCount);
     if(arguments){for(int i=1;i<argumentCount;i++){if(!wcscmp(arguments[i],L"--rename"))renameRequested=TRUE;else if(!wcscmp(arguments[i],L"--rename-action")){renameRequested=TRUE;if(i+1<argumentCount)lstrcpynW(requestedAction,arguments[++i],8192);}}LocalFree(arguments);}
     SetProcessDPIAware();instance=h;pinned=wcsstr(cmd,L"--pinned")!=NULL;
+    if(wcsstr(cmd,L"--quit")){HWND other=FindWindowW(CLASSNAME,NULL);BOOL sent=!other||PostMessageW(other,WM_EXITAPP,0,0);return sent?0:5;}
+    if(!ensureProfile()){
+        MessageBoxW(NULL,L"无法安全迁移配置。请检查本地应用数据中的 LiteLaunch 和 MiddyDoctorC 目录、同名文件冲突及访问权限。没有覆盖任何文件。",L"MiddyDoctorC",MB_OK|MB_ICONERROR);
+        return 7;
+    }
     WCHAR launchedExe[MAX_PATH]=L"";GetModuleFileNameW(NULL,launchedExe,MAX_PATH);runtimeLog(L"launch hidden=%d exe=%ls",wcsstr(cmd,L"--hidden")!=NULL,launchedExe);
     if(wcsstr(cmd,L"--enable-startup")||wcsstr(cmd,L"--disable-startup")){
         HRESULT initialized=CoInitializeEx(NULL,COINIT_APARTMENTTHREADED);BOOL enabled=wcsstr(cmd,L"--enable-startup")!=NULL;
@@ -1128,7 +1136,6 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE prev,LPWSTR cmd,int show) {
         if(!ok){WCHAR message[256];swprintf(message,256,L"登录启动设置未完全更新（0x%08lX）。请检查任务计划程序与启动项。",(unsigned long)startupLastError());error(NULL,message);}
         if(SUCCEEDED(initialized))CoUninitialize();return ok?0:4;
     }
-    if(wcsstr(cmd,L"--quit")){HWND other=FindWindowW(CLASSNAME,NULL);BOOL sent=!other||PostMessageW(other,WM_EXITAPP,0,0);runtimeLog(L"quit control window=%p posted=%d",other,sent);return sent?0:5;}
     HANDLE mutex=CreateMutexW(NULL,FALSE,L"Local\\LiteLaunch.Native.Panel.v1");
     if(!mutex){runtimeLog(L"mutex creation failed error=%lu",GetLastError());return 3;}
     if(GetLastError()==ERROR_ALREADY_EXISTS){
@@ -1155,7 +1162,7 @@ int WINAPI wWinMain(HINSTANCE h,HINSTANCE prev,LPWSTR cmd,int show) {
     HDC screen=GetDC(NULL);systemDpi=GetDeviceCaps(screen,LOGPIXELSX);dpi=systemDpi;ReleaseDC(NULL,screen);
     if(!initConfigPaths()){
         runtimeLog(L"configuration directory initialization failed error=%lu",GetLastError());
-        error(NULL,L"无法创建 %LOCALAPPDATA%\\LiteLaunch 配置目录或确定程序路径。MiddyDoctorC 已停止启动。\n请检查用户目录权限与路径长度。");
+        error(NULL,L"无法创建 %LOCALAPPDATA%\\MiddyDoctorC 配置目录或确定程序路径。MiddyDoctorC 已停止启动。\n请检查用户目录权限与路径长度。");
         CoUninitialize();if(mutex)CloseHandle(mutex);return 1;
     }
     WNDCLASSW wc={0};wc.lpfnWndProc=PanelProc;wc.hInstance=h;wc.hCursor=LoadCursorW(NULL,IDC_ARROW);wc.hIcon=LoadIconW(h,MAKEINTRESOURCEW(1));if(!wc.hIcon)wc.hIcon=LoadIconW(NULL,IDI_APPLICATION);wc.lpszClassName=CLASSNAME;wc.style=0;

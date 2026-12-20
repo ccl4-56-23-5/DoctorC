@@ -2,18 +2,18 @@
 . "$PSScriptRoot\..\build-paths.ps1"
 $ErrorActionPreference='Stop'
 $source=Split-Path $PSScriptRoot -Parent;$workspace=$liteLaunchWorkspace
-$work=Join-Path $workspace ('.cache\MiddyDoctorC\1.2.0+36\plugin-update-qa-'+[guid]::NewGuid().ToString('N'))
+$work=Join-Path $workspace ('.cache\MiddyDoctorC\1.2.1+37\plugin-update-qa-'+[guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $work|Out-Null
 Copy-Item -LiteralPath "$source\plugins\manager.ps1" -Destination "$work\manager.ps1"
-. "$work\manager.ps1" -LibraryOnly -HostVersion '1.1.0'
+. "$work\manager.ps1" -LibraryOnly -HostVersion '1.2.1'
 $realFetch=(Get-Command Fetch-PluginCatalog).ScriptBlock;$realSave=(Get-Command Save-PluginDownload).ScriptBlock
 $script:checks=0;$script:downloads=0;$script:downloadMode='copy';$script:active=$false
 function Check($value,[string]$name){if(-not $value){throw ('FAIL '+$name)};$script:checks++;'PASS '+$name}
 function Reject([scriptblock]$action,[string]$name){$failed=$false;try{&$action|Out-Null}catch{$failed=$true};Check $failed $name}
-$binary=Join-Path $workspace 'output\MiddyDoctorC\1.2.0+36\MiddyDoctorC-Plugin-CursorSwitcher-1.0.1-x64.exe'
+$binary=Join-Path $workspace 'output\MiddyDoctorC\1.2.1+37\MiddyDoctorC-Plugin-CursorSwitcher-1.0.2-x64.exe'
 $p=Get-Content -LiteralPath "$source\plugins\catalog.json" -Raw|ConvertFrom-Json
 $script:latest=($p.plugins|Where-Object id -eq 'cursor-switcher')|ConvertTo-Json|ConvertFrom-Json
-$script:latest.releaseTag='fixture-v1.0.1'
+$script:latest.releaseTag='fixture-v1.0.2'
 $oldCode=@'
 using System.Reflection;
 [assembly:AssemblyProduct("LiteLaunch Cursor Switcher")]
@@ -50,12 +50,12 @@ function Old-Intact {
 }
 Fresh-Install
 $before=$script:downloads;$info=Get-PluginUpdateInfo 'cursor-switcher'
-Check ($info.CurrentVersion -eq '1.0.0' -and $info.LatestVersion -eq '1.0.1' -and $info.State -eq 'Available') 'display plan reads actual installed and independent plugin versions'
+Check ($info.CurrentVersion -eq '1.0.0' -and $info.LatestVersion -eq '1.0.2' -and $info.State -eq 'Available') 'display plan reads actual installed and independent plugin versions'
 Check ($script:downloads -eq $before -and (Old-Intact)) 'reading displayed versions does not install a plugin'
 $result=Update-PluginFromGitHub 'cursor-switcher' $info
-Check ($result.State -eq 'Updated' -and (Get-InstalledPlugin $script:latest).Record.version -eq '1.0.1') 'GitHub update activates a separately versioned plugin without launch'
+Check ($result.State -eq 'Updated' -and (Get-InstalledPlugin $script:latest).Record.version -eq '1.0.2') 'GitHub update activates a separately versioned plugin without launch'
 Check ((Get-FileHash -LiteralPath (Join-Path $PluginRoot 'cursor-switcher\1.0.0\plugin.exe')).Hash -eq $old.sha256) 'old executable remains intact during side-by-side activation'
-$info=Get-PluginUpdateInfo 'cursor-switcher';Check ($info.CurrentVersion -eq '1.0.1' -and $info.LatestVersion -eq '1.0.1' -and $info.State -eq 'UpToDate') 'current installation reports both matching versions'
+$info=Get-PluginUpdateInfo 'cursor-switcher';Check ($info.CurrentVersion -eq '1.0.2' -and $info.LatestVersion -eq '1.0.2' -and $info.State -eq 'UpToDate') 'current installation reports both matching versions'
 $before=$script:downloads;$result=Update-PluginFromGitHub 'cursor-switcher'
 Check ($result.State -eq 'UpToDate' -and $script:downloads -eq $before) 'already-current valid plugin skips download'
 foreach($mode in @('tamper','truncate','network-error')){
@@ -83,9 +83,9 @@ $tokens=$null;$errors=$null;[void][Management.Automation.Language.Parser]::Parse
 if($Online){
  Set-Item Function:Fetch-PluginCatalog $realFetch;Set-Item Function:Save-PluginDownload $realSave
  Fresh-Install
- $hostPayload=Join-Path $workspace '.cache\MiddyDoctorC\1.2.0+36\payload\MiddyDoctorC.exe';$hostBefore=(Get-FileHash -LiteralPath $hostPayload).Hash
+ $hostPayload=Join-Path $workspace '.cache\MiddyDoctorC\1.2.1+37\payload\MiddyDoctorC.exe';$hostBefore=(Get-FileHash -LiteralPath $hostPayload).Hash
  $result=Update-PluginFromGitHub 'cursor-switcher'
- Check ($result.State -eq 'Updated' -and (Get-InstalledPlugin $result.Plugin).Record.version -eq '1.0.1') 'actual GitHub release download installs verified cursor plugin in isolated profile'
+ Check ($result.State -eq 'Updated' -and (Get-InstalledPlugin $result.Plugin).Record.version -eq '1.0.2') 'actual GitHub release download installs verified cursor plugin in isolated profile'
  Check ((Get-FileHash -LiteralPath $hostPayload).Hash -eq $hostBefore) 'real online plugin update leaves host executable unchanged'
 }
 'RESULT checks='+$script:checks+' failures=0; real user plugin state was not accessed'

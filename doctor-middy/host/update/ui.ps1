@@ -31,7 +31,7 @@ namespace LiteLaunchUi {
 }
 function Get-LiteLaunchUI {
  Initialize-LiteLaunchUI
- $path=Join-Path $env:LOCALAPPDATA 'LiteLaunch\LiteLaunch.ini'
+ $path=Join-Path $env:LOCALAPPDATA 'MiddyDoctorC\MiddyDoctorC.ini'
  $theme=[LiteLaunchUi.Settings]::GetPrivateProfileInt('Panel','Theme',0,$path)
  $palette=@('7A6AD8','10B5A5','F26B3A','3D6FE3','E14B85','1E9E64','D99A16','2E97C9','96775C','5A6B80')
  if($theme -lt 0 -or $theme -ge $palette.Count){$theme=0}

@@ -5,7 +5,7 @@ if (-not $Compiler) { $Compiler = $liteLaunchCompiler }
 $sourceDirectory = Split-Path -Parent $PSScriptRoot
 $workspaceDirectory = $liteLaunchWorkspace
 if (-not $Compiler) { $Compiler = $liteLaunchCompiler }
-$buildDirectory = Join-Path $workspaceDirectory '.cache\MiddyDoctorC\1.2.0+36\ui-preview'
+$buildDirectory = Join-Path $workspaceDirectory '.cache\MiddyDoctorC\1.2.1+37\ui-preview'
 New-Item -ItemType Directory -Path $buildDirectory -Force | Out-Null
 $libs = @('-luser32','-lgdi32','-lgdiplus','-lshlwapi','-lshell32','-lole32','-lcomdlg32','-luuid','-ladvapi32','-loleaut32','-lcomctl32','-limm32','-lpropsys','-lversion')
 $fixtureObject = Join-Path $buildDirectory 'ui_preview.o'

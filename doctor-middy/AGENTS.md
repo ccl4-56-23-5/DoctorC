@@ -4,14 +4,14 @@
 
 ## 项目与组件
 
-2026-12-12从LiteLaunch更名为MiddyDoctorC 1.2.0+36，沿用累计序号。主程序归`ccl4-56-23-5/DoctorC`的`doctor-middy`，插件各自在`plugins/`。先核对目标组件的规则、标签及更新通道。主程序、插件、维护脚本、构建说明与更新测试统一使用DoctorC。禁止旧单仓脚本操作共享仓库。保留兼容数据目录、产品名和安装身份。
+2026-12-12从LiteLaunch更名为MiddyDoctorC 1.2.0+36，沿用累计序号。主程序归`ccl4-56-23-5/DoctorC`的`doctor-middy`，插件各自在`plugins/`。先核对目标组件的规则、标签及更新通道。主程序、插件、维护脚本、构建说明与更新测试统一使用DoctorC。禁止旧单仓脚本操作共享仓库。保留产品校验名和安装身份。2026-12-20起用户要求所有兼容数据目录统一使用MiddyDoctorC，替代此前保留旧目录的约定。首次启动在写入前迁移，保留配置、备份、插件数据和密码记录。核验一致后清理旧目录，不留联接。
 
 - [主程序](host/AGENTS.md)使用`middydoctorc-v`标签前缀。根目录构建入口`./build.ps1 -ReusePluginPackages`，旧单仓库发布脚本仅供历史追溯。
-- [批量重命名](plugins/batch-renamer/1.0.6/AGENTS.md)、[鼠标指针](plugins/cursor-switcher/)、[隐私幕布](plugins/privacy-curtain/1.0.10+10/AGENTS.md)分别发布、检查更新。插件Release必须`make_latest=false`，维护完整在线插件目录，主程序更新继续获取Setup。
+- [批量重命名](plugins/batch-renamer/1.0.7/AGENTS.md)、[鼠标指针](plugins/cursor-switcher/)、[隐私幕布](plugins/privacy-curtain/1.0.11+11/AGENTS.md)分别发布、检查更新。插件Release必须`make_latest=false`，维护完整在线插件目录，主程序更新继续获取Setup。
 
 ## 覆盖升级
 
-- 首次从LiteLaunch更名升级用新安装包，安装文件夹随产品更名。后续覆盖按现有安装登记识别。先正常退出旧程序，保护应用列表、托盘、启动选项、插件槽、配置及数据，沿用插件身份和数据位置。检查实际进程、启动任务、快捷方式、安装登记、配置及插件文件。
+- 首次从LiteLaunch更名升级用新安装包，安装文件夹随产品更名。后续覆盖按现有安装登记识别。先正常退出旧程序，保护应用列表、托盘、启动选项、插件槽、配置及数据，沿用插件身份并核对迁移后的数据。检查实际进程、启动任务、快捷方式、安装登记、配置及插件文件。
 
 ## 本机核验后按组件发布
 

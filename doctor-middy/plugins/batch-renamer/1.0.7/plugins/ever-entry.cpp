@@ -27,7 +27,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,LPWSTR,int){
     if(args)LocalFree(args);bool first=false;HANDLE mutex=CreateMutexW(nullptr,FALSE,L"Local\\LiteLaunch.EverPlugin.v1");first=mutex&&GetLastError()!=ERROR_ALREADY_EXISTS;
     if(!first){HWND existing=FindWindowW(L"LiteLaunch.Native.Ever.v1",nullptr);if(existing){HWND popup=GetLastActivePopup(existing);ShowWindow(existing,SW_RESTORE);SetForegroundWindow(popup?popup:existing);}if(mutex)CloseHandle(mutex);return existing?0:3;}
     CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);INITCOMMONCONTROLSEX common={sizeof(common),ICC_STANDARD_CLASSES|ICC_LISTVIEW_CLASSES};InitCommonControlsEx(&common);glassInit();
-    WCHAR config[MAX_PATH];int scale=100;if(SUCCEEDED(SHGetFolderPathW(nullptr,CSIDL_LOCAL_APPDATA,nullptr,SHGFP_TYPE_CURRENT,config))){lstrcatW(config,L"\\LiteLaunch\\LiteLaunch.ini");glassTheme(GetPrivateProfileIntW(L"Panel",L"Theme",0,config));scale=GetPrivateProfileIntW(L"Panel",L"ScalePercent",100,config);if(scale<75||scale>200)scale=100;}
+    WCHAR config[MAX_PATH];int scale=100;if(SUCCEEDED(SHGetFolderPathW(nullptr,CSIDL_LOCAL_APPDATA,nullptr,SHGFP_TYPE_CURRENT,config))){lstrcatW(config,L"\\MiddyDoctorC\\MiddyDoctorC.ini");glassTheme(GetPrivateProfileIntW(L"Panel",L"Theme",0,config));scale=GetPrivateProfileIntW(L"Panel",L"ScalePercent",100,config);if(scale<75||scale>200)scale=100;}
     HDC screen=GetDC(nullptr);int dpi=MulDiv(GetDeviceCaps(screen,LOGPIXELSX),scale,100);ReleaseDC(nullptr,screen);
     renameShowCommand(nullptr,IsWindow(source)?source:nullptr,dpi,action.c_str());glassShutdown();CoUninitialize();CloseHandle(mutex);return 0;
 }

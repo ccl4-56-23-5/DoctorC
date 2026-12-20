@@ -18,7 +18,7 @@ if($Plugin -in @('all','cursor-switcher')){
  if($LASTEXITCODE -ne 0){throw 'Cursor plugin build failed'}
 }
 if($Plugin -in @('all','batch-renamer')){
- $package=Join-Path $workspace ('output\LiteLaunchBatchRenamer\'+$everInfo.version+'\'+$everInfo.asset)
+ $package=Join-Path $workspace ('output\MiddyDoctorCBatchRenamer\'+$everInfo.version+'\'+$everInfo.asset)
  $published=Get-Content -LiteralPath "$PSScriptRoot\plugins\catalog.json" -Raw|ConvertFrom-Json
  $entry=$published.plugins|Where-Object id -ceq 'batch-renamer'
  if(-not (Test-Path -LiteralPath $package) -or (Get-FileHash -LiteralPath $package).Hash -ine $entry.sha256){throw 'Build and verify the current independent Batch Renamer package first; host packaging reuses its released bytes.'}
@@ -26,7 +26,7 @@ if($Plugin -in @('all','batch-renamer')){
 }
 if($Plugin -in @('all','privacy-curtain')){
  $entry=$definitions.plugins|Where-Object id -ceq 'privacy-curtain'
- $curtainSource=Join-Path $liteLaunchRepository 'plugins\privacy-curtain\1.0.9+9\build.ps1'
+ $curtainSource=Join-Path $liteLaunchRepository 'plugins\privacy-curtain\1.0.11+11\build.ps1'
  & $curtainSource -OutputDirectory $out | Out-Null
  if(-not (Test-Path -LiteralPath (Join-Path $out $entry.asset) -PathType Leaf)){throw 'Privacy curtain plugin build failed'}
 }

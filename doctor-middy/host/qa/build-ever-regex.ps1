@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\set-build-cache.ps1"
 $project = Split-Path -Parent $PSScriptRoot
 $workspace = $liteLaunchWorkspace
-if (-not $OutputDirectory) { $OutputDirectory = Join-Path $workspace '.cache\MiddyDoctorC\1.2.0+36' }
+if (-not $OutputDirectory) { $OutputDirectory = Join-Path $workspace '.cache\MiddyDoctorC\1.2.1+37' }
 $compiler = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path -LiteralPath $compiler)) { throw 'Windows .NET Framework C# compiler is unavailable.' }
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null

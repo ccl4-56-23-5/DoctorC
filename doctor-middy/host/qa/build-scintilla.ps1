@@ -12,7 +12,7 @@ $versionDirectory = Split-Path -Parent $PSScriptRoot
 $workspaceDirectory = $liteLaunchWorkspace
 $sourceDirectory = Join-Path $versionDirectory 'vendor\scintilla'
 if (-not $Compiler) { $Compiler = $liteLaunchCompiler }
-if (-not $OutputDirectory) { $OutputDirectory = Join-Path $workspaceDirectory '.cache\MiddyDoctorC\1.2.0+36\scintilla' }
+if (-not $OutputDirectory) { $OutputDirectory = Join-Path $workspaceDirectory '.cache\MiddyDoctorC\1.2.1+37\scintilla' }
 $Compiler = [IO.Path]::GetFullPath($Compiler)
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 if (-not (Test-Path -LiteralPath $Compiler -PathType Leaf)) { throw "Zig compiler not found: $Compiler" }

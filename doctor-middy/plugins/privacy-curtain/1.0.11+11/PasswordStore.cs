@@ -11,11 +11,11 @@ namespace LiteLaunchPrivacyCurtain {
         static readonly string Local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
 #if CURTAIN_TEST
         public static readonly string Root = Path.GetFullPath(Environment.GetEnvironmentVariable("LITELAUNCH_CURTAIN_TEST_DATA")
-            ?? Path.Combine(Local, "LiteLaunch", "PrivacyCurtain"));
+            ?? Path.Combine(Local, "MiddyDoctorC", "PrivacyCurtain"));
         static readonly string Legacy = Path.GetFullPath(Environment.GetEnvironmentVariable("LITELAUNCH_CURTAIN_TEST_LEGACY")
             ?? Path.Combine(Local, "CodexPrivacyCurtain", "data"));
 #else
-        public static readonly string Root = Path.Combine(Local, "LiteLaunch", "PrivacyCurtain");
+        public static readonly string Root = Path.Combine(Local, "MiddyDoctorC", "PrivacyCurtain");
         static readonly string Legacy = Path.Combine(Local, "CodexPrivacyCurtain", "data");
 #endif
         const int Iterations = 180000;

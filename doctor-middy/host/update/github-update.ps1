@@ -1,4 +1,4 @@
-﻿param([string]$ExecutablePath,[string]$CurrentVersion='1.2.0',[int]$OwnerPID=0,[switch]$LibraryOnly)
+﻿param([string]$ExecutablePath,[string]$CurrentVersion='1.2.1',[int]$OwnerPID=0,[switch]$LibraryOnly)
 $ErrorActionPreference='Stop'
 function Get-OfficialRepository { return 'ccl4-56-23-5/DoctorC' }
 function Get-OfficialReleaseEndpoint { return 'https://api.github.com/repos/'+(Get-OfficialRepository)+'/releases?per_page=100' }

@@ -3,7 +3,7 @@
 $source = Split-Path -Parent $PSScriptRoot
 $workspace = $liteLaunchWorkspace
 $compiler = $liteLaunchCompiler
-$build = Join-Path $workspace '.cache\MiddyDoctorC\1.2.0+36\regression'
+$build = Join-Path $workspace '.cache\MiddyDoctorC\1.2.1+37\regression'
 New-Item -ItemType Directory -Force -Path $build | Out-Null
 $libs = @('-luser32','-lgdi32','-lgdiplus','-lshlwapi','-lshell32','-lole32','-lcomdlg32','-luuid','-ladvapi32','-loleaut32','-lcomctl32','-limm32','-lpropsys','-lversion')
 foreach ($name in @('config_test','verify','tray_test','mouse_test')) {

@@ -2,7 +2,7 @@
 . "$PSScriptRoot\set-build-cache.ps1"
 $source=Split-Path -Parent $PSScriptRoot
 $workspace=$liteLaunchWorkspace
-$build=Join-Path $workspace '.cache\MiddyDoctorC\1.2.0+36\rules-qa'
+$build=Join-Path $workspace '.cache\MiddyDoctorC\1.2.1+37\rules-qa'
 New-Item -ItemType Directory -Path $build -Force|Out-Null
 & "$PSScriptRoot\build-ever-regex.ps1" -OutputDirectory $build|Out-Null
 $compiler=$liteLaunchCompiler

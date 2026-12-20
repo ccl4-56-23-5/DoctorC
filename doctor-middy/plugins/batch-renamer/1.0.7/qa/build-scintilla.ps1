@@ -11,7 +11,7 @@ $versionDirectory = Split-Path -Parent $PSScriptRoot
 $workspaceDirectory = [IO.Path]::GetFullPath((Join-Path $versionDirectory '..\..\..'))
 $sourceDirectory = Join-Path $versionDirectory 'vendor\scintilla'
 if (-not $Compiler) { $Compiler = Join-Path $workspaceDirectory 'tools\zig\zig-x86_64-windows-0.15.2\zig.exe' }
-if (-not $OutputDirectory) { $OutputDirectory = Join-Path $workspaceDirectory 'temp\LiteLaunchBatchRenamer-build-1.0.6\scintilla' }
+if (-not $OutputDirectory) { $OutputDirectory = Join-Path $workspaceDirectory 'temp\MiddyDoctorCBatchRenamer-build-1.0.7\scintilla' }
 $Compiler = [IO.Path]::GetFullPath($Compiler)
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 if (-not (Test-Path -LiteralPath $Compiler -PathType Leaf)) { throw "Zig compiler not found: $Compiler" }
@@ -30,7 +30,7 @@ $sourceRecords = @(Get-ChildItem -LiteralPath (Join-Path $sourceDirectory 'src')
     [ordered]@{ path = $_.FullName.Substring($sourceDirectory.Length + 1); sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }
 })
 $compilerVersion = (& $Compiler version | Out-String).Trim()
-if ($LASTEXITCODE -ne 0 -or $compilerVersion -ne '0.15.2') { throw "Expected Zig 0.15.2, found $compilerVersion" }
+if ($LASTEXITCODE -ne 0 -or $compilerVersion -notin @('0.15.2','0.17.1')) { throw "Expected Zig 0.15.2 or 0.17.1, found $compilerVersion" }
 $inputRecord = [ordered]@{ version = '5.6.6'; compilerVersion = $compilerVersion; compilerSha256 = (Get-FileHash -LiteralPath $Compiler -Algorithm SHA256).Hash; flags = $flags; sources = $sourceRecords }
 $inputBytes = [Text.Encoding]::UTF8.GetBytes(($inputRecord | ConvertTo-Json -Depth 8 -Compress))
 $sha = [Security.Cryptography.SHA256]::Create()
@@ -45,15 +45,19 @@ if (-not $cached) {
     Push-Location $objectDirectory
     try {
         # Zig's COFF driver accepts one -c input per invocation.
-        foreach ($sourceFile in $sourceFiles) {
+        $ErrorActionPreference="Stop"
+        $sourceFiles | ForEach-Object -Parallel {
+            $ErrorActionPreference='Stop'
+            $sourceFile=$_; $objectDirectory=$using:objectDirectory
+            $Compiler=$using:Compiler; $flags=$using:flags
             $objectPath = Join-Path $objectDirectory ([IO.Path]::GetFileNameWithoutExtension($sourceFile) + '.o')
             Write-Host "Compiling $([IO.Path]::GetFileName($sourceFile))"
-            & $Compiler c++ @flags -c $sourceFile -o $objectPath 2>&1 | Tee-Object -FilePath $logPath -Append | Write-Host
-            if ($LASTEXITCODE -ne 0) { throw "Scintilla compilation failed; see $logPath" }
-        }
+            & $Compiler c++ @flags -c $sourceFile -o $objectPath 2>&1 | Write-Host
+            if ($LASTEXITCODE -ne 0) { throw "Scintilla compilation failed: $sourceFile" }
+        } -ThrottleLimit 3
         $objects = @($sourceFiles | ForEach-Object { Join-Path $objectDirectory ([IO.Path]::GetFileNameWithoutExtension($_) + '.o') })
         foreach ($objectPath in $objects) { if (-not (Test-Path -LiteralPath $objectPath -PathType Leaf)) { throw "Object missing: $objectPath" } }
-        & $Compiler ar rcs $archivePath @objects 2>&1 | Tee-Object -FilePath $logPath -Append | Write-Host
+        & $Compiler ar rcs $archivePath @objects 2>&1 | Write-Host
         if ($LASTEXITCODE -ne 0) { throw "Scintilla archiving failed; see $logPath" }
     } finally { Pop-Location }
     $manifest = [ordered]@{ fingerprint = $fingerprint; builtUtc = [DateTime]::UtcNow.ToString('o'); sourceUrl = 'https://www.scintilla.org/scintilla566.zip'; sourceArchiveSha256 = 'A0C0CDF1CF226DC6252020CE9A87A939A8B615E65269DB40AC9123B28FA20A9D'; staticSourceCount = $sourceFiles.Count; archivePath = $archivePath; archiveSha256 = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash; input = $inputRecord }

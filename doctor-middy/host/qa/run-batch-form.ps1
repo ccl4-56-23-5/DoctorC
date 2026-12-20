@@ -5,7 +5,7 @@ if (-not $Compiler) { $Compiler = $liteLaunchCompiler }
 $versionSource = Split-Path -Parent $PSScriptRoot
 $workspaceDirectory = $liteLaunchWorkspace
 if (-not $Compiler) { $Compiler = $liteLaunchCompiler }
-$fixtureBuild = Join-Path $workspaceDirectory '.cache\MiddyDoctorC\1.2.0+36\batch-form-qa'
+$fixtureBuild = Join-Path $workspaceDirectory '.cache\MiddyDoctorC\1.2.1+37\batch-form-qa'
 New-Item -ItemType Directory -Path $fixtureBuild -Force | Out-Null
 $scintilla = & (Join-Path $PSScriptRoot 'build-scintilla.ps1') -Compiler $Compiler
 $fixtureExe = Join-Path $fixtureBuild 'batch_form_test.exe'

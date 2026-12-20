@@ -1,7 +1,7 @@
 ﻿. "$PSScriptRoot\..\build-paths.ps1"
 $ErrorActionPreference='Stop'
 $source=Split-Path $PSScriptRoot -Parent;$workspace=$liteLaunchWorkspace
-$work=Join-Path $workspace '.cache\MiddyDoctorC\1.2.0+36\version-ui-qa';New-Item -ItemType Directory -Force -Path $work|Out-Null
+$work=Join-Path $workspace '.cache\MiddyDoctorC\1.2.1+37\version-ui-qa';New-Item -ItemType Directory -Force -Path $work|Out-Null
 Copy-Item -LiteralPath "$source\update\ui.ps1" -Destination "$work\ui.ps1" -Force
 Copy-Item -LiteralPath "$source\plugins\manager.ps1" -Destination "$work\manager.ps1" -Force
 . "$work\manager.ps1" -LibraryOnly
@@ -21,7 +21,7 @@ Check ((Format-LiteLaunchVersion ([version]'1.1.0.0')) -eq '1.1.0' -and (Format-
 Set-LiteLaunchUpdateState $view '1.0.4' '1.0.5' '发现新版本，可直接更新此插件。' '更新到 1.0.5' $true
 $view.Form.Show();[Windows.Forms.Application]::DoEvents()
 $bitmap=New-Object Drawing.Bitmap($view.Form.Width,$view.Form.Height)
-try{$view.Form.DrawToBitmap($bitmap,(New-Object Drawing.Rectangle(0,0,$bitmap.Width,$bitmap.Height)));$bitmap.Save((Join-Path $workspace 'output\MiddyDoctorC\1.2.0+36\update-ui-preview.png'))}finally{$bitmap.Dispose()}
+try{$view.Form.DrawToBitmap($bitmap,(New-Object Drawing.Rectangle(0,0,$bitmap.Width,$bitmap.Height)));$bitmap.Save((Join-Path $workspace 'output\MiddyDoctorC\1.2.1+37\update-ui-preview.png'))}finally{$bitmap.Dispose()}
 $view.Form.Dispose()
 # Exercise the production modal window with a private plan and a timer that only
 # addresses this process's own form. No network, installation or external input.

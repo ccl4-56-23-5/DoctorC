@@ -10,7 +10,7 @@
  * object/function, so no linkage is exported and multiple inclusion across
  * translation units is safe.
  *
- * NOTE: theme indices are persisted in LiteLaunch.ini (Panel/Theme).  The ten
+ * NOTE: theme indices are persisted in MiddyDoctorC.ini (Panel/Theme).  The ten
  * slots keep their original order and names; only the RGB values were retuned
  * for contrast on light surfaces.  Never reorder or remove a slot.
  */

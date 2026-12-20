@@ -8,10 +8,10 @@ $definition = Get-Content -LiteralPath "$PSScriptRoot\version.json" -Raw -Encodi
 $version = ($definition.version -split '\+', 2)[0]
 $repository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
 $workspace = if ($env:LITELAUNCH_WORKSPACE) { $env:LITELAUNCH_WORKSPACE } else { $repository }
-$buildDirectory = Join-Path $workspace ('.cache\LiteLaunchPrivacyCurtain\' + $definition.version)
+$buildDirectory = Join-Path $workspace ('.cache\MiddyDoctorCPrivacyCurtain\' + $definition.version)
 if (!$OutputDirectory) {
     $OutputDirectory = if ($TestBuild) { Join-Path $buildDirectory 'qa' }
-                       else { Join-Path $workspace ('output\LiteLaunchPrivacyCurtain\' + $definition.version) }
+                       else { Join-Path $workspace ('output\MiddyDoctorCPrivacyCurtain\' + $definition.version) }
 }
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null

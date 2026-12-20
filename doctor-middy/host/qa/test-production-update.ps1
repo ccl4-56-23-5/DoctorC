@@ -3,7 +3,7 @@
 $ErrorActionPreference='Stop'
 $source=Split-Path $PSScriptRoot -Parent
 $workspace=$liteLaunchWorkspace
-$out=Join-Path $workspace 'output\MiddyDoctorC\1.2.0+36'
+$out=Join-Path $workspace 'output\MiddyDoctorC\1.2.1+37'
 . "$source\update\github-update.ps1" -LibraryOnly
 if($Online){
  [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
@@ -30,7 +30,7 @@ $plan24=Get-UpdatePlan $release 'ccl4-56-23-5/DoctorC' '1.0.24'
 if($plan24.Asset.Name -ne $plan.Asset.Name){throw 'Previous host migration differs'}
 $downloadValidated=$false
 if($Online){
- $dir=Join-Path $workspace '.cache\MiddyDoctorC\1.2.0+36\online-update'
+ $dir=Join-Path $workspace '.cache\MiddyDoctorC\1.2.1+37\online-update'
  New-Item -ItemType Directory -Force -Path $dir|Out-Null
  $path=Join-Path $dir $plan.Asset.Name
  Invoke-WebRequest -UseBasicParsing -Uri $plan.Asset.Url -OutFile $path -TimeoutSec 90 -Headers @{'User-Agent'='MiddyDoctorC-Updater-QA'}

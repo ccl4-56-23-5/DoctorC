@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 $source=Split-Path -Parent $PSScriptRoot
 . "$source\update\github-update.ps1" -LibraryOnly
 $workspace=$liteLaunchWorkspace
-$setup=Join-Path $workspace 'output\MiddyDoctorC\1.2.0+36\MiddyDoctorC-Setup-1.2.0-x64.exe'
+$setup=Join-Path $workspace 'output\MiddyDoctorC\1.2.1+37\MiddyDoctorC-Setup-1.2.1-x64.exe'
 $script:checks=0
 function Check($Value,[string]$Name){if(-not $Value){throw "FAIL $Name"};$script:checks++;"PASS $Name"}
 function Reject([scriptblock]$Action,[string]$Name){$caught=$false;try{& $Action|Out-Null}catch{$caught=$true};Check $caught $Name}
@@ -15,11 +15,11 @@ Reject {Resolve-Repository 'other/repo'} 'another GitHub repository rejected'
 Reject {Resolve-Repository 'https://example.com/owner/repo'} 'foreign project host rejected'
 Reject {Resolve-Repository 'https://github.com/owner/repo?token=anything'} 'query credentials not accepted'
 Reject {Resolve-Repository 'owner/..'} 'invalid repository path rejected'
-Check ((Get-StableVersion 'v1.2.0') -eq [version]'1.2.0.0') 'stable version normalization'
-Reject {Get-StableVersion 'v1.2.0-beta'} 'prerelease version rejected'
+Check ((Get-StableVersion 'v1.2.1') -eq [version]'1.2.1.0') 'stable version normalization'
+Reject {Get-StableVersion 'v1.2.1-beta'} 'prerelease version rejected'
 $file=Get-Item -LiteralPath $setup;$hash=(Get-FileHash -LiteralPath $setup).Hash
 Check ((Get-UpdateFileHash $setup) -eq $hash) 'runtime SHA-256 works without Get-FileHash cmdlet'
-$release=[pscustomobject]@{tag_name='middydoctorc-v1.2.0+36';draft=$false;prerelease=$false;assets=@([pscustomobject]@{name='MiddyDoctorC-Setup-1.2.0-x64.exe';state='uploaded';size=$file.Length;digest=('sha256:'+$hash);browser_download_url='https://github.com/ccl4-56-23-5/DoctorC/releases/download/middydoctorc-v1.2.0%2B36/MiddyDoctorC-Setup-1.2.0-x64.exe'})}
+$release=[pscustomobject]@{tag_name='middydoctorc-v1.2.1+37';draft=$false;prerelease=$false;assets=@([pscustomobject]@{name='MiddyDoctorC-Setup-1.2.1-x64.exe';state='uploaded';size=$file.Length;digest=('sha256:'+$hash);browser_download_url='https://github.com/ccl4-56-23-5/DoctorC/releases/download/middydoctorc-v1.2.1%2B37/MiddyDoctorC-Setup-1.2.1-x64.exe'})}
 $published=Get-Content -LiteralPath "$PSScriptRoot\production-release-1.2.0.json" -Raw | ConvertFrom-Json
 $publishedPlan=Get-UpdatePlan $published (Get-OfficialRepository) '1.1.3'
 Check ($publishedPlan.UpdateAvailable -and $publishedPlan.Asset.Url -ceq $published.assets[0].browser_download_url) 'DoctorC release snapshot resolves the published installer URL'
@@ -29,21 +29,21 @@ $preview=[pscustomobject]@{tag_name='middydoctorc-v9.0.0+8';prerelease=$true}
 Check ((Select-HostRelease @($foreign,$component,$preview,$release)).tag_name -eq $release.tag_name) 'shared repository selects only the host stable release'
 Reject {Select-HostRelease @($foreign,$component,$preview)} 'no cross-product fallback'
 $asset=Get-ReleaseAsset $release 'ccl4-56-23-5/DoctorC';Assert-Download $setup $asset
-Check ($asset.Name -eq 'MiddyDoctorC-Setup-1.2.0-x64.exe') 'installer asset selected and fully validated'
+Check ($asset.Name -eq 'MiddyDoctorC-Setup-1.2.1-x64.exe') 'installer asset selected and fully validated'
 $release.assets[0].name='MiddyDoctorC.exe';Reject {Get-ReleaseAsset $release 'ccl4-56-23-5/DoctorC'} 'portable EXE never selected';$release.assets[0].name=$asset.Name
 $release.draft=$true;Reject {Get-ReleaseAsset $release 'ccl4-56-23-5/DoctorC'} 'draft release rejected';$release.draft=$false
 $release.prerelease=$true;Reject {Get-ReleaseAsset $release 'ccl4-56-23-5/DoctorC'} 'prerelease release rejected';$release.prerelease=$false
 $release.assets[0].digest='';Reject {Get-ReleaseAsset $release 'ccl4-56-23-5/DoctorC'} 'missing digest rejected';$release.assets[0].digest='sha256:'+$hash
-$release.assets[0].browser_download_url='https://github.com/other/repo/releases/download/middydoctorc-v1.2.0%2B36/'+$asset.Name;Reject {Get-ReleaseAsset $release 'ccl4-56-23-5/DoctorC'} 'installer from another repo rejected'
+$release.assets[0].browser_download_url='https://github.com/other/repo/releases/download/middydoctorc-v1.2.1%2B37/'+$asset.Name;Reject {Get-ReleaseAsset $release 'ccl4-56-23-5/DoctorC'} 'installer from another repo rejected'
 $asset.SHA256='0'*64;Reject {Assert-Download $setup $asset} 'modified installer rejected';$asset.SHA256=$hash
-$asset.Version=[version]'2.0.0.0';Reject {Assert-Download $setup $asset} 'wrong installer version rejected';$asset.Version=[version]'1.2.0.0'
+$asset.Version=[version]'2.0.0.0';Reject {Assert-Download $setup $asset} 'wrong installer version rejected';$asset.Version=[version]'1.2.1.0'
 $release.assets[0].browser_download_url=$asset.Url
 $plan=Get-UpdatePlan $release 'ccl4-56-23-5/DoctorC' '1.0.21'
 Check ($plan.UpdateAvailable -and $plan.Asset.Name -eq $asset.Name) 'legacy host resolves installer without requiring MiddyDoctorC.exe'
 $plan=Get-UpdatePlan $release 'ccl4-56-23-5/DoctorC' '1.0.25'
-Check ($plan.UpdateAvailable -and $plan.Version -eq [version]'1.2.0.0') 'previous installer host resolves newer release'
+Check ($plan.UpdateAvailable -and $plan.Version -eq [version]'1.2.1.0') 'previous installer host resolves newer release'
 $release.assets=@()
-Check (-not (Get-UpdatePlan $release 'ccl4-56-23-5/DoctorC' '1.2.0').UpdateAvailable) 'same version does not require an unused asset'
+Check (-not (Get-UpdatePlan $release 'ccl4-56-23-5/DoctorC' '1.2.1').UpdateAvailable) 'same version does not require an unused asset'
 Check (-not (Get-UpdatePlan $release 'ccl4-56-23-5/DoctorC' '2.0.0').UpdateAvailable) 'newer installed version is not downgraded'
 Reject {Get-UpdatePlan $release 'ccl4-56-23-5/DoctorC' '1.0.25'} 'newer release without installer is rejected'
 $release.assets=@([pscustomobject]@{name=$asset.Name;state='uploaded';size=$file.Length;digest=('sha256:'+$hash);browser_download_url=$asset.Url})
@@ -61,7 +61,7 @@ $release.assets[2].size=1
 Reject {Get-UpdatePlan $release 'ccl4-56-23-5/DoctorC' '1.0.25'} 'abnormal installer size rejected'
 $release.assets[2].size=$file.Length
 $release.draft=$true
-Reject {Get-UpdatePlan $release 'ccl4-56-23-5/DoctorC' '1.2.0'} 'draft rejected even for equal version'
+Reject {Get-UpdatePlan $release 'ccl4-56-23-5/DoctorC' '1.2.1'} 'draft rejected even for equal version'
 $release.draft=$false
 $args=Get-SetupArguments 'D:\Applications With Spaces\LiteLaunch\MiddyDoctorC.exe' $true
 Check ($args.Contains('/DIR="D:\Applications With Spaces\LiteLaunch"')) 'existing install directory correctly quoted'

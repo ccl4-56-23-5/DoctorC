@@ -4,9 +4,9 @@ $ErrorActionPreference='Stop'
 $source=Split-Path $PSScriptRoot -Parent
 . "$source\plugins\manager.ps1" -LibraryOnly -HostVersion $ProtocolHostVersion
 $workspace=$liteLaunchWorkspace
-$work=Join-Path $workspace ('.cache\MiddyDoctorC\1.2.0+36\independent-'+[guid]::NewGuid().ToString('N'));New-Item -ItemType Directory -Path $work|Out-Null
+$work=Join-Path $workspace ('.cache\MiddyDoctorC\1.2.1+37\independent-'+[guid]::NewGuid().ToString('N'));New-Item -ItemType Directory -Path $work|Out-Null
 $PluginRoot=Join-Path $work 'plugins'
-if(-not $HostExe){$HostExe=Join-Path $workspace '.cache\MiddyDoctorC\1.2.0+36\payload\MiddyDoctorC.exe'}
+if(-not $HostExe){$HostExe=Join-Path $workspace '.cache\MiddyDoctorC\1.2.1+37\payload\MiddyDoctorC.exe'}
 if(-not (Test-Path -LiteralPath $HostExe)){throw 'Build the host payload first, or pass -HostExe.'}
 $before=(Get-FileHash -LiteralPath $HostExe).Hash
 $catalog=Read-PluginCatalog (Get-Content "$source\plugins\catalog.json" -Raw|ConvertFrom-Json)
@@ -28,7 +28,7 @@ foreach($other in $oldCatalog.plugins | Where-Object id -ne $next.id){
  $entry=$merged.plugins | Where-Object id -eq $other.id
  if($entry.sha256 -ne $other.sha256 -or $entry.version -ne $other.version){throw 'Independent update changed another plugin'}
 }
-$installed=Resolve-PluginForLaunch $next @((Join-Path $workspace 'output\MiddyDoctorC\1.2.0+36'))
+$installed=Resolve-PluginForLaunch $next @((Join-Path $workspace 'output\MiddyDoctorC\1.2.1+37'))
 if($installed.Record.version -ne '1.0.1' -or (Get-Item -LiteralPath $installed.Path).VersionInfo.FileVersion -ne '1.0.1.0'){throw 'Verified cursor update was not activated'}
 if((Get-FileHash -LiteralPath $HostExe).Hash -ne $before){throw 'Host changed during plugin update'}
 @{ProtocolHostVersion=$ProtocolHostVersion;HostPayloadVersion=(Get-Item -LiteralPath $HostExe).VersionInfo.FileVersion;PluginBefore='1.0.0';PluginAfter='1.0.1';PreviousBinaryIsProtocolFixture=$true;HostUnchanged=$true;OtherCatalogPluginPreserved=$true;RealUserPluginInstallPerformed=$false}|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $work 'verification.json') -Encoding utf8

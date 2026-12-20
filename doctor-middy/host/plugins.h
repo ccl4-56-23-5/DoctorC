@@ -1,7 +1,7 @@
 #pragma once
 static BOOL pluginPaths(WCHAR *root,WCHAR *ini){
     if(FAILED(SHGetFolderPathW(NULL,CSIDL_LOCAL_APPDATA,NULL,SHGFP_TYPE_CURRENT,root))||wcslen(root)>MAX_PATH-70)return FALSE;
-    lstrcatW(root,L"\\LiteLaunch");CreateDirectoryW(root,NULL);swprintf(ini,MAX_PATH,L"%ls\\plugins.ini",root);return TRUE;
+    lstrcatW(root,L"\\MiddyDoctorC");CreateDirectoryW(root,NULL);swprintf(ini,MAX_PATH,L"%ls\\plugins.ini",root);return TRUE;
 }
 static void pluginSlot(int slot,WCHAR *id,WCHAR *label){
     WCHAR root[MAX_PATH],ini[MAX_PATH],key[24];id[0]=label[0]=0;if(!pluginPaths(root,ini))return;
@@ -42,7 +42,7 @@ static void invokePluginMode(HWND owner,LPCWSTR id,int slot,HWND source,LPCWSTR 
      if(file==INVALID_HANDLE_VALUE)goto failed;BOOL ok=WriteFile(file,&bom,2,&bytes,NULL);DWORD size=(DWORD)(wcslen(action?action:L"")*sizeof(WCHAR));
      if(ok)ok=WriteFile(file,action?action:L"",size,&bytes,NULL)&&bytes==size;CloseHandle(file);if(!ok)goto failed;}
     if(!GetSystemDirectoryW(exe,MAX_PATH)||!GetModuleFileNameW(NULL,host,MAX_PATH))goto failed;lstrcatW(exe,L"\\WindowsPowerShell\\v1.0\\powershell.exe");
-    swprintf(command,sizeof(command)/sizeof(command[0]),L"\"%ls\" -NoProfile -STA -ExecutionPolicy Bypass -File \"%ls\" -CatalogPath \"%ls\" -HostVersion 1.2.0 -HostExecutable \"%ls\" -RequestedPlugin \"%ls\" -Slot %d -SourceWindow %llu -ActionFile \"%ls\" %ls",exe,script,catalog,host,id?id:L"",slot,(unsigned long long)(UINT_PTR)source,actionPath,updateOnly?L"-UpdateOnly":L"");
+    swprintf(command,sizeof(command)/sizeof(command[0]),L"\"%ls\" -NoProfile -STA -ExecutionPolicy Bypass -File \"%ls\" -CatalogPath \"%ls\" -HostVersion 1.2.1 -HostExecutable \"%ls\" -RequestedPlugin \"%ls\" -Slot %d -SourceWindow %llu -ActionFile \"%ls\" %ls",exe,script,catalog,host,id?id:L"",slot,(unsigned long long)(UINT_PTR)source,actionPath,updateOnly?L"-UpdateOnly":L"");
     /* CREATE_NO_WINDOW suppresses the PowerShell console. SW_HIDE also hides
        its first WinForms dialog, leaving an invisible manager holding the UI
        mutex. Interactive plugin windows must receive SW_SHOWNORMAL. */
