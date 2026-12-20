@@ -4,7 +4,7 @@ DoctorC提供Android文件管理、局域网互传、本地阅读和媒体播放
 
 ## 软件与下载
 
-- [FileDoctorC（doctor-file）](doctor-file/) · Android 文件管理、压缩解压与局域网互传。[下载1.2.16+51 ARM64](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/filedoctorc-v1.2.16%2B51)
+- [FileDoctorC（doctor-file）](doctor-file/) · Android 文件管理、压缩解压与局域网互传。[下载1.2.17+52 ARM64](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/filedoctorc-v1.2.17%2B52)
 - [MookDoctorC（doctor-mook）](doctor-mook/) · Android 本地阅读、播客及音乐播放器，支持通过 FileDoctorC 迁移资料。[下载Android测试版1.2.14+65](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/mookdoctorc-v1.2.14%2B65) · [稳定版1.0.24+33](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/mookdoctorc-v1.0.24%2B33)
   - [CLM Studio](doctor-mook/clm-studio/) · MookDoctorC 配套的 Windows 音视频封装工具，[下载Windows安装包0.2.5+9](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/clm-studio-v0.2.5%2B9)。
 

@@ -93,110 +93,91 @@ internal class TransferScene(context:Context, private val outgoing:Boolean, priv
         var running=false
         var start=0L
         var done=0L
-        private val pen=Paint(Paint.ANTI_ALIAS_FLAG)
+
         private val rect=RectF()
         private val density=resources.displayMetrics.density
         private val motion=android.provider.Settings.Global.getFloat(context.contentResolver,android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,1f)
-        private val shell = Path()
-        private val field = LinearGradient(-42f,0f,50f,0f,
-            intArrayOf(0xFF1757DE.toInt(),0xFF408FFF.toInt(),0xFF693AE6.toInt(),0xFF4430B2.toInt()),
-            null,Shader.TileMode.CLAMP)
-        private val glow = LinearGradient(0f,-20f,0f,20f,
-            intArrayOf(0xA8AAFFFF.toInt(),0x002488FF,0x887254FF.toInt()),null,Shader.TileMode.CLAMP)
+        private val glow=Paint(Paint.ANTI_ALIAS_FLAG).apply { color=Color.WHITE }
+        private val sprites=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        private val tunnel=Effects.load(context,true)
+        private val folder=Effects.load(context,false)
+        private fun smooth(v:Float):Float {
+            val u=v.coerceIn(0f,1f)
+            return u*u*(3f-2f*u)
+        }
+
         override fun onDraw(canvas:Canvas) {
             if(!running || width==0)return
             val now=SystemClock.uptimeMillis()
             val active=done==0L
-            val seconds=if(motion<=0)0f else ((if(active)now else done)-start)/1000f/motion
-            val t=if(active)0f else if(motion<=0)1f else ((now-done)/980f/motion).coerceIn(0f,1f)
-            val drift=seconds+t*.72f
-            val pulse=sin(seconds*5f)
+            val t=if(active)0f else if(motion<=0)1f else ((now-done)/(1080f*motion)).coerceIn(0f,1f)
+            if(t>=1f)return
+            val clock=if(motion<=0)0f else ((if(active)now else done)-start)/1000f/motion
+            val phase=clock+t*1.1f
             val end=width/(2*density)-50f
-            val scale=min(1f,(end-22f)/87f).coerceAtLeast(.1f)
-            val half=min(78f,(end-22f)/scale*.51f)
-            val left=5f-half
-            val right=5f+half
-            val fade=(1f-t*t*t)
+            val span=min(144f,(end-23f)*1.36f)
+            if(span<1)return
+            val shift=span*.065f
+            val mouth=span*.38f
+            val fade=1f-smooth((t-.68f)/.32f)
             canvas.save()
-            canvas.translate(width/2f,height/2f)
-            canvas.scale(density*scale,density*scale)
-            // Flared mouths, a narrow waist and moving cross-sections.
-            val r=19f+.7f*sin(drift*4f)
-            shell.rewind()
-            shell.moveTo(left,-r)
-            shell.cubicTo(left+half*.5f,-5f,right-half*.5f,-5f,right,-r)
-            shell.lineTo(right,r)
-            shell.cubicTo(right-half*.5f,5f,left+half*.5f,5f,left,r)
-            shell.close()
-            pen.style=Paint.Style.FILL
-            pen.shader=field
-            pen.alpha=(220*fade).toInt()
-            canvas.drawPath(shell,pen)
-            pen.shader=glow
-            canvas.drawPath(shell,pen)
-            pen.shader=null
-            pen.style=Paint.Style.STROKE
-            pen.strokeWidth=.75f
-            for(i in 0..9) {
-                val u=(i+drift*3.6f)%10f/10f
-                val x=left+2*half*u
-                val h=r-3f*(r-5f)*u*(1-u)
-                rect.set(x-h*.29f,-h,x+h*.29f,h)
-                pen.color=Color.WHITE
-                pen.alpha=(fade*(43+65*abs(2*u-1))).toInt()
-                canvas.drawOval(rect,pen)
+            canvas.translate(width/2f+shift*density,height/2f)
+            canvas.scale(density,density)
+            rect.set(-span/2,-span*.20f,span/2,span*.20f)
+            sprites.alpha=(255*fade).toInt()
+            canvas.drawBitmap(tunnel,null,rect,sprites)
+            // Project sparks at different depths as they spiral into the two funnels.
+            for(i in 0 until 54){
+                val side=if(i%2==0) -1 else 1
+                val u=(i*.618034f+phase*(.46f+.07f*(i%4)))%1f
+                val a=side*(phase*3.2f+i*2.4f+u*4.8f)
+                val radius=span*(.17f-.15f*u)
+                val z=cos(a)
+                val px=side*(mouth-.1f*span*u)+radius*.72f*z
+                val py=radius*sin(a)
+                glow.alpha=(fade*(146+95*z)*sin(PI*u)).toInt().coerceIn(0,255)
+                canvas.drawCircle(px,py,span*(.0048f+.0022f*z),glow)
             }
-            for(i in 0..1) {
-                val x=if(i==0)left else right
-                val ink=if(i==0)0xFF209BFF.toInt() else 0xFF945AFF.toInt()
-                rect.set(x-7f,-r,x+7f,r)
-                pen.style=Paint.Style.FILL
-                pen.color=0xFF232383.toInt()
-                pen.alpha=(245*fade).toInt()
-                canvas.drawOval(rect,pen)
-                pen.style=Paint.Style.STROKE
-                for(j in 3 downTo 0) {
-                    pen.color=if(j==0)0xFF98FBFF.toInt() else ink
-                    pen.alpha=(fade*when(j){3->25;2->64;else->240}).toInt()
-                    pen.strokeWidth=when(j){3->10f;2->6f;1->3f;else->1.25f}
-                    canvas.drawOval(rect,pen)
-                }
-                pen.color=Color.WHITE
-                pen.alpha=(250*fade).toInt()
-                canvas.drawArc(rect,drift*220+i*135,78f,false,pen)
+            for(i in 0..6){
+                val u=(i*.143f+phase*.82f)%1f
+                val x=(u-.5f)*span*.54f
+                val y=span*.011f*sin(phase*5+i*2f+u*7)
+                glow.alpha=(192f*fade*sin(u*PI)).toInt()
+                rect.set(x-span*.025f,y-.52f,x+span*.025f,y+.52f)
+                canvas.drawOval(rect,glow)
             }
-            pen.style=Paint.Style.FILL
-            for(i in 0..34){
-                val u=(i*.618f+drift*(.42f+.12f*(i%3)))%1f
-                val x=left+2*half*u
-                val y=(r-3f*(r-5f)*u*(1-u))*sin(i*7.7f+5f*u+drift*2f)
-                pen.color=if(i%3==0)Color.WHITE else 0xFF90F8FF.toInt()
-                pen.alpha=(200*fade).toInt()
-                rect.set(x-1.4f,y-.46f,x+1.4f,y+.46f)
-                canvas.drawOval(rect,pen)
-            }
-            for(i in 2 downTo 0) {
-                val f=(t*1.28f-i*.14f).coerceIn(0f,1f)
-                val k=f*f*(3f-2f*f)
-                val x0=left-6f-i*10f+(3f+i)*pulse
-                val x=x0+(end/scale-x0)*k
-                val y=(i-1)*(5f+1.5f*pulse)*(1-k)
-                val size=(1f-.52f*sin(k*PI).toFloat())*(1f-k.pow(5))
+            sprites.alpha=255
+            for(i in 2 downTo 0){
+                val u=(t*1.32f-i*.16f).coerceIn(0f,1f)
+                val approach=smooth(u/.26f)
+                val traverse=smooth((u-.22f)/.48f)
+                val depart=smooth((u-.66f)/.34f)
+                val pulse=sin(clock*4.6f-i*.85f)
+                val x0=-mouth+span*(-.095f-i*.078f+.035f*pulse)
+                val x=x0+(-mouth-x0)*approach+2*mouth*traverse+(end-shift-mouth)*depart
+                val y=span*(.046f*(i-1)+.026f*sin(clock*4+i*3f))*(1-approach)
+                val size=span*.245f*(1f-.73f*approach+.45f*smooth((u-.54f)/.16f))*(1-depart)
                 canvas.save()
                 canvas.translate(x,y)
-                canvas.rotate((i-1)*11f*(1-k))
-                canvas.scale(size*(.9f-.1f*pulse),size)
-                pen.color=if(i==1)0xFFF4A62C.toInt() else 0xFF2673EF.toInt()
-                rect.set(-9f,-9f,0f,-4f);canvas.drawRoundRect(rect,2f,2f,pen)
-                rect.set(-9f,-7f,9f,8f);canvas.drawRoundRect(rect,2f,2f,pen)
-                pen.color=Color.WHITE
-                rect.set(-7f,-5f,7f,6f);canvas.drawRoundRect(rect,1f,1f,pen)
-                pen.color=if(i==1)0xFFFFC450.toInt() else 0xFF75BCFF.toInt()
-                rect.set(-9f,-2f,9f,8f);canvas.drawRoundRect(rect,2f,2f,pen)
+                canvas.rotate((i*17f-22f+6f*pulse)*(1-approach)+traverse*360f)
+                rect.set(-size/2,-size/2,size/2,size/2)
+                canvas.drawBitmap(folder,null,rect,sprites)
                 canvas.restore()
             }
             canvas.restore()
-            if(motion>0 && (active || t<1f) && isShown) postInvalidateOnAnimation()
+            if(motion>0 && isShown)postInvalidateOnAnimation()
+        }
+    }
+}
+
+private object Effects {
+    private var field:Bitmap?=null
+    private var icon:Bitmap?=null
+    fun load(context:Context, isField:Boolean):Bitmap {
+        (if(isField)field else icon)?.let { return it }
+        val opts=BitmapFactory.Options().apply { inSampleSize=if(isField)2 else 8 }
+        return BitmapFactory.decodeResource(context.resources,if(isField) R.drawable.transfer_tunnel else R.drawable.transfer_folder,opts).also {
+            if(isField)field=it else icon=it
         }
     }
 }
