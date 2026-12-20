@@ -115,15 +115,15 @@ internal class TransferScene(context:Context, private val outgoing:Boolean, priv
             val clock=if(motion<=0)0f else ((if(active)now else done)-start)/1000f/motion
             val phase=clock+t*1.1f
             val end=width/(2*density)-50f
-            val span=min(144f,(end-23f)*1.36f)
+            val span=min(126f,(end-23f)*1.44f)
             if(span<1)return
-            val shift=span*.065f
-            val mouth=span*.38f
+            val shift=span*.045f
+            val mouth=span*.34f
             val fade=1f-smooth((t-.68f)/.32f)
             canvas.save()
             canvas.translate(width/2f+shift*density,height/2f)
             canvas.scale(density,density)
-            rect.set(-span/2,-span*.20f,span/2,span*.20f)
+            rect.set(-span/2,-span*.238f,span/2,span*.238f)
             sprites.alpha=(255*fade).toInt()
             canvas.drawBitmap(tunnel,null,rect,sprites)
             // Project sparks at different depths as they spiral into the two funnels.
@@ -131,9 +131,9 @@ internal class TransferScene(context:Context, private val outgoing:Boolean, priv
                 val side=if(i%2==0) -1 else 1
                 val u=(i*.618034f+phase*(.46f+.07f*(i%4)))%1f
                 val a=side*(phase*3.2f+i*2.4f+u*4.8f)
-                val radius=span*(.17f-.15f*u)
+                val radius=span*(.215f-.187f*u)
                 val z=cos(a)
-                val px=side*(mouth-.1f*span*u)+radius*.72f*z
+                val px=side*(mouth-.035f*span*u)+radius*.20f*z
                 val py=radius*sin(a)
                 glow.alpha=(fade*(146+95*z)*sin(PI*u)).toInt().coerceIn(0,255)
                 canvas.drawCircle(px,py,span*(.0048f+.0022f*z),glow)
@@ -159,7 +159,7 @@ internal class TransferScene(context:Context, private val outgoing:Boolean, priv
                 val size=span*.245f*(1f-.73f*approach+.45f*smooth((u-.54f)/.16f))*(1-depart)
                 canvas.save()
                 canvas.translate(x,y)
-                canvas.rotate((i*17f-22f+6f*pulse)*(1-approach)+traverse*360f)
+                canvas.rotate((i*17f-22f+6f*pulse)*(1-approach)+18f*sin(traverse*PI).toFloat())
                 rect.set(-size/2,-size/2,size/2,size/2)
                 canvas.drawBitmap(folder,null,rect,sprites)
                 canvas.restore()
