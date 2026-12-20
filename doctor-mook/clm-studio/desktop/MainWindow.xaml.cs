@@ -177,7 +177,11 @@ public partial class MainWindow : Window
             await ClmArchiveWriter.WriteAsync(dialog.FileName, title, tracks, cover, passphrase);
             var size = new FileInfo(dialog.FileName).Length;
             StatusText.Text = $"已生成 {System.IO.Path.GetFileName(dialog.FileName)} · {FormatSize(size)}";
-            MessageBox.Show(this, $"CLM 文件已生成：\n{dialog.FileName}", "封装完成", MessageBoxButton.OK, MessageBoxImage.Information);
+            using var header = new BinaryReader(File.OpenRead(dialog.FileName));
+            header.BaseStream.Position = 8;
+            var version = header.ReadInt32();
+            var hint = version == 3 ? "\n独立弹幕需要MookDoctorC 1.2.14+65或更高版本。" : "";
+            MessageBox.Show(this, $"CLM {version} 文件已生成\n{dialog.FileName}{hint}", "封装完成", MessageBoxButton.OK, MessageBoxImage.Information);
         }
         catch (Exception exception)
         {

@@ -47,7 +47,7 @@ class Check
                 // normal directory budget. Verify every original byte after reopening.
                 var xml = new System.Text.StringBuilder("<i><chatid>10</chatid>");
                 var rng = new Random(123);
-                var raw = new byte[21];
+                var raw = new byte[32];
                 using var normal = new MemoryStream();
                 int rows = 0;
                 do
@@ -58,20 +58,36 @@ class Check
                         xml.Append($"<d p='0,1,25,1'>{Convert.ToHexString(raw)}</d>");
                     }
                     rows += 1000;
-                    if (rows < 115000) continue;
+                    if (rows < 70000) continue;
                     normal.SetLength(0);
                     using (var gz = new GZipStream(normal, CompressionLevel.Optimal, true))
                         gz.Write(System.Text.Encoding.UTF8.GetBytes(xml.ToString() + "</i>"));
-                } while (normal.Length <= 3145728 && rows < 160000);
+                } while (normal.Length <= 3145728 && rows < 99000);
                 Require(normal.Length > 3145728);
                 Fixture("10.xml", xml.ToString() + "</i>");
                 Write();
                 Verify(file, cover, tracks.Select(t => t.Path).ToArray(), "fixture");
-                var saved = SHA256.HashData(File.ReadAllBytes(file));
                 Fixture("2.xml", xml.ToString().Replace("<chatid>10", "<chatid>2") + "</i>");
-                try { Write(); throw new Exception("oversized manifest accepted"); }
-                catch (InvalidOperationException ex) when (ex.Message.Contains("4MiB")) { }
+                Write();
+                Require(BitConverter.ToInt32(File.ReadAllBytes(file),8)==3);
+                Verify(file, cover, tracks.Select(t => t.Path).ToArray(), "fixture");
+                var saved = SHA256.HashData(File.ReadAllBytes(file));
+                Fixture("2.xml","<i/>");
+                try { Write(); throw new Exception("bad XML accepted"); }
+                catch (InvalidDataException) { }
                 Require(saved.SequenceEqual(SHA256.HashData(File.ReadAllBytes(file))));
+                // Even one track can exceed both old per-episode limits.
+                File.Delete(Path.Combine(dir.FullName, "2.xml"));
+                using (var big = File.CreateText(Path.Combine(dir.FullName, "10.xml")))
+                {
+                    big.Write("<i><chatid>10</chatid>");
+                    for (int n = 0; n < 125000; n++)
+                        big.Write($"<d p='{n},1,25,1'>{new string('a', 126)}</d>");
+                    big.Write("</i>");
+                }
+                Write();
+                Require(BitConverter.ToInt32(File.ReadAllBytes(file),8)==3);
+                Verify(file, cover, tracks.Select(t => t.Path).ToArray(), "fixture");
                 Console.WriteLine("PASS");
             }
             finally { dir.Delete(true); }
@@ -96,11 +112,14 @@ class Check
         Console.WriteLine($"manifest={size}");
         var start = input.Position;
         var plain = new byte[65536];
-        for (int i = 0; i <= paths.Length; i++)
+        var version = BitConverter.ToInt32(header,8);
+        Require(version is 2 or 3 && doc.RootElement.GetProperty("version").GetInt32()==version);
+        var extra = new List<(JsonElement Meta, string Path)>();
+        for (int i = 0; i <= paths.Length + extra.Count; i++)
         {
-            var entry = i == 0 ? doc.RootElement.GetProperty("cover") : tracks[i-1];
-            var source = i == 0 ? cover : paths[i-1];
-            if (i > 0) Require(entry.GetProperty("name").GetString() == Path.GetFileName(source));
+            var entry = i > paths.Length ? extra[i-paths.Length-1].Meta : i == 0 ? doc.RootElement.GetProperty("cover") : tracks[i-1];
+            var source = i > paths.Length ? extra[i-paths.Length-1].Path : i == 0 ? cover : paths[i-1];
+            if (i > 0 && i <= paths.Length) Require(entry.GetProperty("name").GetString() == Path.GetFileName(source));
             Require(input.Position - start == entry.GetProperty("offset").GetInt64());
             var nonce = new byte[12];
             entry.GetProperty("noncePrefix").GetBytesFromBase64().CopyTo(nonce, 0);
@@ -121,11 +140,21 @@ class Check
             }
             using var original = File.OpenRead(source);
             Require(SHA256.HashData(original).SequenceEqual(hash.GetHashAndReset()));
+            if (i > paths.Length) continue;
             var xml = Path.ChangeExtension(source, ".xml");
             if (i == 0 || !File.Exists(xml)) { Require(!entry.TryGetProperty("danmaku", out _)); continue; }
             var dm = entry.GetProperty("danmaku");
-            using var gzip = new GZipStream(new MemoryStream(dm.GetProperty("data").GetBytesFromBase64()), CompressionMode.Decompress);
-            Require(SHA256.HashData(gzip).SequenceEqual(SHA256.HashData(File.ReadAllBytes(xml))));
+            Require(dm.GetProperty("length").GetInt64()==new FileInfo(xml).Length);
+            if (version == 3)
+            {
+                Require(dm.GetProperty("encoding").GetString()=="xml-entry" && !dm.TryGetProperty("data", out _));
+                extra.Add((dm.GetProperty("entry"),xml));
+            }
+            else
+            {
+                using var gzip = new GZipStream(new MemoryStream(dm.GetProperty("data").GetBytesFromBase64()), CompressionMode.Decompress);
+                Require(SHA256.HashData(gzip).SequenceEqual(SHA256.HashData(File.ReadAllBytes(xml))));
+            }
             var root = XElement.Load(xml);
             Require(dm.GetProperty("name").GetString() == Path.GetFileName(xml));
             Require(dm.GetProperty("cid").GetString() == root.Element("chatid").Value);

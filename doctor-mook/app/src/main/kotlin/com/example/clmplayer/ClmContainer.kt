@@ -29,6 +29,7 @@ internal class ClmContainer(private val source: ClmSource, password: CharArray) 
         }
     }
     private val key: ByteArray
+    val version: Int
     val manifest: String
     val payloadStart: Long
     val id: String
@@ -36,9 +37,10 @@ internal class ClmContainer(private val source: ClmSource, password: CharArray) 
     init {
         try {
             val header = readExact(0, 64)
-            require(header.copyOfRange(0, 8).contentEquals(MAGIC)) { "请使用电脑端重新封装为加密 CLM 2 格式" }
+            require(header.copyOfRange(0, 8).contentEquals(MAGIC)) { "请使用电脑端重新封装为加密 CLM 格式" }
             val b = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
-            require(b.getInt(8) == 2 && b.getInt(12) == CHUNK_SIZE && b.getInt(16) == ITERATIONS) { "不支持的 CLM 协议参数" }
+            version = b.getInt(8)
+            require(version in 2..3 && b.getInt(12) == CHUNK_SIZE && b.getInt(16) == ITERATIONS) { "不支持的 CLM 协议参数" }
             require(header.copyOfRange(52, 64).all { it == 0.toByte() }) { "CLM 文件头无效" }
             val length = b.getInt(20)
             require(length in 1..4 * 1024 * 1024 && source.size >= 64L + length + 16) { "CLM 目录长度无效" }
@@ -71,7 +73,7 @@ internal class ClmContainer(private val source: ClmSource, password: CharArray) 
         return data
     }
     fun validate(entries: List<ClmEntry>) {
-        require(entries.size in 2..100001) { "目录数量无效" }
+        require(entries.size in 2..(if (version == 3) 200001 else 100001)) { "目录数量无效" }
         var expectedOffset = 0L
         val nonces = mutableSetOf(readExact(40, 8).joinToString())
         for ((i, e) in entries.withIndex()) {

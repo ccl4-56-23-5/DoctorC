@@ -13,8 +13,8 @@ android {
         applicationId 'local.bookdoctorc'
         minSdk 26
         targetSdk 37
-        versionCode 64
-        versionName '1.2.13+64'
+        versionCode 65
+        versionName '1.2.14+65'
     }
     compileOptions {
         coreLibraryDesugaringEnabled true
@@ -41,6 +41,8 @@ dependencies {
     }
     implementation 'androidx.media3:media3-exoplayer:1.9.4'
     testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20180813'
+    testImplementation 'net.sf.kxml:kxml2:2.3.0'
     compileOnly 'androidx.annotation:annotation:1.9.1'
     implementation 'org.jsoup:jsoup:1.24.1'
     implementation 'org.apache.commons:commons-compress:1.28.0'

@@ -15,7 +15,7 @@ if (args.Length == 2 && args[0] == "fixture") {
     await ClmV2.WriteAsync(Path.Combine(dir, "fixture.clm"), "跨语言协议测试", tracks, cover, fixturePassphrase);
     Console.WriteLine("fixture written"); return;
 }
-if (args.Length != 5 || args[0] != "pack") throw new ArgumentException("pack <source-directory> <cover> <output.clm> <title>");
+if (args.Length != 5 || args[0] is not ("pack" or "pack3")) throw new ArgumentException("pack|pack3 <source-directory> <cover> <output.clm> <title>");
 var passphrase = Environment.GetEnvironmentVariable("CLM_CONTENT_PASSPHRASE");
 if (string.IsNullOrEmpty(passphrase))
     throw new InvalidOperationException("请通过进程环境变量 CLM_CONTENT_PASSPHRASE 提供内容口令。");
@@ -24,5 +24,5 @@ var extensions = new HashSet<string>(ClmV2.MediaExtensions, StringComparer.Ordin
 var list = new ObservableCollection<AudioTrack>();
 EpisodeNames.AddTracks(list, Directory.EnumerateFiles(folder).Where(f=>extensions.Contains(Path.GetExtension(f))).Select(f=>new AudioTrack(f)), false);
 Console.WriteLine($"Packing {list.Count} tracks...");
-await ClmV2.WriteAsync(args[3], args[4], list.ToArray(), args[2], passphrase);
+await ClmV2.WriteAsync(args[3], args[4], list.ToArray(), args[2], passphrase, separateComments: args[0] == "pack3");
 Console.WriteLine("Done: " + args[3]);

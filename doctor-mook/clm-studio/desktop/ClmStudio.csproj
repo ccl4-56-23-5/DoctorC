@@ -8,9 +8,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>CLMStudio</AssemblyName>
     <RootNamespace>ClmStudio</RootNamespace>
-    <Version>0.2.4+8</Version>
-    <FileVersion>0.2.4.0</FileVersion>
-    <AssemblyVersion>0.2.4.0</AssemblyVersion>
+    <Version>0.2.5+9</Version>
+    <FileVersion>0.2.5.0</FileVersion>
+    <AssemblyVersion>0.2.5.0</AssemblyVersion>
     <Company>CLM Tools</Company>
     <Product>CLM Studio</Product>
     <Description>封装和整理 CLM 音视频归档</Description>

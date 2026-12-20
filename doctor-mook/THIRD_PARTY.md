@@ -37,3 +37,7 @@
 
 ## WebDAV
 OkHttp 4.12.0 (Square, https://github.com/square/okhttp) and Okio 3.6.0 (Square, https://github.com/square/okio) are used under the Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
+
+## CLM3与兼容性测试
+
+CLM Studio随附[libdeflate](https://github.com/ebiggers/libdeflate)及其MIT许可。Android单元测试使用JSON-java 20180813和kXML2 2.3.0，均不进入发布APK。
