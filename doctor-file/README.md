@@ -1,6 +1,6 @@
 # FileDoctorC
 
-FileDoctorC是Android文件管理、压缩解压和设备互传工具。当前版本为**1.2.15+50**，支持Android 7.0及以上的ARM64设备。签名APK支持覆盖安装相同应用ID和签名的版本。
+FileDoctorC是Android文件管理、压缩解压和设备互传工具。当前版本为**1.2.15+50**，维护和验收范围为Android 17及以上的ARM64设备。签名APK支持覆盖安装相同应用ID和签名的版本。
 
 ## 文件管理
 
