@@ -34,7 +34,7 @@ import java.io.IOException
 import java.util.UUID
 
 internal enum class LanShape(val label: String) {
-    PHONE("手机"), TABLET("平板"), PC("PC"), FOLDABLE("折叠屏")
+    PHONE("手机"), TABLET("平板"), PC("电脑"), FOLDABLE("折叠屏")
 }
 
 internal data class LanDevice(val model: String, val brand: String, val shape: LanShape) {
@@ -49,8 +49,9 @@ internal data class LanDevice(val model: String, val brand: String, val shape: L
                 shortDp >= 600f -> LanShape.TABLET
                 else -> LanShape.PHONE
             }
-            return LanDevice(Build.MODEL.ifBlank { "FileDoctorC" },
-                Build.BRAND.takeUnless { it.isBlank() || it.equals("unknown", true) } ?: Build.MANUFACTURER, shape)
+            val name = DeviceModels.pretty(Build.MODEL.ifBlank { "FileDoctorC" })
+            return LanDevice(name,
+                Build.BRAND.takeUnless { it.isBlank() || it.equals("unknown", true) } ?: Build.MANUFACTURER, DeviceModels.shape(name, shape))
         }
     }
 }
@@ -75,7 +76,22 @@ internal class LanForeground(private val context: Context) {
     private val usb = UsbCable(context, scope, { postOffer(null, it) },
         { id, progress -> updateProgress(_receiving, id, progress) }, ::finishReceive, ::schedule)
     val usbStatus get() = usb.status
+    private val desktopCable = DesktopCable(scope, { postOffer(null, it) },
+        { id, progress -> updateProgress(_receiving, id, progress) }, ::finishReceive)
+    val desktopPeer get() = desktopCable.peer
     private val localResponder = LocalResponder(scope)
+    private var wifiLease: android.net.wifi.WifiManager.MulticastLock? = null
+    private fun wifiDiscovery(enabled: Boolean) {
+        if (enabled && wifiLease == null) {
+            wifiLease = runCatching {
+                context.applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
+                    .createMulticastLock("FileDoctorC.discovery").apply { setReferenceCounted(false); acquire() }
+            }.getOrNull()
+        } else if (!enabled) {
+            runCatching { wifiLease?.release() }
+            wifiLease = null
+        }
+    }
     fun retryDiscovery() {
         usb.retry()
         schedule()
@@ -95,6 +111,7 @@ internal class LanForeground(private val context: Context) {
     private val scheduled = java.util.concurrent.atomic.AtomicBoolean()
     private val refreshPoll = Runnable { schedule() }
     private val refresh = Runnable { scheduled.set(false); scope.launch {
+        desktopCable.reconcile(device, visible > 0 && storageAllowed(), _sending.value?.active == true || _receiving.value?.active == true)
         runCatching { usb.reconcile(device, visible > 0, _sending.value?.active == true || _receiving.value?.active == true) }
         try { reconcile() } catch (e: CancellationException) { throw e } catch (_: Exception) {
             localResponder.update(emptyList())
@@ -116,7 +133,7 @@ internal class LanForeground(private val context: Context) {
 
     fun leave() {
         visible = (visible - 1).coerceAtLeast(0)
-        if (visible == 0) localResponder.update(emptyList())
+        if (visible == 0) { localResponder.update(emptyList()); wifiDiscovery(false) }
         watchNetwork()
         schedule()
     }
@@ -146,27 +163,27 @@ internal class LanForeground(private val context: Context) {
     suspend fun ownFingerprint(): String = withContext(Dispatchers.IO) { LanTls.receiver().fingerprint }
 
     fun send(files: List<File>, peer: LanPeer, onRelease: (() -> Unit)? = null): Boolean =
-        sendTask(peer.device, onRelease) {
+        sendTask(peer.device, onRelease, channel = if (peer.route.link == LanLink.WIRED) "有线网络" else "Wi-Fi") {
             if (peer.route !in lanSubnets(context)) throw IOException("所选连接已断开，请重新选择设备")
-            val client = LanSender(peer.endpoint, peer.fingerprint, peer.route, peer.supportsTree)
-            Sender({ progress -> client.send(files, Build.MODEL, progress) }, client::cancel)
+            val client = LanSender(peer.endpoint, peer.fingerprint, peer.route, peer.supportsTree, device?.shape ?: LanShape.PHONE)
+            Sender({ progress -> client.send(files, DeviceModels.pretty(Build.MODEL), progress) }, client::cancel)
         }
 
     fun send(files: List<File>, peer: UsbPeer, onRelease: (() -> Unit)? = null): Boolean =
-        sendTask(peer.device, onRelease, usbLink = true) {
-            if (usb.status.value.peer !== peer) throw IOException("USB 连接已断开，请重新选择设备")
+        sendTask(peer.device, onRelease, channel = "USB") {
+            if (usb.status.value.peer !== peer && desktopPeer.value !== peer) throw IOException("USB 连接已断开，请重新选择设备")
             Sender({ progress -> peer.session.send(files, progress) }, { peer.session.cancelSend() })
         }
 
     private fun sendTask(
         peer: LanDevice,
         onRelease: (() -> Unit)?,
-        usbLink: Boolean = false,
+        channel: String,
         prepare: () -> Sender
     ): Boolean {
         if (_sending.value?.active == true) return false
-        val title = if (usbLink) "USB 发送到 ${peer.model}" else "发送到 ${peer.model}"
-        val task = LanTask(UUID.randomUUID().toString(), title, LanProgress("正在连接…"))
+        val title = "$channel 发送到 ${peer.model}"
+        val task = LanTask(UUID.randomUUID().toString(), title, LanProgress("正在连接…"), peer = peer)
         _sending.value = task
         scope.launch {
             val result = try {
@@ -187,6 +204,7 @@ internal class LanForeground(private val context: Context) {
                 release(onRelease)
             }
             _sending.update { if (it?.id == task.id) it.finish(result) else it }
+            if (result.error == null) clearSuccess(_sending, task.id)
             schedule()
         }
         return true
@@ -209,7 +227,7 @@ internal class LanForeground(private val context: Context) {
     fun accept(offer: LanReceiver.Offer, folder: File): Boolean {
         if (_pending.value !== offer || offer.decision.isDone) return false
         val previous = _receiving.value
-        _receiving.value = LanTask(offer.id, "接收自 ${offer.alias}", LanProgress("正在准备接收…"))
+        _receiving.value = LanTask(offer.id, (if (offer.peer == "USB 有线") "USB " else "") + "接收自 ${offer.alias}", LanProgress("正在准备接收…"), peer = LanDevice(offer.alias, "", DeviceModels.shape(offer.alias, offer.shape)))
         receivingRoute = pendingRoute
         stopReceiving = offer.cancelReceive
         if (offer.decision.complete(folder)) return true
@@ -217,6 +235,13 @@ internal class LanForeground(private val context: Context) {
         receivingRoute = null
         _receiving.value = previous
         return false
+    }
+
+    private fun clearSuccess(flow: MutableStateFlow<LanTask?>, id: String) {
+        scope.launch {
+            kotlinx.coroutines.delay(3200)
+            flow.update { it?.afterGracePeriod(id) }
+        }
     }
 
     fun dismiss(id: String) {
@@ -238,6 +263,7 @@ internal class LanForeground(private val context: Context) {
     private suspend fun reconcile() = mutex.withLock {
         val details = device
         val targets = if (needsListener() && storageAllowed() && details != null) lanSubnets(context) else emptyList()
+        wifiDiscovery(visible > 0 && targets.any { it.link == LanLink.WIFI })
         val removed = listeners.keys.filter { it !in targets }
         val stopped = removed.mapNotNull { route ->
             if (pendingRoute == route) _pending.value?.decision?.complete(null)
@@ -298,6 +324,7 @@ internal class LanForeground(private val context: Context) {
                 receivingRoute = null
                 stopReceiving = null
                 _receiving.update { if (it?.id == id && it.active) it.finish(result) else it }
+                if (result.error == null) clearSuccess(_receiving, id)
                 watchNetwork()
                 schedule()
             }

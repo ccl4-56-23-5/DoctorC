@@ -108,6 +108,7 @@ internal class LanReceiver(
         val rootCount: Long,
         val preview: List<LanPreview>,
         val decision: CompletableFuture<File?>,
+        val shape: LanShape = LanShape.PHONE,
         val cancelReceive: () -> Unit
     ) {
         val description get() = "$fileCount 个文件" + if (folderCount > 0) "、$folderCount 个文件夹" else ""
@@ -188,7 +189,13 @@ internal class LanReceiver(
             require(raw.length() in 1..LEGACY_MAX_FILES)
             raw.keys().asSequence().associateWith { LanFile.fromJson(it, raw.getJSONObject(it)) }
         }
-        val alias = offer.getJSONObject("info").getString("alias").take(80).filterNot { it.isISOControl() }
+        val info = offer.getJSONObject("info")
+        val alias = DeviceModels.pretty(info.getString("alias").take(80).filterNot { it.isISOControl() })
+        val shape = when (info.optString("deviceType")) {
+            "desktop" -> LanShape.PC
+            "tablet" -> LanShape.TABLET
+            else -> LanShape.PHONE
+        }
         var bytes = tree?.contentBytes ?: 0L
         for (file in files.values) {
             require(file.size <= Long.MAX_VALUE - bytes)
@@ -201,7 +208,7 @@ internal class LanReceiver(
         }
         val preview = tree?.preview ?: files.values.take(LAN_PREVIEW_SIZE).map { LanPreview(it.name, it.size) }
         onOffer(Offer(session.id, alias.ifBlank { "附近设备" }, peer, tree?.fileCount ?: files.size.toLong(),
-            tree?.folderCount ?: 0, tree?.rootCount ?: files.size.toLong(), preview, session.decision) { cancelReceive(session) })
+            tree?.folderCount ?: 0, tree?.rootCount ?: files.size.toLong(), preview, session.decision, shape) { cancelReceive(session) })
         val folder = try { session.decision.get(APPROVAL_SECONDS, TimeUnit.SECONDS) }
         catch (_: TimeoutException) { null }
         catch (_: InterruptedException) { null }
@@ -367,7 +374,7 @@ internal class LanReceiver(
 }
 
 internal class LanSender(private val endpoint: LanEndpoint, private val fingerprint: String, private val route: LanSubnet,
-                         private val supportsTree: Boolean) {
+                         private val supportsTree: Boolean, private val senderShape: LanShape = LanShape.PHONE) {
     private val tls = LanTls.sender(fingerprint)
     private val client = OkHttpClient.Builder()
         .socketFactory(LanSocketFactory(route))
@@ -393,7 +400,11 @@ internal class LanSender(private val endpoint: LanEndpoint, private val fingerpr
     fun send(files: List<File>, alias: String, progress: (LanProgress) -> Unit): LanBatchResult {
         val completed = LanCompleted()
         var session: String? = null
-        val info = JSONObject().put("alias", alias).put("version", "2.2").put("deviceType", "mobile")
+        val info = JSONObject().put("alias", alias).put("version", "2.2").put("deviceType", when (senderShape) {
+            LanShape.PC -> "desktop"
+            LanShape.TABLET, LanShape.FOLDABLE -> "tablet"
+            else -> "mobile"
+        })
             .put("deviceModel", alias).put("port", endpoint.port).put("protocol", "https")
         fun prepare(offer: JSONObject): JSONObject {
             val payload = offer.put("info", info).toString().toByteArray(Charsets.UTF_8)

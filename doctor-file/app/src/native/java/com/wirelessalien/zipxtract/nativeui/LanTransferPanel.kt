@@ -32,6 +32,7 @@ internal class LanTransferPanel(
     }
 
     private inner class TaskRow(private val sending: Boolean) : LinearLayout(context) {
+        private val scene = com.wirelessalien.zipxtract.lan.TransferScene(context,sending,colors.text)
         private val title = context.label("", 14f, colors.text, true).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -69,6 +70,7 @@ internal class LanTransferPanel(
             texts.addView(status, LayoutParams(-1, -2).apply { topMargin = context.dp(4) })
             row.addView(texts, LayoutParams(0, -2, 1f))
             row.addView(action, LayoutParams(context.dp(48), context.dp(48)).apply { marginStart = context.dp(4) })
+            content.addView(scene, LayoutParams(-1, context.dp(96)).apply { marginEnd=context.dp(8) })
             content.addView(row, LayoutParams(-1, -2))
             content.addView(progressBar, LayoutParams(-1, context.dp(6)).apply {
                 marginEnd = context.dp(8)
@@ -80,13 +82,14 @@ internal class LanTransferPanel(
         fun render(value: LanTask?) {
             val previous = task
             task = value
+            scene.render(value)
             visibility = if (value == null) GONE else VISIBLE
             if (value == null) return
             if (previous?.title != value.title) title.text = value.title
             if (previous?.progress?.text != value.progress.text) status.text = value.progress.text
             if (previous?.active != value.active) status.maxLines = if (value.active) 2 else 4
             val progress = value.progress.percent
-            if (previous?.progress?.percent != progress || previous?.id != value.id) {
+            if (previous?.active != value.active || previous.progress.percent != progress || previous.id != value.id) {
                 percent.text = progress?.let { "$it%" }.orEmpty()
                 percent.visibility = if (progress == null) GONE else VISIBLE
                 progressBar.isIndeterminate = value.active && progress == null

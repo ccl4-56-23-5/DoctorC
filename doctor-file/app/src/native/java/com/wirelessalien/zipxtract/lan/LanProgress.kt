@@ -10,8 +10,10 @@ internal data class LanTask(
     val title: String,
     val progress: LanProgress,
     val active: Boolean = true,
-    val cancelling: Boolean = false
+    val cancelling: Boolean = false,
+    val peer: LanDevice? = null
 ) {
+    fun afterGracePeriod(completedId: String): LanTask? = if (id == completedId && !active && progress.percent == 100) null else this
     fun finish(result: LanBatchResult) = copy(
         progress = LanProgress(result.message(), if (result.error == null) 100 else null),
         active = false,

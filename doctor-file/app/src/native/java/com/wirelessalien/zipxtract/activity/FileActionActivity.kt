@@ -349,9 +349,9 @@ abstract class FileActionActivity : Activity() {
             if (dismissed || chosen) return
             content.removeAllViews()
             val usb = lan.usbStatus.value
-            val peers = listOfNotNull(usb.peer?.let { peer ->
+            val peers = listOfNotNull(usb.peer, lan.desktopPeer.value).map { peer ->
                 Target(peer.device, LanLink.WIRED, true) { lan.send(files, peer, pendingRelease) }
-            }) + networkPeers.map { peer ->
+            } + networkPeers.map { peer ->
                 Target(peer.device, peer.route.link, false) { lan.send(files, peer, pendingRelease) }
             }
             if (peers.isEmpty()) {
@@ -410,9 +410,11 @@ abstract class FileActionActivity : Activity() {
                 discovery = null
             }
         }
+        val desktopUpdates = scope.launch { lan.desktopPeer.collect { render() } }
         val usbUpdates = scope.launch { lan.usbStatus.collect { render() } }
         page.dialog.setOnDismissListener {
             dismissed = true
+            desktopUpdates.cancel()
             usbUpdates.cancel()
             discovery?.close()
             if (deviceChooser === page.dialog) {

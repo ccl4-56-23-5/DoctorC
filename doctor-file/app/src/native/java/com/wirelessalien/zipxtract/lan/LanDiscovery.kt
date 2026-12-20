@@ -28,6 +28,20 @@ private fun DatagramPacket.text() = String(data, offset, length, Charsets.UTF_8)
 private fun DatagramSocket.reply(data: ByteArray, address: InetAddress, port: Int) =
     send(DatagramPacket(data, data.size, address, port))
 
+// Short-lived hints from peers that have just queried this foreground listener.
+private object RecentQueries {
+    private val times = linkedMapOf<Inet4Address, Long>()
+    @Synchronized fun saw(ip: Inet4Address, now: Long) {
+        times.remove(ip)
+        if (times.size >= 12) times.remove(times.keys.first())
+        times[ip] = now
+    }
+    @Synchronized fun on(route: LanSubnet): List<Inet4Address> {
+        val now = SystemClock.elapsedRealtime()
+        return times.filter { (ip, time) -> now - time < 30000L && route.contains(ip) && ip != route.address }.keys.toList()
+    }
+}
+
 /** Only while the existing foreground HTTPS receiver is advertised. No files or paths. */
 internal class LocalResponder(private val scope: CoroutineScope) {
     @Volatile private var offers = emptyList<LocalOffer>()
@@ -41,22 +55,24 @@ internal class LocalResponder(private val scope: CoroutineScope) {
                 DatagramSocket(DISCOVERY_PORT).use { socket ->
                     socket.soTimeout = WAIT
                     val bytes = ByteArray(80)
-                    var nextReply = 0L
+                    val nextReply = linkedMapOf<InetAddress,Long>()
                     while (isActive && offers.isNotEmpty()) {
                         val packet = DatagramPacket(bytes, bytes.size)
                         try { socket.receive(packet) } catch (_: SocketTimeoutException) { continue }
                         val now = SystemClock.elapsedRealtime()
-                        if (now < nextReply || packet.port < 1024) continue
+                        if (now < (nextReply[packet.address] ?: 0L) || packet.port < 1024) continue
                         val remote = packet.address as? Inet4Address ?: continue
                         val offer = offers.firstOrNull { it.route.contains(remote) && it.route.address != remote } ?: continue
                         val request = packet.text()
                         if (!request.startsWith(PREFIX)) continue
                         val nonce = request.removePrefix(PREFIX)
                         if (nonce.length != 36 || nonce.any { it !in "0123456789abcdef-" }) continue
-                        nextReply = now + 100
+                        if(nextReply.size >= 64) nextReply.clear()
+                        nextReply[remote] = now + 100
+                        RecentQueries.saw(remote, now)
                         val reply = JSONObject().put("nonce", nonce).put("id", offer.id).put("port", offer.port)
                             .put("model", offer.device.model.take(48)).put("brand", offer.device.brand.take(24))
-                            .put("shape", offer.device.shape.name).toString().toByteArray()
+                            .put("shape", offer.device.shape.name).put("link", offer.route.link.name).toString().toByteArray()
                         if (offer in offers) runCatching { socket.reply(reply, remote, packet.port) }
                     }
                 }
@@ -75,8 +91,8 @@ internal fun parseLocalReply(raw: String, nonce: String, route: LanSubnet, sourc
     fun text(key: String) = json.optString(key).filterNot {
         it.isISOControl() || it in '‪'..'‮' || it in '⁦'..'⁩'
     }.trim().take(60)
-    val shape = LanShape.entries.firstOrNull { it.name == text("shape") } ?: LanShape.PHONE
-    LanPeer(LanEndpoint(source, port), id, LanDevice(text("model").ifBlank { "附近设备" }, text("brand"), shape), true, route)
+    val shape = LanShape.entries.firstOrNull { it.name == text("shape") } ?: if (text("shape") == "DESKTOP") LanShape.PC else LanShape.PHONE
+    LanPeer(LanEndpoint(source, port), id, LanDevice(DeviceModels.pretty(text("model").ifBlank { "附近设备" }), text("brand"), shape), true, route)
 }.getOrNull()
 
 internal fun discoverLocal(route: LanSubnet, own: String?, onPeer: (LanPeer) -> Unit) {
@@ -86,7 +102,9 @@ internal fun discoverLocal(route: LanSubnet, own: String?, onPeer: (LanPeer) -> 
         socket.broadcast = true
         route.network?.bindSocket(socket)
         socket.bind(InetSocketAddress(route.address, 0))
-        socket.reply((PREFIX + nonce).toByteArray(), broadcast, DISCOVERY_PORT)
+        val query = (PREFIX + nonce).toByteArray()
+        val destinations = listOf(broadcast) + RecentQueries.on(route)
+        destinations.forEach { ip -> runCatching { socket.reply(query, ip, DISCOVERY_PORT) } }
         val end = SystemClock.elapsedRealtime() + WAIT
         val bytes = ByteArray(LIMIT + 1)
         repeat(64) {

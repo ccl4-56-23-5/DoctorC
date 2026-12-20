@@ -315,14 +315,14 @@ internal class NsdRound(private val context: Context, private val ownFingerprint
         if (address == null || info.port !in 1..65535 || !LanTls.validFingerprint(id)) return null
         fun value(key: String) = info.attributes[key]?.toString(Charsets.UTF_8).orEmpty()
             .filterNot { it.isISOControl() || it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069' }.trim().take(60)
-        val shape = LanShape.entries.firstOrNull { it.name == value("shape") } ?: LanShape.PHONE
+        val shape = LanShape.entries.firstOrNull { it.name == value("shape") } ?: if (value("shape") == "DESKTOP") LanShape.PC else LanShape.PHONE
         val link = when (value("link")) {
             "wired" -> LanLink.WIRED
             "wifi" -> LanLink.WIFI
             else -> null
         }
         return Service(LanEndpoint(address, info.port), id,
-            LanDevice(value("model").ifBlank { "附近设备" }, value("brand"), shape), value("tree") == "1",
+            LanDevice(DeviceModels.pretty(value("model").ifBlank { "附近设备" }), value("brand"), shape), value("tree") == "1",
             link, info.networkOrNull() ?: observedNetwork)
     }
 

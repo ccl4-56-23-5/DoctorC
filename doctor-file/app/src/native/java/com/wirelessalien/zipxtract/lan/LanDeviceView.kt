@@ -15,7 +15,7 @@ import com.wirelessalien.zipxtract.nativeui.Palette
 import com.wirelessalien.zipxtract.nativeui.accessible
 import com.wirelessalien.zipxtract.nativeui.dp
 import com.wirelessalien.zipxtract.nativeui.label
-import java.util.Locale
+
 
 internal fun lanDeviceButton(context: Context, device: LanDevice, link: LanLink, directUsb: Boolean = false, click: () -> Unit): View = with(context) {
     val palette = Palette(this)
@@ -36,35 +36,21 @@ internal fun lanDeviceButton(context: Context, device: LanDevice, link: LanLink,
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     }
     val graphic = FrameLayout(this)
-    graphic.addView(DeviceGlyph(this, device.shape, palette.text), FrameLayout.LayoutParams(dp(56), dp(54), Gravity.CENTER))
-    val logo = brandLogo(device.brand)
-    if (logo != 0) {
-        graphic.addView(ImageView(this).apply {
-            setImageResource(logo)
-            setColorFilter(palette.text)
-            setPadding(dp(4), dp(4), dp(4), dp(4))
-            background = palette.background(palette.page, dp(10).toFloat())
-        }, FrameLayout.LayoutParams(dp(31), dp(26), Gravity.BOTTOM or Gravity.END))
-    } else if (device.brand.isNotBlank()) {
-        graphic.addView(label(device.brand.take(2).uppercase(Locale.ROOT), 10f, palette.text, true).apply {
-            gravity = Gravity.CENTER
-            background = palette.background(palette.page, dp(10).toFloat())
-        }, FrameLayout.LayoutParams(dp(30), dp(23), Gravity.BOTTOM or Gravity.END))
-    }
+    graphic.addView(deviceArt(this, device, palette.text), FrameLayout.LayoutParams(dp(70), dp(72), Gravity.CENTER))
     val model = label(device.model, 14f, palette.text, true).apply {
         gravity = Gravity.CENTER
-        maxLines = 1
+        maxLines = 2
         ellipsize = TextUtils.TruncateAt.END
     }
     val transport = if (directUsb) "USB 有线" else if (wired) "有线网络" else "无线"
     val type = label("${device.shape.label} · $transport",
         12f, palette.secondary).apply {
         gravity = Gravity.CENTER
-        maxLines = 1
+        maxLines = 2
         ellipsize = TextUtils.TruncateAt.END
     }
     listOf(graphic, model, type).forEach { it.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
-    content.addView(graphic, LinearLayout.LayoutParams(dp(74), dp(62)))
+    content.addView(graphic, LinearLayout.LayoutParams(dp(82), dp(78)))
     content.addView(model, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
     content.addView(type, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3) })
     button.addView(content, FrameLayout.LayoutParams(-1, -2))
@@ -81,27 +67,7 @@ internal fun lanDeviceButton(context: Context, device: LanDevice, link: LanLink,
     button
 }
 
-private fun brandLogo(brand: String) = when (brand.lowercase(Locale.ROOT).trim()) {
-    "xiaomi", "redmi", "poco" -> R.drawable.brand_xiaomi
-    "samsung" -> R.drawable.brand_samsung
-    "lenovo", "legion", "thinkpad" -> R.drawable.brand_lenovo
-    "huawei" -> R.drawable.brand_huawei
-    "honor" -> R.drawable.brand_honor
-    "oppo" -> R.drawable.brand_oppo
-    "vivo", "iqoo" -> R.drawable.brand_vivo
-    "oneplus" -> R.drawable.brand_oneplus
-    "google", "pixel" -> R.drawable.brand_google
-    "apple" -> R.drawable.brand_apple
-    "asus", "rog" -> R.drawable.brand_asus
-    "acer" -> R.drawable.brand_acer
-    "hp", "hewlett-packard" -> R.drawable.brand_hp
-    "dell" -> R.drawable.brand_dell
-    "motorola", "moto" -> R.drawable.brand_motorola
-    "sony" -> R.drawable.brand_sony
-    else -> 0
-}
-
-private class DeviceGlyph(context: Context, private val shape: LanShape, tint: Int) : View(context) {
+internal class DeviceGlyph(context: Context, private val shape: LanShape, tint: Int) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = tint
         style = Paint.Style.STROKE

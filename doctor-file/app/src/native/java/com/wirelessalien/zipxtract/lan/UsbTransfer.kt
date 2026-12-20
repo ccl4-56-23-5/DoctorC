@@ -59,10 +59,11 @@ internal class UsbTransfer(
             require(hello.getString("type") == MAGIC)
             remoteCanStop = hello.optBoolean("stop")
             val shape = LanShape.entries.firstOrNull { it.name == hello.optString("shape") } ?: LanShape.PHONE
-            remote = LanDevice(hello.optString("model").cleanName().ifBlank { "USB 设备" },
+            remote = LanDevice(DeviceModels.pretty(hello.optString("model").cleanName().ifBlank { "USB 设备" }),
                 hello.optString("brand").cleanName(), shape)
             if (!pipe.host) writeHello(local)
-            onReady(UsbPeer(remote, this))
+            if (hello.optBoolean("receive", true)) onReady(UsbPeer(remote, this))
+            else if (pipe is DesktopPipe) pipe.ready()
             while (!closed.get()) {
                 val frame = readControl()
                 val id = frame.getString("id")
@@ -163,7 +164,7 @@ internal class UsbTransfer(
         val receive = synchronized(state) {
             if (sending != null || receiving != null) null else Receiving(
                 LanReceiver.Offer(id, remote.model, "USB 有线", tree.fileCount, tree.folderCount,
-                    tree.rootCount, tree.preview, CompletableFuture()) { cancelReceive(id) }, tree).also { receiving = it }
+                    tree.rootCount, tree.preview, CompletableFuture(), remote.shape) { cancelReceive(id) }, tree).also { receiving = it }
         }
         if (receive == null) {
             sendControl(frame("decision", id).put("accepted", false))
