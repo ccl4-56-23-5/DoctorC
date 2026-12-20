@@ -1,0 +1,15 @@
+{
+  "tag_name": "middydoctorc-v1.2.0+36",
+  "draft": false,
+  "prerelease": false,
+  "html_url": "https://github.com/ccl4-56-23-5/DoctorC/releases/tag/middydoctorc-v1.2.0%2B36",
+  "assets": [
+    {
+      "name": "MiddyDoctorC-Setup-1.2.0-x64.exe",
+      "state": "uploaded",
+      "size": 3368855,
+      "digest": "sha256:5a1fdf59a0aa8a677e4df0f593081267dd56732b68bea38c278cbf99e7d24998",
+      "browser_download_url": "https://github.com/ccl4-56-23-5/DoctorC/releases/download/middydoctorc-v1.2.0%2B36/MiddyDoctorC-Setup-1.2.0-x64.exe"
+    }
+  ]
+}

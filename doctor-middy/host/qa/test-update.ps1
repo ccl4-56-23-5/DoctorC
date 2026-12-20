@@ -20,6 +20,9 @@ Reject {Get-StableVersion 'v1.2.0-beta'} 'prerelease version rejected'
 $file=Get-Item -LiteralPath $setup;$hash=(Get-FileHash -LiteralPath $setup).Hash
 Check ((Get-UpdateFileHash $setup) -eq $hash) 'runtime SHA-256 works without Get-FileHash cmdlet'
 $release=[pscustomobject]@{tag_name='middydoctorc-v1.2.0+36';draft=$false;prerelease=$false;assets=@([pscustomobject]@{name='MiddyDoctorC-Setup-1.2.0-x64.exe';state='uploaded';size=$file.Length;digest=('sha256:'+$hash);browser_download_url='https://github.com/ccl4-56-23-5/DoctorC/releases/download/middydoctorc-v1.2.0%2B36/MiddyDoctorC-Setup-1.2.0-x64.exe'})}
+$published=Get-Content -LiteralPath "$PSScriptRoot\production-release-1.2.0.json" -Raw | ConvertFrom-Json
+$publishedPlan=Get-UpdatePlan $published (Get-OfficialRepository) '1.1.3'
+Check ($publishedPlan.UpdateAvailable -and $publishedPlan.Asset.Url -ceq $published.assets[0].browser_download_url) 'DoctorC release snapshot resolves the published installer URL'
 $foreign=[pscustomobject]@{tag_name='mookdoctorc-v9.0.0+4'}
 $component=[pscustomobject]@{tag_name='middydoctorc-privacy-curtain-v9.0.0'}
 $preview=[pscustomobject]@{tag_name='middydoctorc-v9.0.0+8';prerelease=$true}
