@@ -52,14 +52,28 @@
                 <data android:mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"/>
                 <data android:mimeType="application/vnd.openxmlformats-officedocument.presentationml.presentation"/>
             </intent-filter>
-            <intent-filter><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="*/*"/></intent-filter>
-            <intent-filter><action android:name="android.intent.action.SEND_MULTIPLE"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="*/*"/></intent-filter>
+            <intent-filter android:label="@string/share_compress" android:order="1">
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
             <intent-filter>
                 <action android:name="local.sevenzip.android.action.SEND_BOOKDOCTOR_MIGRATION" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/vnd.bookdoctorc.migration+zip" />
             </intent-filter>
         </activity>
+        <!-- Keep the original MainActivity send target first for existing shares and pinned shortcuts. -->
+        <activity-alias android:name=".activity.ShareTransfer" android:targetActivity=".activity.MainActivity"
+            android:exported="true" android:label="@string/share_transfer" android:icon="@mipmap/ic_launcher">
+            <intent-filter android:label="@string/share_transfer" android:order="0">
+                <action android:name="android.intent.action.SEND" />
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity-alias>
         <activity android:name=".activity.SearchActivity" android:exported="false"
             android:windowSoftInputMode="adjustResize|stateAlwaysHidden" />
         <activity android:name=".activity.MediaPreviewActivity" android:exported="false" />

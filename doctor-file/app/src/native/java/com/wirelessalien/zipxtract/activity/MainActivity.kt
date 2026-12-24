@@ -46,6 +46,8 @@ class MainActivity:FileActionActivity(){
         val settings:List<SettingRow> = emptyList())
     data class Entry(val name:String,val directory:Boolean,val size:Long)
     private var loading:Job?=null
+    private var shareImport: Job? = null
+    private var shareDialog: java.lang.ref.WeakReference<MotionDialog>? = null
     private var migrationImport: Job? = null
     private var pendingBookMigration: File? = null
     private lateinit var root:FrameLayout
@@ -293,12 +295,18 @@ class MainActivity:FileActionActivity(){
             }
         }
         // Replaying an old folder or sharing intent would displace the restored settings tab.
-        if (state == null || (page != Page.SETTINGS && intent.action != BookMigration.SEND_ACTION)) handleIntent(intent)
+        val processIntent = when {
+            state == null -> true
+            SharedFiles.handles(intent.action) -> state.getBoolean("share_pending")
+            else -> page != Page.SETTINGS && intent.action != BookMigration.SEND_ACTION
+        }
+        if (processIntent) handleIntent(intent)
     }
     override fun onNewIntent(value:Intent){super.onNewIntent(value);intent=value;handleIntent(value)}
     override fun onPause(){hostResumed=false;transferStation.suspendDrag();renameIconView?.setHostResumed(false);if(::dragSelection.isInitialized)dragSelection.cancelGesture();pausedAnchor=captureViewport();dock.cancelGesture();dockDragging=false;dockHolding=false;dockAnimator?.cancel();dockModeMotion.finish();dockStrength=0f;renderDock();pageMotion.clear();super.onPause()}
     override fun onResume(){super.onResume();hostResumed=true;renameIconView?.setHostResumed(true);if(!firstResume){if(restoredScroll==null)pendingAnchor=pausedAnchor;loadPage()};pausedAnchor=null;firstResume=false;presentBookMigration()}
     override fun onSaveInstanceState(out:Bundle){
+        out.putBoolean("share_pending", shareImport?.isActive == true || shareDialog?.get()?.isShowing == true)
         val restorable=if(page==Page.ARCHIVE)archiveReturn?.takeIf{it.page!=Page.ARCHIVE}?:Screen(Page.ARCHIVES,directory.path) else screen()
         out.putString("page",restorable.page.name);out.putString("directory",restorable.directory);out.putString("category",restorable.category)
         if (restorable.page == Page.SETTINGS) {
@@ -1514,7 +1522,8 @@ class MainActivity:FileActionActivity(){
             group("文件浏览",
                 SettingRow("显示隐藏文件", "eye", checked = prefs.getBoolean("hidden", false)) { toggleHidden() },
                 SettingRow("排序方式", "sort", if (prefs.contains("sort")) order else "目录按名称，分类按日期") { it.menuAnchor(); showSort() },
-                SettingRow("书签路径", "favorite", if (bookmarks > 0) "已保存${bookmarks}个目录" else "暂无书签") { showBookmarks(it) }),
+                SettingRow("书签路径", "favorite", if (bookmarks > 0) "已保存${bookmarks}个目录" else "暂无书签",
+                    rowId = R.id.native_settings_bookmarks) { showBookmarks(it) }),
             group("压缩与重命名",
                 SettingRow("压缩默认选项", "compress", formatLabel(CreationOptions.defaultFormat(this)) + " · 密码、分卷与源文件处理") {
                     editArchiveDefaults { loadPage() }
@@ -1602,7 +1611,14 @@ class MainActivity:FileActionActivity(){
         }
         popups.showRows(title, rows, onRemove = { index ->
             setBookmarked(bookmarks[index].path, false)
-            showBookmarks(anchor)
+            if (page == Page.SETTINGS) {
+                // Updating the count replaces the row. Re-anchor every subsequent removal.
+                androidx.core.view.OneShotPreDrawListener.add(recycler) {
+                    if (page == Page.SETTINGS && !isFinishing && !isDestroyed) {
+                        recycler.findViewById<View>(R.id.native_settings_bookmarks)?.let { showBookmarks(it) }
+                    }
+                }
+            } else showBookmarks(anchor)
         }) { index ->
             if (!storageAllowed()) askStorage() else openDirectory(File(bookmarks[index].path))
         }
@@ -1884,6 +1900,41 @@ class MainActivity:FileActionActivity(){
         showLanSend(listOf(staged)) { BookMigration.discard(staged) }
     }
 
+    private fun importShare(value: Intent) {
+        shareImport?.cancel()
+        // A new selection replaces the previous share form, never a transfer already in progress.
+        shareDialog?.get()?.takeIf { it.isShowing }?.dispose()
+        shareDialog = null
+        val batch = SharedFiles(value)
+        val roots = storageRoots()
+        notice(if (batch.transfer) "正在准备传输文件…" else "正在准备压缩文件…")
+        shareImport = scope.launch {
+            var handedOff = false
+            try {
+                val files = withContext(Dispatchers.IO) {
+                    val operation = currentCoroutineContext()
+                    batch.prepare(applicationContext, roots, operation::ensureActive)
+                }
+                if (isDestroyed || isFinishing) return@launch
+                val before = openDialogs.lastOrNull()
+                if (batch.transfer) showLanSend(files, batch::discardCopies)
+                else createSharedArchive(files.map { it.path }, batch) {
+                    if (!storageAllowed()) askStorage()
+                    else notice("保存目录不可用，请重新选择")
+                }
+                val opened = openDialogs.lastOrNull() as? MotionDialog
+                if (opened != null && opened !== before) shareDialog = java.lang.ref.WeakReference(opened)
+                handedOff = batch.transfer || shareDialog != null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                errorDialog("无法打开分享文件", e.message ?: "请检查来源权限")
+            } finally {
+                if (!handedOff) withContext(NonCancellable + Dispatchers.IO) { batch.discardCopies() }
+            }
+        }
+    }
+
     private fun handleIntent(value:Intent?){
         if(value==null)return
         if (value.action == BookMigration.SEND_ACTION) {
@@ -1897,27 +1948,27 @@ class MainActivity:FileActionActivity(){
             }
             return
         }
-        val uris=when(value.action){Intent.ACTION_VIEW->listOfNotNull(value.data);Intent.ACTION_SEND->listOfNotNull(value.getParcelableExtra<Uri>(Intent.EXTRA_STREAM));Intent.ACTION_SEND_MULTIPLE->value.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.toList()?:emptyList();else->emptyList()}
-        if(uris.isEmpty())return
+        if (SharedFiles.handles(value.action)) {
+            importShare(value)
+            return
+        }
+        if (value.action != Intent.ACTION_VIEW) return
+        val uri = value.data ?: return
         scope.launch{
             try{
-                val files=withContext(Dispatchers.IO){
-                    val handoff=FileHandoff(this@MainActivity)
-                    uris.map{uri->handoff.importFile(uri)}
+                val file = withContext(Dispatchers.IO) { FileHandoff(this@MainActivity).importFile(uri) }
+                if (isArchive(file)) {
+                    showArchiveActions(file)
+                    return@launch
                 }
-                if (value.action == Intent.ACTION_VIEW && files.size == 1) {
-                    val file = files.first()
-                    if (isArchive(file)) {
-                        showArchiveActions(file)
-                        return@launch
-                    }
-                    DocumentPreviewActivity.intentFor(this@MainActivity, file)?.let {
-                        startActivity(it)
-                        return@launch
-                    }
+                DocumentPreviewActivity.intentFor(this@MainActivity, file)?.let {
+                    startActivity(it)
+                    return@launch
                 }
-                showCreate(files.map{it.path})
-            }catch(e:Exception){errorDialog("无法打开分享文件",e.message?:"请检查来源权限")}
+                showCreate(listOf(file.path))
+            } catch(e: CancellationException) {
+                throw e
+            } catch(e: Exception) { errorDialog("无法打开分享文件", e.message ?: "请检查来源权限") }
         }
     }
     companion object{

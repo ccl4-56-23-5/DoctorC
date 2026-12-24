@@ -12,6 +12,8 @@ import android.util.Base64
 import androidx.core.content.FileProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.wirelessalien.zipxtract.activity.MainActivity
+import com.wirelessalien.zipxtract.nativeui.SharedFiles
 import com.wirelessalien.zipxtract.nativeui.BookMigration
 import com.wirelessalien.zipxtract.nativeui.FileHandoff
 import java.io.File
@@ -135,6 +137,47 @@ class FileHandoffRegressionTest {
         val literal = Uri.Builder().scheme("content").authority("${context.packageName}.missing-uri-fixture")
             .appendPath("%2e%2e%2f+literal%20%25.zip").build()
         assertEquals("%2e%2e%2f+literal%20%25.zip", handoff.incomingName(literal))
+    }
+
+    @Test fun compressionAndTransferAreSeparateForSingleAndMultipleShares() {
+        val pm = context.packageManager
+        for (action in listOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)) {
+            val request = Intent(action).setPackage(context.packageName).setType("image/jpeg")
+            val matches = pm.queryIntentActivities(request, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
+            assertEquals(2, matches.size)
+            val labels = matches.associate { it.activityInfo.name to it.loadLabel(pm).toString() }
+            assertEquals("FileDoctorC压缩", labels[MainActivity::class.java.name])
+            assertEquals("FileDoctorC传输", labels[SharedFiles.TRANSFER_ALIAS])
+            for (match in matches) {
+                val name = match.activityInfo.name
+                val batch = SharedFiles(Intent(request).setClassName(context.packageName, name))
+                assertEquals(name == SharedFiles.TRANSFER_ALIAS, batch.transfer)
+            }
+        }
+    }
+
+    @Test fun shareStreamsSupportClipFallbackWithoutDuplicatingOrDeletingOriginals() {
+        val originals = listOf(fixture("first.txt"), fixture("second.txt"))
+        val uris = originals.map { FileHandoff(context).outgoing(it, preferMediaStore = false).uri }
+        val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            setClassName(context.packageName, SharedFiles.TRANSFER_ALIAS)
+            clipData = ClipData.newRawUri("selection", uris[0]).apply { addItem(ClipData.Item(uris[1])) }
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        assertEquals(uris, SharedFiles(intent).streams())
+        intent.putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris + uris.first()))
+        val batch = SharedFiles(intent)
+        assertEquals(uris, batch.streams())
+        val copies = try {
+            batch.prepare(context, emptyList()) {}
+        } finally { batch.discardCopies() }
+        assertEquals(originals.map { it.name }, copies.map { it.name })
+        assertTrue(copies.none { it.exists() })
+        assertTrue(originals.all { it.readBytes().contentEquals(bytes) })
+        val single = Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris.last())
+        assertEquals(listOf(uris.last()), SharedFiles(single).streams())
+        assertFalse(SharedFiles(single).transfer)
+        assertTrue(runCatching { SharedFiles(Intent(Intent.ACTION_SEND)).streams() }.isFailure)
     }
 
     private fun migrationIntent(uri: Uri) = Intent(BookMigration.SEND_ACTION).apply {

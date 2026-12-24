@@ -40,19 +40,38 @@ class NativePopups(private val activity:Activity){
         val frame=Rect().also{parent.getWindowVisibleDisplayFrame(it)}
         if(frame.width()<=0||frame.height()<=0)frame.set(0,0,c.resources.displayMetrics.widthPixels,c.resources.displayMetrics.heightPixels)
         val width=minOf(c.dp(248),(frame.width()-c.dp(24)).coerceAtLeast(1))
-        val source = Rect()
-        val location = IntArray(2)
-        val hasAnchor = anchor != null && anchor.getLocalVisibleRect(source)
-        if (hasAnchor) {
-            anchor!!.getLocationOnScreen(location)
-            source.offset(location[0], location[1])
+        fun View.visibleBounds(): Rect? {
+            val bounds = Rect()
+            if (!getLocalVisibleRect(bounds)) return null
+            val location = IntArray(2)
+            getLocationOnScreen(location)
+            bounds.offset(location[0], location[1])
+            return bounds
         }
+        // The trailing button and a tap on the file itself belong to the same row.
+        val fileRow = when (anchor?.id) {
+            R.id.file_row -> anchor
+            R.id.file_trailing -> (anchor?.parent as? View)?.takeIf { it.id == R.id.file_row }
+            else -> null
+        }
+        val source = fileRow?.visibleBounds() ?: anchor?.visibleBounds() ?: Rect()
+        val hasAnchor = !source.isEmpty
+        // A setting's full row is the touch target and exclusion area. Animate from the
+        // actual trailing arrow so the surface never starts as a blank full-width row.
+        val rowOrigin = (anchor?.getTag(R.id.native_menu_origin) as? View)
+            ?: fileRow?.findViewById<View>(R.id.file_trailing)?.takeIf { it.isShown }
+        val preserveRow = rowOrigin != null || fileRow != null
         val safeTop = frame.top + c.dp(8)
         val safeBottom = frame.bottom - c.dp(12)
         // Keep one edge aligned with the invoking button while the panel grows into available space.
         val above = source.bottom - safeTop
         val below = safeBottom - source.top
-        val maxHeight = (if (hasAnchor) maxOf(above, below) else safeBottom - safeTop).coerceAtLeast(1)
+        val roomOutsideRow = maxOf(source.top - safeTop, safeBottom - source.bottom)
+        val maxHeight = when {
+            !hasAnchor -> safeBottom - safeTop
+            rowOrigin != null && roomOutsideRow >= c.dp(96) -> roomOutsideRow
+            else -> maxOf(above, below)
+        }.coerceAtLeast(1)
         val column=LinearLayout(c).apply{
             id=R.id.native_popup_panel;orientation=LinearLayout.VERTICAL
             setPadding(c.dp(8),c.dp(9),c.dp(8),c.dp(9))
@@ -105,24 +124,25 @@ class NativePopups(private val activity:Activity){
         val height=minOf(scroller.measuredHeight,maxHeight)
         val right = if (hasAnchor) source.right else frame.right - c.dp(12)
         val x = (right-width).coerceIn(frame.left+c.dp(12),maxOf(frame.left+c.dp(12),frame.right-width-c.dp(12)))
-        val fileRow = anchor?.id == R.id.file_row
         val y = when {
             !hasAnchor -> safeTop
-            fileRow && safeBottom - source.bottom >= height -> source.bottom
-            fileRow && source.top - safeTop >= height -> source.top - height
+            preserveRow && safeBottom - source.bottom >= height -> source.bottom
+            preserveRow && source.top - safeTop >= height -> source.top - height
             below >= height -> source.top
             else -> source.bottom - height
         }.coerceIn(safeTop, maxOf(safeTop, safeBottom - height))
-        val origin = if (hasAnchor) RectF(source) else
+        val detail = rowOrigin?.visibleBounds()?.takeIf { source.contains(it) }
+        val origin = if (hasAnchor) RectF(detail ?: source) else
             RectF((frame.right-c.dp(60)).toFloat(),(safeTop).toFloat(),(frame.right-c.dp(12)).toFloat(),(safeTop+c.dp(48)).toFloat())
         origin.offset(-frame.left.toFloat(), -frame.top.toFloat())
         val visibleAnchor = anchor?.takeIf { hasAnchor }
-        val radius = visibleAnchor?.surfaceCornerRadius(source.width(), source.height(),
-            minOf(source.width(), source.height()) / 2f) ?: minOf(origin.width(), origin.height()) / 2f
+        val fallbackRadius = minOf(origin.width(), origin.height()) / 2f
+        val radius = if (detail != null) fallbackRadius else
+            visibleAnchor?.surfaceCornerRadius(source.width(), source.height(), fallbackRadius) ?: fallbackRadius
         val destination = RectF((x-frame.left).toFloat(),(y-frame.top).toFloat(),
             (x-frame.left+width).toFloat(),(y-frame.top+height).toFloat())
         val rows = List(column.childCount, column::getChildAt)
-        popup=MotionPopup(c,scroller,frame,destination,origin,radius,visibleAnchor?.takeUnless { fileRow },rows)
+        popup=MotionPopup(c,scroller,frame,destination,origin,radius,visibleAnchor?.takeUnless { preserveRow },rows)
         active=popup;popup.setOnDismissListener{if(active===popup)active=null}
         try{popup.show(parent)}catch(_:WindowManager.BadTokenException){popup.dispose();if(active===popup)active=null}
     }

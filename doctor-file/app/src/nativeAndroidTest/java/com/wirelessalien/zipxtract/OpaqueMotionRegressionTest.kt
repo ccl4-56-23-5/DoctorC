@@ -3,6 +3,7 @@ package com.wirelessalien.zipxtract
 import android.content.Intent
 import android.graphics.RectF
 import android.os.ParcelFileDescriptor
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
@@ -186,6 +187,69 @@ class OpaqueMotionRegressionTest {
         }
         assertTrue(sampled.await(4, TimeUnit.SECONDS))
         error.get()?.let { throw it }
+    }
+
+    @Test fun popupReversesWithoutSlicingTheLabelOrShowingAnIsolatedCheck() {
+        scenario!!.onActivity { a ->
+            for (above in listOf(false, true)) {
+                val body = android.widget.ScrollView(a)
+                val column = LinearLayout(a).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(16, 16, 16, 16)
+                }
+                body.addView(column)
+                val rows = List(4) {
+                    LinearLayout(a).apply {
+                        setPadding(28, 24, 28, 24)
+                        addView(TextView(a).apply { text = "名称" }, LinearLayout.LayoutParams(0, -1, 1f))
+                        addView(TextView(a).apply { text = "✓" }, LinearLayout.LayoutParams(40, -1))
+                        column.addView(this, LinearLayout.LayoutParams(-1, 90))
+                    }
+                }
+                val dest = RectF(200f, 300f, 660f, 692f)
+                val y = if (above) 747f else 210f
+                val surface = MorphSurface(a, RectF(606f,y,636f,y+30f), dest, body, rows = rows)
+                fun exact(px: Int) = View.MeasureSpec.makeMeasureSpec(px, View.MeasureSpec.EXACTLY)
+                surface.measure(exact(720), exact(1000))
+                surface.layout(0, 0, 720, 1000)
+                val forward = Array(101) { i ->
+                    surface.updateShape(i / 100f)
+                    val rect = surface.currentBounds
+                    rows.map { row ->
+                        if (row.alpha > 0f) {
+                            assertTrue(rect.left <= dest.left + row.left + row.paddingLeft)
+                            assertTrue(rect.right >= dest.left + row.right - row.paddingRight)
+                            assertTrue(rect.top <= dest.top + row.top + row.paddingTop)
+                            assertTrue(rect.bottom >= dest.top + row.bottom - row.paddingBottom)
+                        }
+                        row.alpha
+                    }
+                }
+                var touches = 0
+                rows[1].setOnTouchListener { _, event ->
+                    if (event.actionMasked == MotionEvent.ACTION_DOWN) touches++
+                    true
+                }
+                fun tapAt(progress: Float) {
+                    surface.updateShape(progress)
+                    for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                        val event = MotionEvent.obtain(0L, 1L, action, 416f, 450f, 0)
+                        try { surface.dispatchTouchEvent(event) } finally { event.recycle() }
+                    }
+                }
+                tapAt(.75f)
+                assertEquals(0, touches)
+                tapAt(1f)
+                assertEquals(1, touches)
+                assertTrue(forward[70].all { it == 0f })
+                assertTrue(forward[100].all { it == 1f })
+                assertTrue(forward.any { state -> state.any { it > 0f && it < 1f } })
+                for (i in 99 downTo 0) {
+                    surface.updateShape(i / 100f)
+                    assertEquals(forward[i], rows.map { it.alpha })
+                }
+            }
+        }
     }
 
     @Test fun menuRowsRevealInOrderInsideTheirSingleMovingOutline() {

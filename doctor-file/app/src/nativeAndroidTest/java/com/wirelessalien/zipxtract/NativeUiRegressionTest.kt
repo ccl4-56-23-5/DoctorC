@@ -90,6 +90,59 @@ class NativeUiRegressionTest {
         scenario!!.onActivity{it.recycler.scrollToPosition(0)};ins.waitForIdleSync();android.os.SystemClock.sleep(200)
         scenario!!.onActivity{assertEquals(View.INVISIBLE,it.findViewById<View>(R.id.native_top_fade).visibility)}
     }
+    @Test fun sharedArchiveUsesPublicDestinationAndReleasesOnlyItsOwnCopies() {
+        val prefs = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
+        val key = com.wirelessalien.zipxtract.constant.BroadcastConstants.PREFERENCE_ARCHIVE_DIR_PATH
+        val previous = prefs.getString(key, null)
+        val file = File(root, "旅行.照片.jpg").apply { writeText("original") }
+        val second = File(root, "第二张.jpg").apply { writeText("keep") }
+        val handoff = FileHandoff(context)
+        val dialog = androidx.test.espresso.matcher.RootMatchers.isDialog()
+        val originals = listOf(file, second)
+        val targets = originals.map { handoff.outgoing(it, false).uri }
+        val one = SharedFiles(Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, targets[0]))
+        val two = SharedFiles(Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(
+            Intent.EXTRA_STREAM, ArrayList(targets)))
+        val single = one.prepare(context, listOf(root)) {}
+        val multiple = two.prepare(context, listOf(root)) {}
+        try {
+            prefs.edit().putString(key, context.cacheDir.path).commit()
+            context.getSharedPreferences("native_creation_options", 0).edit().putBoolean("delete_verified", true).commit()
+            launch()
+            scenario!!.onActivity { it.createSharedArchive(multiple.map { f -> f.path }, two) { fail() } }
+            settle()
+            onView(withId(R.id.archive_name)).inRoot(dialog).check(matches(withText("文件归档")))
+            onView(withId(R.id.archive_path)).inRoot(dialog).check(matches(withText("内部存储/Download")))
+            onView(withContentDescription("返回")).inRoot(dialog).perform(click())
+            settle()
+            assertTrue(multiple.none { it.exists() })
+            assertTrue(single.single().exists())
+            prefs.edit().putString(key, root.path).commit()
+            scenario!!.onActivity { it.createSharedArchive(single.map { f -> f.path }, one) { fail() } }
+            settle()
+            onView(withId(R.id.archive_name)).inRoot(dialog).check(matches(withText("旅行.照片")))
+            onView(withId(R.id.archive_path)).inRoot(dialog).check(matches(withText(org.hamcrest.Matchers.containsString(root.name))))
+            onView(withId(R.id.archive_delete)).inRoot(dialog).check(matches(org.hamcrest.Matchers.not(isEnabled())))
+            onView(withId(R.id.archive_format_zip)).inRoot(dialog).perform(click())
+            onView(withId(R.id.archive_start)).inRoot(dialog).perform(click())
+            val output = File(root, "旅行.照片.zip")
+            val end = android.os.SystemClock.elapsedRealtime() + 15000
+            while (android.os.SystemClock.elapsedRealtime() < end &&
+                (!output.exists() || single.single().exists() || ActiveOperation.busy())) settle()
+            assertFalse(single.single().exists())
+            assertEquals("original", file.readText())
+            assertEquals("keep", second.readText())
+            assertTrue(CreationOptions.load(context).delete)
+            java.util.zip.ZipFile(output).use { zip ->
+                assertEquals("original", zip.getInputStream(zip.getEntry(file.name)).bufferedReader().use { it.readText() })
+            }
+        } finally {
+            prefs.edit().putString(key, previous).commit()
+            if (!ActiveOperation.busy()) one.discardCopies()
+            two.discardCopies()
+        }
+    }
+
     @Test fun creationRemembersOptionsAndStillUsesTheCurrentSource(){
         val a=File(root,"第一份.txt").apply{writeText("one")}
         val other=File(root,"另一个目录").apply{mkdirs()};val b=File(other,"第二份.txt").apply{writeText("two")}
@@ -181,6 +234,56 @@ class NativeUiRegressionTest {
             assertTrue("menu remains a compact popover",r.width()<screen.widthPixels*.9)
         }
     }
+    @Test fun settingsPopupKeepsRowsVisibleAndRestoresSource() {
+        launchHome()
+        onView(withContentDescription("设置")).perform(click())
+        settle()
+        fun open(title: String): View {
+            lateinit var source: View
+            val label = onView(withText(title))
+            label.check { v, error ->
+                if (error != null) throw error
+                source = generateSequence(v) { it.parent as? View }
+                    .first { it.getTag(R.id.native_menu_origin) is View }
+            }
+            label.perform(click())
+            settle()
+            onView(withId(R.id.native_popup_panel))
+                .inRoot(androidx.test.espresso.matcher.RootMatchers.isPlatformPopup())
+                .check { v, error ->
+                    if (error != null) throw error
+                    val surface = generateSequence(v) { it.parent as? View }
+                        .filterIsInstance<MorphSurface>().first()
+                    val arrow = source.getTag(R.id.native_menu_origin) as View
+                    assertTrue(source.isShown)
+                    assertEquals(1f, source.alpha, 0f)
+                    assertEquals(1f, arrow.alpha, 0f)
+                    assertEquals(arrow.width.toFloat(), surface.originBounds.width(), 1f)
+                    val row = IntArray(2).also { source.getLocationOnScreen(it) }
+                    val overlay = IntArray(2).also { surface.getLocationOnScreen(it) }
+                    val top = row[1] - overlay[1]
+                    val target = surface.targetBounds
+                    assertTrue("menu clears the invoking row",
+                        target.bottom <= top + 1 || target.top >= top + source.height - 1)
+                }
+            return source
+        }
+        for (title in listOf("排序方式", "书签路径")) {
+            val source = open(title)
+            androidx.test.espresso.Espresso.pressBack()
+            settle()
+            scenario!!.onActivity {
+                assertEquals(1f, source.alpha, 0f)
+                assertTrue(source.isShown)
+            }
+        }
+        open("排序方式")
+        onView(withText("日期")).perform(click())
+        settle()
+        onView(withText("日期 · 降序")).check(matches(isDisplayed()))
+        assertEquals("date", context.getSharedPreferences("native_ui", 0).getString("sort", null))
+    }
+
     @Test fun overflowMenuSupportsNestedSortingAndBackDismissal(){
         repeat(4){File(root,"文档_$it.txt").writeText("fixture")};launch()
         onView(org.hamcrest.Matchers.allOf(withContentDescription("更多选项"),isDisplayed())).perform(click())
@@ -246,7 +349,10 @@ class NativeUiRegressionTest {
         scenario!!.onActivity{a->
             val manager=a.recycler.layoutManager as androidx.recyclerview.widget.LinearLayoutManager
             val row=a.recycler.findViewHolderForAdapterPosition(manager.findLastVisibleItemPosition())!!.itemView
-            row.findViewById<View>(R.id.file_trailing).performClick()
+            val button = row.findViewById<View>(R.id.file_trailing)
+            button.performClick()
+            assertEquals(1f, button.alpha)
+            assertEquals(1f, row.alpha)
         }
         popupBounds();onView(withText("重命名")).perform(click());settle()
         onView(withText("取消")).inRoot(androidx.test.espresso.matcher.RootMatchers.isDialog()).perform(click());settle()

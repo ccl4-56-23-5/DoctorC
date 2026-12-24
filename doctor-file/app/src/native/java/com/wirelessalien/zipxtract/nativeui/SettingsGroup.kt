@@ -8,6 +8,7 @@ import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
 import androidx.core.view.ViewCompat
+import com.wirelessalien.zipxtract.R
 
 internal data class SettingRow(
     val title: String,
@@ -15,6 +16,7 @@ internal data class SettingRow(
     val detail: String = "",
     val checked: Boolean? = null,
     val path: Boolean = false,
+    val rowId: Int = View.NO_ID,
     val onClick: (View) -> Unit
 )
 
@@ -44,6 +46,7 @@ internal class SettingsGroup(context: Context, heading: String, entries: List<Se
     private fun dp(value: Int) = context.dp(value)
 
     private fun setting(entry: SettingRow) = LinearLayout(context).apply {
+        id = entry.rowId
         gravity = Gravity.CENTER_VERTICAL
         minimumHeight = dp(62)
         setPadding(dp(18), dp(7), dp(14), dp(7))
@@ -74,11 +77,13 @@ internal class SettingsGroup(context: Context, heading: String, entries: List<Se
             addView(toggle, LayoutParams(dp(60), dp(48)))
             setOnClickListener { toggle.performClick() }
         } else {
-            addView(ImageView(context).apply {
+            val chevron = ImageView(context).apply {
                 setImageDrawable(Art.drawable(context, "chevron"))
                 imageAlpha = 145
                 importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-            }, LayoutParams(dp(16), dp(16)))
+            }
+            addView(chevron, LayoutParams(dp(16), dp(16)))
+            setTag(R.id.native_menu_origin, chevron)
             isFocusable = true
             setOnClickListener(entry.onClick)
         }

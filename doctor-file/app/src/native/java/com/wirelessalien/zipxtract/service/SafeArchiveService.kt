@@ -12,6 +12,7 @@ import com.wirelessalien.zipxtract.activity.MainActivity
 import com.wirelessalien.zipxtract.constant.BroadcastConstants
 import com.wirelessalien.zipxtract.constant.ServiceConstants as C
 import com.wirelessalien.zipxtract.helper.*
+import com.wirelessalien.zipxtract.nativeui.SharedFiles
 import kotlinx.coroutines.*
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -46,7 +47,10 @@ class SafeArchiveService : Service() {
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (running) {
-            intent?.getStringExtra(C.EXTRA_JOB_ID)?.let { FileOperationsDao(this).deleteFilesForJob(it) }
+            intent?.getStringExtra(C.EXTRA_JOB_ID)?.let {
+                SharedFiles.finishArchive(it)
+                FileOperationsDao(this).deleteFilesForJob(it)
+            }
             return START_NOT_STICKY
         }
         if (Build.VERSION.SDK_INT >= 34) startForeground(ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
@@ -99,7 +103,8 @@ class SafeArchiveService : Service() {
                         ?: File(paths.first()).parent ?: throw java.io.IOException("没有输出目录")
                     val options = SafeArchiveEngine.Options(format,
                         intent.getStringExtra(C.EXTRA_ARCHIVE_NAME) ?: "Archive", File(output), password,
-                        intent.getLongExtra(C.EXTRA_SPLIT_SIZE, 0), intent.getBooleanExtra(EXTRA_DELETE, false))
+                        intent.getLongExtra(C.EXTRA_SPLIT_SIZE, 0), intent.getBooleanExtra(EXTRA_DELETE, false),
+                        sharedFiles = SharedFiles.isSharedArchive(jobId))
                     val created = SafeArchiveEngine({ cancelled.get() }, updateProgress, updatePhase).create(paths, options)
                     result = created.archive
                     message = when {
@@ -117,6 +122,7 @@ class SafeArchiveService : Service() {
                 message = if (cancelled.get() || e is java.util.concurrent.CancellationException)
                     getString(R.string.archive_cancelled_retained) else "${e.message ?: getString(R.string.general_error_msg)}\n${getString(R.string.archive_failure_retained)}"
             } finally {
+                SharedFiles.finishArchive(jobId)
                 runCatching { dao.deleteFilesForJob(jobId) }.onFailure {
                     android.util.Log.e("SafeArchiveService", "Task record cleanup failed", it)
                 }

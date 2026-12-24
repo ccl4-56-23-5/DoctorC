@@ -24,7 +24,7 @@ class SafeArchiveEngine(private val cancelled: () -> Boolean = { false },
                         private val phase: (String) -> Unit = {}) {
     data class Options(val format: String, val name: String, val outputDir: File,
         val password: String? = null,
-        val splitSize: Long = 0, val deleteSources: Boolean = false)
+        val splitSize: Long = 0, val deleteSources: Boolean = false, val sharedFiles: Boolean = false)
     data class Result(val archive: File, val retainedSources: List<String>, val deleteRequested: Boolean)
     private fun check() = ArchiveSafety.checkCancelled(cancelled)
 
@@ -43,7 +43,9 @@ class SafeArchiveEngine(private val cancelled: () -> Boolean = { false },
         require(stem.isNotBlank() && stem != "." && stem != "..") { "请输入压缩包名称，不能只填写扩展名" }
         val outputDir = AndroidFolderAccess.file(options.outputDir).canonicalFile
         phase("正在检查源文件…")
-        val plan = ArchiveSafety.capture(paths, ::check)
+        require(!options.sharedFiles || !options.deleteSources) { "分享压缩不能删除原件" }
+        val plan = if (options.sharedFiles) ArchiveSafety.captureShared(paths, ::check)
+            else ArchiveSafety.capture(paths, ::check)
         plan.assertOutputOutsideSources(outputDir)
         if (!outputDir.isDirectory && !outputDir.mkdirs()) throw IOException("无法创建输出目录")
         val originalStem = stem

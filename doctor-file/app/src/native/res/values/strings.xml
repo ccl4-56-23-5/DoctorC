@@ -19,6 +19,8 @@
 <resources>
     <!-- App name -->
     <string name="app_name" translatable="false">FileDoctorC</string>
+    <string name="share_compress" translatable="false">FileDoctorC压缩</string>
+    <string name="share_transfer" translatable="false">FileDoctorC传输</string>
 
     <!-- General strings -->
     <string name="folder">Folder</string>

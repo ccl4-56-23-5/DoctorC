@@ -3,6 +3,8 @@
     <item name="native_modal_host" type="id"/><item name="native_modal_dim" type="id"/>
     <item name="native_dock_host" type="id"/><item name="file_info_panel" type="id"/><item name="file_info_name" type="id"/><item name="file_info_location" type="id"/><item name="file_info_close" type="id"/><item name="media_duration" type="id"/>
     <item name="native_dock_selector" type="id"/><item name="native_page_motion" type="id"/>
+    <item name="native_settings_bookmarks" type="id"/>
+    <item name="native_menu_origin" type="id"/>
     <item name="native_menu_anchor" type="id"/><item name="native_popup_panel" type="id"/>
     <item name="native_breadcrumbs" type="id"/>
     <item name="native_list" type="id"/><item name="native_header" type="id"/><item name="native_top_fade" type="id"/>

@@ -858,17 +858,28 @@ abstract class FileActionActivity : Activity() {
 
     protected fun editArchiveDefaults(saved: () -> Unit) = archiveForm(emptyList(), saved)
 
-    private fun archiveForm(paths:List<String>, onSaved: (() -> Unit)? = null) {
+    internal fun createSharedArchive(paths: List<String>, batch: SharedFiles, unavailable: () -> Unit) {
+        if (ActiveOperation.busy()) { notice("请等待当前任务完成"); return }
+        archiveForm(paths, shared = batch, unavailable = unavailable)
+    }
+
+    private fun archiveForm(paths:List<String>, onSaved: (() -> Unit)? = null,
+                            shared: SharedFiles? = null, unavailable: (() -> Unit)? = null) {
         val defaults = onSaved != null
-        val importedSources=paths.any{it.startsWith(File(cacheDir,"imports").path+"/")}
+        val importedSources = shared != null || paths.any { it.startsWith(File(cacheDir, "imports").path + "/") }
+        var submitted = false
         val saved=CreationOptions.load(this)
         var format=saved.format
         var tarFormat=saved.format.takeUnless { it in listOf("7Z", "ZIP") } ?: "TAR_ONLY"
-        var output=if(importedSources || defaults) Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-            else CreationOptions.sourceDirectory(paths)
+        var output = when {
+            shared != null -> SharedFiles.archiveFolder(this, storageRoots())
+            importedSources || defaults -> Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            else -> CreationOptions.sourceDirectory(paths)
+        }
         val dialog=fullDialog(if(defaults) "压缩默认选项" else "创建压缩包")
         val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(22),dp(2),dp(22),dp(20))}
-        val defaultName = output.name.takeIf(FileManagerKernel::validName) ?: "文件归档"
+        val defaultName = if (shared != null) SharedFiles.archiveName(paths)
+            else output.name.takeIf(FileManagerKernel::validName) ?: "文件归档"
         val name = edit("压缩包名称").apply {
             id = R.id.archive_name
             setText(defaultName)
@@ -938,12 +949,24 @@ abstract class FileActionActivity : Activity() {
                     .onSuccess { dialog.dialog.close { onSaved() } }
                     .onFailure { notice("无法保存压缩设置") }
             } else {
-                dialog.dialog.close{startArchive(paths,archiveName,output,options.copy(delete=delete.isChecked))}
+                if (shared != null) {
+                    if (output == Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                        && !output.exists()) runCatching { output.mkdirs() }
+                    if (SharedFiles.writable(output, storageRoots()) == null) {
+                        unavailable?.invoke()
+                        return@primary
+                    }
+                }
+                dialog.dialog.close {
+                    submitted = startArchive(paths, archiveName, output,
+                        options.copy(delete = !importedSources && delete.isChecked), shared)
+                }
             }
         }.apply{id=R.id.archive_start}
         startButton=start;deletionText()
         dialog.body.addView(start,LinearLayout.LayoutParams(-1,dp(54)).apply{setMargins(dp(22),dp(12),dp(22),dp(20))})
         if (!defaults) dialog.dialog.setOnDismissListener {
+            if (shared != null && !submitted) lan.release(shared::discardCopies)
             openDialogs.remove(dialog.dialog)
             runCatching { CreationOptions.save(this, saved, currentOptions()) }
                 .onFailure { notice("无法保存压缩设置") }
@@ -951,15 +974,31 @@ abstract class FileActionActivity : Activity() {
         sizeDialog(dialog);dialog.dialog.show()
     }
     protected fun formatLabel(format:String)=when(format){"7Z"->"7z";"ZIP"->"ZIP";"TAR_ONLY"->"TAR";"bzip2"->"TAR.BZ2";"zstd"->"TAR.ZST";else->"TAR.${format.uppercase()}"}
-    private fun startArchive(paths:List<String>,name:String,output:File,options:CreationOptions){
-        if(ActiveOperation.busy()){notice("请等待当前任务完成");return}
-        val job=FileOperationsDao(this).addFilesForJob(paths)
+    private fun startArchive(paths:List<String>,name:String,output:File,options:CreationOptions,
+                             shared: SharedFiles? = null): Boolean {
+        if(ActiveOperation.busy()){notice("请等待当前任务完成");return false}
+        val dao = FileOperationsDao(this)
+        val job = runCatching { dao.addFilesForJob(paths) }.getOrElse {
+            notice("无法保存压缩任务")
+            return false
+        }
+        shared?.handOffArchive(job)
         ActiveOperation.start("创建 ${if(options.format in listOf("7Z","ZIP"))options.format else formatLabel(options.format)} 压缩包",name)
-        ContextCompat.startForegroundService(this,Intent(this,SafeArchiveService::class.java).apply{
+        val request = Intent(this,SafeArchiveService::class.java).apply {
             putExtra(S.EXTRA_JOB_ID,job);putExtra(S.EXTRA_ARCHIVE_NAME,name);putExtra(S.EXTRA_DESTINATION_PATH,output.path)
             putExtra(SafeArchiveService.EXTRA_FORMAT,options.format);putExtra(SafeArchiveService.EXTRA_DELETE,options.delete)
             putExtra(S.EXTRA_PASSWORD,if(options.passwordEnabled&&options.format in listOf("7Z","ZIP"))options.password else null)
             putExtra(S.EXTRA_SPLIT_SIZE,if(options.format=="ZIP"&&options.split)options.splitMb*1024*1024 else 0)
-        });onFileOperationStarted()
+        }
+        try {
+            ContextCompat.startForegroundService(this, request)
+        } catch (_: Exception) {
+            SharedFiles.finishArchive(job)
+            runCatching { dao.deleteFilesForJob(job) }
+            EventBus.emit(AppEvent.ArchiveError("无法启动压缩任务"))
+            return false
+        }
+        onFileOperationStarted()
+        return true
     }
 }

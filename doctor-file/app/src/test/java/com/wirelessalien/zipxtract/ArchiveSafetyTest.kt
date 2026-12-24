@@ -11,6 +11,21 @@ import java.io.IOException
 class ArchiveSafetyTest {
     @get:Rule val temp = TemporaryFolder()
     private fun file(name: String, text: String = "abc"): File = File(temp.root, name).apply { parentFile.mkdirs(); writeText(text) }
+    @Test fun sharedFilesOmitTemporaryFoldersAndKeepBothCopiesOfTheSameName() {
+        val files = listOf(file("temp1/照片.jpg", "a"), file("temp2/照片 (1).jpg", "b"),
+            file("private/another/照片.jpg", "c"), file("temp3/照片.JPG", "d"))
+        val paths = files.map { it.path }
+        val plan = ArchiveSafety.captureShared(paths)
+        assertEquals(listOf("照片.jpg", "照片 (1).jpg", "照片 (2).jpg", "照片 (3).JPG"),
+            plan.entries.map { it.name })
+        assertEquals(files.map { it.canonicalFile }, plan.entries.map { it.file })
+        plan.assertUnchanged {}
+        assertTrue(ArchiveSafety.capture(paths).entries.all { '/' in it.name })
+        assertThrows(IOException::class.java) { ArchiveSafety.captureShared(listOf(temp.root.path)) }
+        files.last().writeText("edited")
+        assertThrows(IOException::class.java) { plan.assertUnchanged {} }
+    }
+
     @Test fun capturesNestedUnicodeAndEmptyDirectoriesWithoutDuplicates() {
         val a = file("目录/子目录/中文.txt")
         File(temp.root, "目录/空目录").mkdirs()

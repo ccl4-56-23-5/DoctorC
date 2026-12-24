@@ -1,10 +1,16 @@
 # FileDoctorC
 
-FileDoctorC是Android文件管理、压缩解压和设备互传工具。当前版本为**1.2.18+53**，维护和验收范围为Android 17及以上的ARM64设备。签名APK支持覆盖安装相同应用ID和签名的版本。
+FileDoctorC是Android文件管理、压缩解压和设备互传工具。当前版本为**1.2.19+54**，维护和验收范围为Android 17及以上的ARM64设备。签名APK支持覆盖安装相同应用ID和签名的版本。
+
+## 从其他应用分享
+
+选择一个或多个文件后，在系统分享面板中选「FileDoctorC压缩」打开压缩选项，或选「FileDoctorC传输」进入设备选择。部分系统把同一应用的多个入口放在同一图标下。原来的分享入口仍用于压缩。
+
+分享压缩时，单个文件沿用原名并去掉最后一个扩展名，多个文件默认命名为「文件归档」。默认保存到已有的可写压缩目录，未设置或目录不可用时选中Download。压缩包内直接列出所选文件，同名文件自动编号。分享原件始终保留。
 
 ## 设置
 
-- 在底栏点「设置」可管理文件显示与排序、书签、压缩默认选项、批量重命名方案和权限。文件页的快捷操作仍可用。
+- 在底栏点「设置」可管理文件显示与排序、书签、压缩默认选项、批量重命名方案和权限。文件页的快捷操作仍可用。排序、书签和重命名方案菜单从行尾箭头展开，原条目保持可见。
 - 在「设置 → 文件互传 → 电脑来件默认目录」中选择手机上的默认保存目录。USB和无线共用。升级后优先沿用之前有效的接收目录，首次使用默认选中系统下载目录。
 - 接收时逐批确认，临时换目录只影响本次。原目录不可用时会提示核对本次保存位置。来自手机、平板的接收目录单独记忆。
 
@@ -56,7 +62,7 @@ Android 11及更高版本先安装并启动[Shizuku](https://shizuku.rikka.app/g
 
 ## 安装、构建与许可
 
-签名ARM64 APK和SHA-256见[1.2.18+53的GitHub发布页](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/filedoctorc-v1.2.18%2B53)。源码使用Android SDK Platform 37、Build Tools 37.0.0、NDK 28.2.13676358、CMake 3.22.1、JDK 21和Gradle Wrapper。构建、签名与验证入口见维护文档。
+签名ARM64 APK和SHA-256见[1.2.19+54的GitHub发布页](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/filedoctorc-v1.2.19%2B54)。源码使用Android SDK Platform 37、Build Tools 37.0.0、NDK 28.2.13676358、CMake 3.22.1、JDK 21和Gradle Wrapper。构建、签名与验证入口见维护文档。
 
 FileDoctorC 是 ZipXtract 的非官方衍生项目，保留 GPL-3.0-or-later 和第三方声明。感谢 ZipXtract、Liquid-Glass-Android、Haze、7-Zip 及各第三方项目的贡献者。压缩组件的对应源码随仓库提供。
 
