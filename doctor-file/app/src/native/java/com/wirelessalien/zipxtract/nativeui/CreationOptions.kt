@@ -21,6 +21,10 @@ data class CreationOptions(val format:String="7Z",val passwordEnabled:Boolean=fa
         private const val IV_SIZE = 12
         private val formats = setOf("7Z", "ZIP", "TAR_ONLY", "gz", "xz", "bzip2", "lzma", "zstd")
 
+        fun defaultFormat(context: Context): String =
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString("format", "7Z")?.takeIf { it in formats } ?: "7Z"
+
         fun load(context: Context): CreationOptions {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val password = runCatching {
@@ -31,7 +35,7 @@ data class CreationOptions(val format:String="7Z",val passwordEnabled:Boolean=fa
                 try { plain.toString(Charsets.UTF_8) } finally { plain.fill(0) }
             }.getOrDefault("")
             return CreationOptions(
-                format = prefs.getString("format", "7Z")?.takeIf { it in formats } ?: "7Z",
+                format = defaultFormat(context),
                 passwordEnabled = prefs.getBoolean("use_password", false),
                 password = password,
                 split = prefs.getBoolean("split", false),

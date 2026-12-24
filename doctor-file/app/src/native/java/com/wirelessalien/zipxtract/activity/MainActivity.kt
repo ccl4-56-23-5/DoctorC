@@ -40,9 +40,10 @@ import java.text.SimpleDateFormat
 import java.util.*
 
 class MainActivity:FileActionActivity(){
-    enum class Page{ARCHIVES,HUB,DIRECTORY,RECENT,CATEGORY,FAVORITES,ARCHIVE}
-    data class Item(val title:String,val subtitle:String="",val icon:String="file",val file:File?=null,
-        val action:(()->Unit)?=null,val kind:String="row",val entry:String?=null,val directory:Boolean=false,val groupKey:String="",val count:Int=0,val duration:Long=0)
+    enum class Page{ARCHIVES,HUB,DIRECTORY,RECENT,CATEGORY,FAVORITES,ARCHIVE,SETTINGS}
+    internal data class Item(val title:String,val subtitle:String="",val icon:String="file",val file:File?=null,
+        val action:(()->Unit)?=null,val kind:String="row",val entry:String?=null,val directory:Boolean=false,val groupKey:String="",val count:Int=0,val duration:Long=0,
+        val settings:List<SettingRow> = emptyList())
     data class Entry(val name:String,val directory:Boolean,val size:Long)
     private var loading:Job?=null
     private var migrationImport: Job? = null
@@ -180,6 +181,7 @@ class MainActivity:FileActionActivity(){
     }
     private data class Screen(val page:Page,val directory:String,val category:String="",val query:String="",val scroll:Parcelable?=null)
     private var fileScreen:Screen?=null
+    private var settingsReturnTab=0
     private var archiveReturn:Screen?=null
     private var categoryReturn:Screen?=null
     private var directoryOrigin:Screen?=null
@@ -204,6 +206,7 @@ class MainActivity:FileActionActivity(){
     private fun openCategory(name:String){categoryReturn=screen();category=name;page=Page.CATEGORY;query="";loadPage()}
     private fun tabIndex()=when(page){
         Page.ARCHIVES->0
+        Page.SETTINGS->2
         Page.CATEGORY->if(categoryReturn?.page==Page.ARCHIVES)0 else 1
         Page.ARCHIVE->if(archiveReturn?.page==Page.ARCHIVES||archiveReturn?.page==Page.CATEGORY&&categoryReturn?.page==Page.ARCHIVES)0 else 1
         else->1
@@ -221,13 +224,17 @@ class MainActivity:FileActionActivity(){
         archiveEditable=false;selectedEntries.clear()
     }
     private fun switchTab(index:Int){
-        if(index==tabIndex()&&(page==Page.ARCHIVES||page in listOf(Page.HUB,Page.DIRECTORY))){settleDock(index.toFloat());return}
+        val from=tabIndex()
+        if(index==from&&page in listOf(Page.ARCHIVES,Page.HUB,Page.DIRECTORY,Page.SETTINGS)){settleDock(index.toFloat());return}
         val browser=fileBrowserScreen()
         if(browser!=null)fileScreen=browser
         clearArchivePreview();selected.clear();sourcePicker=false
-        navigate(if (index == 1) 1 else -1) {
-            if(index==0){page=Page.ARCHIVES;query="";loadPage()}
-            else restore(fileScreen?.takeIf{it.isFileBrowser()}?:Screen(Page.HUB,directory.path))
+        navigate(if(index>from) 1 else -1) {
+            when(index){
+                0->{page=Page.ARCHIVES;query="";loadPage()}
+                1->restore(fileScreen?.takeIf{it.isFileBrowser()}?:Screen(Page.HUB,directory.path))
+                2->{settingsReturnTab=from;page=Page.SETTINGS;query="";loadPage()}
+            }
         }
     }
     private fun preparePageMotion() {
@@ -256,6 +263,13 @@ class MainActivity:FileActionActivity(){
             categoryReturn=Screen(runCatching{Page.valueOf(state.getString("category_return")?:"HUB")}.getOrDefault(Page.HUB),directory.path)
             directoryOrigin=Screen(runCatching{Page.valueOf(state.getString("directory_origin")?:"HUB")}.getOrDefault(Page.HUB),directory.path)
             restoredScroll=state.getParcelable("viewport");query=state.getString("query")?:"";collapsedGroups.addAll(state.getStringArrayList("collapsed_groups")?:emptyList())}
+        if (state != null && page == Page.SETTINGS) {
+            settingsReturnTab = state.getInt("settings_return_tab").coerceIn(0, 1)
+            state.getString("settings_file_directory")?.let {
+                fileScreen = Screen(Page.DIRECTORY, it, scroll = state.getParcelable("settings_file_scroll"))
+            }
+        }
+        dockPosition = tabIndex().toFloat()
         state?.getBundle("folder_viewports")?.let { saved ->
             for (route in saved.keySet()) saved.getBundle(route)?.let { anchor ->
                 folderViewports[route] = ViewportAnchor(anchor.getStringArrayList("keys").orEmpty(),
@@ -275,10 +289,11 @@ class MainActivity:FileActionActivity(){
                     if (writableDirectory?.let(AndroidFolderAccess::isProtected) == true) writableDirectory = null
                 }
                 if (hostResumed && (page == Page.DIRECTORY && AndroidFolderAccess.isProtected(directory) ||
-                        page in listOf(Page.CATEGORY, Page.RECENT, Page.FAVORITES))) loadPage()
+                        page in listOf(Page.CATEGORY, Page.RECENT, Page.FAVORITES, Page.SETTINGS))) loadPage()
             }
         }
-        if (state == null || intent.action != BookMigration.SEND_ACTION) handleIntent(intent)
+        // Replaying an old folder or sharing intent would displace the restored settings tab.
+        if (state == null || (page != Page.SETTINGS && intent.action != BookMigration.SEND_ACTION)) handleIntent(intent)
     }
     override fun onNewIntent(value:Intent){super.onNewIntent(value);intent=value;handleIntent(value)}
     override fun onPause(){hostResumed=false;transferStation.suspendDrag();renameIconView?.setHostResumed(false);if(::dragSelection.isInitialized)dragSelection.cancelGesture();pausedAnchor=captureViewport();dock.cancelGesture();dockDragging=false;dockHolding=false;dockAnimator?.cancel();dockModeMotion.finish();dockStrength=0f;renderDock();pageMotion.clear();super.onPause()}
@@ -286,6 +301,13 @@ class MainActivity:FileActionActivity(){
     override fun onSaveInstanceState(out:Bundle){
         val restorable=if(page==Page.ARCHIVE)archiveReturn?.takeIf{it.page!=Page.ARCHIVE}?:Screen(Page.ARCHIVES,directory.path) else screen()
         out.putString("page",restorable.page.name);out.putString("directory",restorable.directory);out.putString("category",restorable.category)
+        if (restorable.page == Page.SETTINGS) {
+            out.putInt("settings_return_tab", settingsReturnTab)
+            fileScreen?.takeIf { it.page == Page.DIRECTORY }?.let {
+                out.putString("settings_file_directory", it.directory)
+                out.putParcelable("settings_file_scroll", it.scroll)
+            }
+        }
         out.putStringArrayList("selection",ArrayList(selected));out.putString("category_return",categoryReturn?.page?.name);out.putString("directory_origin",directoryOrigin?.page?.name)
         out.putParcelable("viewport",restorable.scroll);out.putString("query",restorable.query);out.putStringArrayList("collapsed_groups",ArrayList(collapsedGroups))
         out.putBundle("folder_viewports", Bundle().apply {
@@ -317,6 +339,7 @@ class MainActivity:FileActionActivity(){
                 else restore(directoryOrigin?:Screen(Page.HUB,directory.path))
             }
             page in listOf(Page.FAVORITES,Page.RECENT)->restore(Screen(Page.HUB,directory.path))
+            page==Page.SETTINGS->switchTab(settingsReturnTab)
             else->super.onBackPressed()
         }
     }
@@ -425,7 +448,7 @@ class MainActivity:FileActionActivity(){
         return super.dispatchTouchEvent(event)
     }
 
-    private fun title():String=when(page){Page.ARCHIVES->"压缩";Page.HUB->"浏览";Page.DIRECTORY->if(directory==Environment.getExternalStorageDirectory())"我的手机"else AndroidFolderAccess.displayFile(directory).name;Page.RECENT->"最近文件";Page.CATEGORY->category;Page.FAVORITES->"收藏";Page.ARCHIVE->archive?.name?:"压缩包"}
+    private fun title():String=when(page){Page.ARCHIVES->"压缩";Page.HUB->"浏览";Page.DIRECTORY->if(directory==Environment.getExternalStorageDirectory())"我的手机"else AndroidFolderAccess.displayFile(directory).name;Page.RECENT->"最近文件";Page.CATEGORY->category;Page.FAVORITES->"收藏";Page.ARCHIVE->archive?.name?:"压缩包";Page.SETTINGS->"设置"}
     private fun selectionCount()=if(page==Page.ARCHIVE)selectedEntries.size else selected.size
     private fun selectionTitle(): String {
         val count = selectionCount()
@@ -454,9 +477,9 @@ class MainActivity:FileActionActivity(){
                 if(leading)rightMargin=dp(8)else leftMargin=dp(6)
             })
         }
-        val back=page !in listOf(Page.ARCHIVES,Page.HUB)||selectionCount()>0
+        val back=page !in listOf(Page.ARCHIVES,Page.HUB,Page.SETTINGS)||selectionCount()>0
         if(back)add(if(selectionCount()>0)"close"else"back",if(selectionCount()>0)"取消选择"else"返回",leading=true){onBackPressed()}
-        add("more","更多选项",leading=true){showSettings()}
+        if (page != Page.SETTINGS) add("more","更多选项",leading=true){showMore()}
         compact=label(selectionTitle(),19f,colors.text,true).apply{
             id=R.id.native_compact_title;maxLines=1;ellipsize=TextUtils.TruncateAt.MIDDLE;alpha=compactProgress
             importantForAccessibility=if(compactProgress>0)View.IMPORTANT_FOR_ACCESSIBILITY_YES else View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -540,7 +563,7 @@ class MainActivity:FileActionActivity(){
     /** One owner for dock bounds. No layout transitions are allowed inside a BlurView. */
     private fun dockActionCount() = when {
         page == Page.ARCHIVE -> if (archiveEditable && selectionCount() == 0) 2 else 1
-        selectionCount() == 0 -> 2
+        selectionCount() == 0 -> DockGeometry.TAB_COUNT
         selectedArchives() -> 6
         else -> 5
     }
@@ -553,6 +576,7 @@ class MainActivity:FileActionActivity(){
         val metrics=DockGeometry.calculate(available,resources.displayMetrics.density,resources.configuration.fontScale,
             if(normal)DockGeometry.Mode.TABS else DockGeometry.Mode.ACTIONS,actions,root.paddingBottom)
         dockGeometry=metrics
+        if (normal) dock.tabWidth=metrics.selectorWidth
         fun place(view:View,box:DockGeometry.Box){
             val lp=view.layoutParams as FrameLayout.LayoutParams
             if(lp.width!=box.width||lp.height!=box.height||lp.leftMargin!=box.left||lp.topMargin!=box.top||lp.gravity!=(Gravity.TOP or Gravity.LEFT)){
@@ -583,7 +607,8 @@ class MainActivity:FileActionActivity(){
             if(lp.width!=metrics.selectorWidth||lp.height!=metrics.selectorHeight||lp.leftMargin!=metrics.selectorInset||lp.topMargin!=metrics.selectorInset){
                 lp.width=metrics.selectorWidth;lp.height=metrics.selectorHeight;lp.leftMargin=metrics.selectorInset;lp.topMargin=metrics.selectorInset;dockSelector.layoutParams=lp
             }
-            dockSelector.translationX=metrics.selectorTravel*dockPosition
+            dock.tabPosition=dockPosition
+            dockSelector.translationX=metrics.selectorWidth*dockPosition
             glass.applySelector(dockSelector,t)
             if (dockMode == "tabs") markDockTab()
         }
@@ -618,7 +643,7 @@ class MainActivity:FileActionActivity(){
             addUpdateListener {
                 val elapsed = it.animatedValue as Float
                 val travel = spring.getInterpolation(elapsed)
-                dockPosition = (from + (position - from) * travel).coerceIn(-.024f, 1.024f)
+                dockPosition = (from + (position - from) * travel).coerceIn(-.024f, DockGeometry.TAB_COUNT-1+.024f)
                 dockStrength = strength * (1f - UiMotion.ease.getInterpolation(elapsed))
                 renderDock()
             }
@@ -656,7 +681,7 @@ class MainActivity:FileActionActivity(){
     }
     private fun refreshViews(finalRows:Boolean=true){
         if(finalRows&&pendingAnchor==null&&restoredScroll==null&&!pageMotion.active)pendingAnchor=captureViewport()
-        val background=if(page in listOf(Page.ARCHIVES,Page.HUB))colors.surface else colors.page
+        val background=if(page in listOf(Page.ARCHIVES,Page.HUB,Page.SETTINGS))colors.surface else colors.page
         root.setBackgroundColor(background);target.setBackgroundColor(background)
         installListLayout();adapter.notifyDataSetChanged()
         rebuildToolbar()
@@ -708,6 +733,7 @@ class MainActivity:FileActionActivity(){
         else {
             addDock("archive","压缩"){switchTab(0)}
             addDock("folder","文件"){switchTab(1)}
+            addDock("settings","设置"){switchTab(2)}
             markDockTab()
         }
         dockGeometry?.let(dockModeMotion::play)
@@ -815,7 +841,7 @@ class MainActivity:FileActionActivity(){
             return
         }
         if (file != directory) rememberFolderViewport()
-        if(page!=Page.DIRECTORY)directoryOrigin=screen()
+        if (page != Page.DIRECTORY) directoryOrigin = if (page == Page.SETTINGS) Screen(Page.HUB, directory.path) else screen()
         directory=file;page=Page.DIRECTORY;query="";selected.clear();selectedEntries.clear();loadPage()
     }
 
@@ -922,6 +948,10 @@ class MainActivity:FileActionActivity(){
             // Snapshot the old identities before progressive results replace the data.
             if(restore&&pendingAnchor==null&&restoredScroll==null&&!pageMotion.active)pendingAnchor=captureViewport()
             listItems.clear();listItems.addAll(prefix);listItems.addAll(rows);refreshViews(restore)
+        }
+        if (page == Page.SETTINGS) {
+            publish(settingsRows())
+            return
         }
         if(!sameRoute||listItems.isEmpty()){listItems.clear();listItems.addAll(prefix);listItems+=Item("正在读取…",kind="empty");refreshViews(false)}
         if(!storageAllowed()){
@@ -1428,7 +1458,7 @@ class MainActivity:FileActionActivity(){
     private fun setBookmarked(path: String, bookmarked: Boolean) {
         directoryBookmarks.setSaved(path, bookmarked)
         notice(getString(if (bookmarked) R.string.bookmark_added else R.string.bookmark_removed))
-        if (page == Page.ARCHIVES) loadPage()
+        if (page == Page.ARCHIVES || page == Page.SETTINGS) loadPage()
     }
 
     private fun defaultBookmarkName(folder: File, visiblePath: String): String =
@@ -1451,7 +1481,94 @@ class MainActivity:FileActionActivity(){
         }
     }
 
-    private fun showSettings() {
+    private fun toggleHidden() {
+        prefs.edit().putBoolean("hidden", !prefs.getBoolean("hidden", false)).apply()
+        categoryCatalog.invalidate()
+        loadPage()
+    }
+
+    private fun settingsRows(): List<Item> {
+        fun group(name: String, vararg rows: SettingRow) = Item(name, kind = "settings", settings = rows.toList())
+        val allowed = storageAllowed()
+        val receiver = ComputerReceiveFolder(prefs)
+        val destination = if (allowed) receiver.resolve(storageRoots()) else null
+        val summary = when {
+            destination == null -> "请先开启存储访问权限"
+            destination.warning != null -> "目录不可用，请重新选择 · " + displayPath(destination.configured)
+            else -> displayPath(destination.folder)
+        }
+        val by = prefs.getString("sort", "name")
+        val order = when (by) { "size" -> "大小"; "date" -> "日期"; else -> "名称" } +
+            if (prefs.getBoolean("descending", false)) " · 降序" else " · 升序"
+        val notifications = getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+        val bookmarks = directoryBookmarks.list().size
+        return listOf(
+            group("文件互传",
+                SettingRow("电脑来件默认目录", "transfer", summary, path = true) {
+                    if (destination == null) askStorage()
+                    else folderPicker(destination.folder) { chosen ->
+                        if (!receiver.setDefault(chosen, storageRoots())) notice("目录不可写，请选择其他文件夹")
+                        loadPage()
+                    }
+                }),
+            group("文件浏览",
+                SettingRow("显示隐藏文件", "eye", checked = prefs.getBoolean("hidden", false)) { toggleHidden() },
+                SettingRow("排序方式", "sort", if (prefs.contains("sort")) order else "目录按名称，分类按日期") { it.menuAnchor(); showSort() },
+                SettingRow("书签路径", "favorite", if (bookmarks > 0) "已保存${bookmarks}个目录" else "暂无书签") { showBookmarks(it) }),
+            group("压缩与重命名",
+                SettingRow("压缩默认选项", "compress", formatLabel(CreationOptions.defaultFormat(this)) + " · 密码、分卷与源文件处理") {
+                    editArchiveDefaults { loadPage() }
+                },
+                SettingRow("批量重命名方案", "rename") { manageRenamePresets(it) }),
+            group("权限管理",
+                SettingRow("存储访问权限", "phone", if (allowed) "已允许" else "未开启") { askStorage() },
+                SettingRow("Android/data访问", "folder", if (AndroidFolderAccess.isAvailable()) "Shizuku已连接" else "通过Shizuku授权") {
+                    if (AndroidFolderAccess.isAvailable()) openDirectory(File(Environment.getExternalStorageDirectory(), "Android/data"))
+                    else AndroidFolderAccess.requestAccess(this)
+                },
+                SettingRow("通知", "notification", if (notifications) "已允许" else "未开启") {
+                    try {
+                        startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+                    } catch (_: ActivityNotFoundException) {
+                        notice("请在系统设置中管理通知权限")
+                    }
+                })
+        )
+    }
+
+    private fun manageRenamePresets(anchor: View) {
+        val store = RenamePresetStore(this)
+        val presets = runCatching { store.list() }.getOrElse { notice("无法读取重命名方案"); return }
+        if (presets.isEmpty()) {
+            messagePanel("暂无重命名方案", "多选文件后，进入批量重命名即可保存方案。", "好", false) {}
+            return
+        }
+        fun update(action: () -> Unit) {
+            scope.launch {
+                val result = withContext(Dispatchers.IO) { runCatching(action) }
+                result.onSuccess { notice("重命名方案已更新") }.onFailure { notice(it.message ?: "更新失败") }
+            }
+        }
+        anchor.menuAnchor()
+        menu("批量重命名方案", presets.map { it.name }) { index ->
+            val preset = presets[index]
+            anchor.menuAnchor()
+            menu(preset.name, listOf("修改名称", "删除方案")) { choice ->
+                if (choice == 0) {
+                    val name = edit("方案名称").apply { setText(preset.name); selectAll() }
+                    nativePrompt("修改方案名称", name, "保存") {
+                        val title = name.text.toString()
+                        update { store.rename(preset.id, title) }
+                    }
+                } else messagePanel("删除方案", "确定删除「${preset.name}」？", "删除", true) {
+                    update { store.delete(preset.id) }
+                }
+            }
+        }
+    }
+
+    private fun showMore() {
         val anchor = window.decorView.getTag(R.id.native_menu_anchor) as? View
         val folder = directory.takeIf { page == Page.DIRECTORY && storageAllowed() }
         val options = mutableListOf<Pair<String, () -> Unit>>()
@@ -1466,10 +1583,7 @@ class MainActivity:FileActionActivity(){
             }
         }
         options += "排序方式" to { anchor?.menuAnchor(); showSort() }
-        options += (if (prefs.getBoolean("hidden",false)) "隐藏隐藏文件" else "显示隐藏文件") to {
-            prefs.edit().putBoolean("hidden", !prefs.getBoolean("hidden",false)).apply()
-            loadPage()
-        }
+        options += (if (prefs.getBoolean("hidden",false)) "不显示隐藏文件" else "显示隐藏文件") to ::toggleHidden
         menu("选项", options.map { it.first }) { options[it].second() }
     }
 
@@ -1588,7 +1702,7 @@ class MainActivity:FileActionActivity(){
         override fun onBindViewHolder(holder:Holder,position:Int){bindItem(holder,position)}
         private fun bindItem(holder:Holder,position:Int){
             val item=listItems[position];holder.box.removeAllViews()
-            val view=when(item.kind){"header"->header();"section"->label(item.title,15f,colors.secondary).apply{setPadding(dp(23),dp(24),dp(23),dp(10))};"empty"->emptyView(item);"categories"->categories();"homeActions"->homeActions();"date"->CategoryViews.heading(this@MainActivity,item.title,item.count,item.groupKey in collapsedGroups,position>1){toggleDateGroup(item.groupKey)};"media"->CategoryViews.thumbnail(this@MainActivity,item.file!!,category=="视频",item.duration,selected.contains(item.file.path),selectionCount()>0,{fileClick(item.file, false)},{startDragSelection(item)});else->rowView(item)}
+            val view=when(item.kind){"header"->header();"settings"->SettingsGroup(this@MainActivity, item.title, item.settings);"section"->label(item.title,15f,colors.secondary).apply{setPadding(dp(23),dp(24),dp(23),dp(10))};"empty"->emptyView(item);"categories"->categories();"homeActions"->homeActions();"date"->CategoryViews.heading(this@MainActivity,item.title,item.count,item.groupKey in collapsedGroups,position>1){toggleDateGroup(item.groupKey)};"media"->CategoryViews.thumbnail(this@MainActivity,item.file!!,category=="视频",item.duration,selected.contains(item.file.path),selectionCount()>0,{fileClick(item.file, false)},{startDragSelection(item)});else->rowView(item)}
             val grouped=page in listOf(Page.ARCHIVES,Page.HUB)&&item.kind in listOf("row","bookmark")
             val params=FrameLayout.LayoutParams(-1,-2)
             if(grouped && wideArchives() && item.kind == "bookmark"){

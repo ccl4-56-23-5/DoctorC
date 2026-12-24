@@ -1,19 +1,16 @@
 package com.wirelessalien.zipxtract.nativeui
 
 import kotlin.math.ceil
-import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Pixel geometry derived from the supplied 1200px-wide file-manager reference:
- * 540x174 capsule, 174x174 search circle, 36px gap, 75px physical bottom clearance.
- *
- * This model has no View/blur/animation ownership. All figures use the actual safe
- * viewport width, so a 384dp phone does not get the oversized former 208x66dp dock.
+ * The original 540x174 capsule contained two 262px slots and 8px insets.
+ * Retain that slot size when space allows, plus the independent search circle.
  */
 object DockGeometry {
+    const val TAB_COUNT=3
     enum class Mode { TABS, ACTIONS }
     data class Box(val left:Int,val top:Int,val width:Int,val height:Int) {
         val right:Int get()=left+width
@@ -26,14 +23,13 @@ object DockGeometry {
         val selectorInset:Int,
         val selectorWidth:Int,
         val selectorHeight:Int,
-        val selectorTravel:Int,
         val iconSize:Int,
         val labelHeight:Int,
         val labelSp:Float,
         val iconLabelGap:Int,
         val bottomClearance:Int
     )
-    private const val CAPSULE_ASPECT=540f/174f
+    private const val TAB_ASPECT=262f/174f
     private const val LABEL_SP=13f
 
     /** bottomInset is the part already removed by the activity's safe-area padding. */
@@ -65,14 +61,16 @@ object DockGeometry {
         val capsule:Box
         val search:Box?
         val height:Int
+        fun inset(h:Int)=min((h*8f/174f).roundToInt().coerceAtLeast(1),max(0,(h-1)/2))
         if(mode==Mode.TABS){
             val nominalGap=(referenceWidth*.03f).roundToInt().coerceAtLeast(1)
-            val margin=min(dp(16f),width/16)
-            // Keep the circle and capsule aspect exact unless the viewport physically
-            // cannot accommodate their minimum touch dimensions.
-            val cap=floor((width-2*margin-nominalGap)/(CAPSULE_ASPECT+1f)).toInt().coerceAtLeast(1)
-            height=min(requestedHeight,cap)
-            val capsuleWidth=(height*CAPSULE_ASPECT).roundToInt().coerceAtLeast(1)
+            val maxHeight=width-nominalGap-minTouch*TAB_COUNT-2*inset(requestedHeight)
+            height=min(requestedHeight,max(minTouch,maxHeight)).coerceAtMost(width)
+            val room=width-height-nominalGap-2*inset(height)
+            val margin=min(dp(16f),((room-minTouch*TAB_COUNT)/2).coerceAtLeast(0))
+            // Equal whole-pixel slots make LinearLayout, selector and gestures agree exactly.
+            val tabWidth=min((height*TAB_ASPECT).roundToInt(),(room-2*margin)/TAB_COUNT).coerceAtLeast(1)
+            val capsuleWidth=tabWidth*TAB_COUNT+2*inset(height)
             val gap=min(nominalGap,(width-capsuleWidth-height).coerceAtLeast(0))
             val groupWidth=capsuleWidth+gap+height
             val left=((width-groupWidth)/2).coerceAtLeast(0)
@@ -88,9 +86,9 @@ object DockGeometry {
             capsule=Box((width-capsuleWidth)/2,0,capsuleWidth,height)
             search=null
         }
-        val inset=min((height*8f/174f).roundToInt().coerceAtLeast(1),max(0,(height-1)/2))
+        val inset=inset(height)
         val innerWidth=(capsule.width-2*inset).coerceAtLeast(1)
-        val selectorWidth=(innerWidth/2).coerceAtLeast(1)
+        val selectorWidth=(innerWidth/TAB_COUNT).coerceAtLeast(1)
         val icon=min(baseIcon,(height-labelHeight-labelGap-verticalPadding).coerceAtLeast(0))
         return Layout(
             hostHeight=height+bottomClearance,
@@ -99,7 +97,6 @@ object DockGeometry {
             selectorInset=inset,
             selectorWidth=selectorWidth,
             selectorHeight=(height-2*inset).coerceAtLeast(1),
-            selectorTravel=innerWidth-selectorWidth,
             iconSize=icon,
             labelHeight=labelHeight,
             labelSp=LABEL_SP,

@@ -5,12 +5,15 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** Taps remain child accessibility actions; a held/dragged/multi-touch sequence never becomes a tap. */
 class GestureDock(context:Context):LiquidGlassView(context){
     var dragEnabled=true
         set(value){if(field!=value){field=value;if(!value)cancelGesture()}}
     var selectedIndex=0
+    var tabWidth=1
+    var tabPosition=0f
     var onDrag:(Float)->Unit={}
     var onPressChanged:(Boolean)->Unit={}
     var onRelease:(Int,Boolean)->Unit={_,_->}
@@ -42,7 +45,7 @@ class GestureDock(context:Context):LiquidGlassView(context){
                 tracking=dragEnabled&&event.pointerCount==1
                 blocked=false;childCancelled=false
                 startX=event.x;startY=event.y;lastX=event.x;lastY=event.y
-                startPosition=selectedIndex.toFloat();position=startPosition
+                startPosition=tabPosition;position=startPosition
                 if(tracking)postDelayed(longPress,ViewConfiguration.getLongPressTimeout().toLong())
             }
             MotionEvent.ACTION_POINTER_DOWN,MotionEvent.ACTION_POINTER_UP->{
@@ -58,6 +61,7 @@ class GestureDock(context:Context):LiquidGlassView(context){
                     val dx=event.x-startX;val dy=event.y-startY
                     if(!dragging&&abs(dx)>slop&&abs(dx)>abs(dy)*1.3f){
                         removeCallbacks(longPress);dragging=true;cancelChildTouch()
+                        startPosition=tabPosition
                         parent?.requestDisallowInterceptTouchEvent(true)
                         if(!holding)onPressChanged(true)
                     }else if(!dragging&&(abs(dx)>slop||abs(dy)>slop)){
@@ -71,7 +75,8 @@ class GestureDock(context:Context):LiquidGlassView(context){
             MotionEvent.ACTION_UP->{
                 removeCallbacks(longPress)
                 if(blocked||holding||dragging){
-                    val choose=if(dragging&&!blocked){if(position>=.5f)1 else 0}else selectedIndex
+                    if(dragging&&!blocked)updatePosition(event.x)
+                    val choose=if(dragging&&!blocked)position.roundToInt() else selectedIndex
                     val cancelled=!dragging||blocked
                     resetTracking();blocked=false
                     onPressChanged(false);onRelease(choose,cancelled)
@@ -110,7 +115,7 @@ class GestureDock(context:Context):LiquidGlassView(context){
         try{super.dispatchTouchEvent(cancel)}finally{cancel.recycle()}
     }
     private fun updatePosition(x:Float){
-        position=(startPosition+(x-startX)/(width/2f).coerceAtLeast(1f)).coerceIn(0f,1f)
+        position=(startPosition+(x-startX)/tabWidth.coerceAtLeast(1)).coerceIn(0f,(DockGeometry.TAB_COUNT-1).toFloat())
         onDrag(position)
     }
     override fun onDetachedFromWindow(){cancelGesture();super.onDetachedFromWindow()}

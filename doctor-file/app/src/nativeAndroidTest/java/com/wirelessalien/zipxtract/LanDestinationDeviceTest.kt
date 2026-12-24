@@ -11,6 +11,8 @@ import com.wirelessalien.zipxtract.lan.LanFile
 import com.wirelessalien.zipxtract.lan.LanLink
 import com.wirelessalien.zipxtract.lan.LanReceiver
 import com.wirelessalien.zipxtract.lan.LanSender
+import com.wirelessalien.zipxtract.lan.LanShape
+import com.wirelessalien.zipxtract.nativeui.ComputerReceiveFolder
 import com.wirelessalien.zipxtract.lan.LanTls
 import com.wirelessalien.zipxtract.lan.lanSubnets
 import com.wirelessalien.zipxtract.lan.LanTreeDestination
@@ -59,6 +61,43 @@ class LanDestinationDeviceTest {
         assertEquals(setOf(existing.name, target.name), folder.list()!!.toSet())
         assertArrayEquals(bytes, target.readBytes())
         assertEquals("existing", existing.readText())
+    }
+
+    @Test fun desktopAndPhoneOverHttpsResolveDifferentDestinations() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val local = lanSubnets(context).firstOrNull()
+        assumeNotNull(local)
+        val route = checkNotNull(local).copy(network = null)
+        val identity = LanTls.receiver()
+        val computer = File(folder, "computer").apply { check(mkdir()) }
+        val phone = File(folder, "mobile").apply { check(mkdir()) }
+        val roots = listOf(folder)
+        val storeName = "receive_test_" + System.nanoTime()
+        try {
+            val prefs = context.getSharedPreferences(storeName, 0)
+            val paths = ComputerReceiveFolder(prefs, phone)
+            assertTrue(paths.setDefault(computer, roots))
+            paths.rememberAccepted(LanShape.PHONE, phone)
+            val pending = java.util.concurrent.LinkedBlockingQueue<LanReceiver.Offer>()
+            LanReceiver(route, identity, { pending.add(it) }, { _, _ -> }, { _, _ -> }).use { receiver ->
+                receiver.start(20000)
+                for ((shape, target) in listOf(LanShape.PC to computer, LanShape.PHONE to phone)) {
+                    val source = File(folder, shape.name + ".bin").apply { writeBytes(bytes) }
+                    val job = java.util.concurrent.CompletableFuture.supplyAsync {
+                        LanSender(receiver.endpoint, identity.fingerprint, route, true, shape)
+                            .send(listOf(source), "QA") {}
+                    }
+                    val offer = checkNotNull(pending.poll(20, java.util.concurrent.TimeUnit.SECONDS))
+                    assertEquals(shape, offer.shape)
+                    val selected = paths.resolve(roots, offer.shape)
+                    assertEquals(target, selected.folder)
+                    assertTrue(target.listFiles().orEmpty().isEmpty())
+                    assertTrue(offer.decision.complete(selected.folder))
+                    assertEquals(null, job.get(30, java.util.concurrent.TimeUnit.SECONDS).error)
+                    assertArrayEquals(bytes, File(target, source.name).readBytes())
+                }
+            }
+        } finally { context.deleteSharedPreferences(storeName) }
     }
 
     @Test fun boundWiredSocketStreamsAndVerifiesPayloadOnLocalInterface() {

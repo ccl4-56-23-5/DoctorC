@@ -7,8 +7,9 @@ import org.junit.Test
 class DockGeometryTest {
     @Test fun referenceViewportMatchesTheProvidedPhysicalGeometry(){
         val g=DockGeometry.calculate(1200,3.125f)
-        assertEquals(DockGeometry.Box(225,0,540,174),g.capsule)
-        assertEquals(DockGeometry.Box(801,0,174,174),g.search)
+        assertEquals(DockGeometry.Box(94,0,802,174),g.capsule)
+        assertEquals(DockGeometry.Box(932,0,174,174),g.search)
+        assertEquals(262,g.selectorWidth)
         assertEquals(249,g.hostHeight)
         assertEquals(75,g.bottomClearance)
         assertTrue(g.iconSize+g.labelHeight+g.iconLabelGap+(8*3.125f).toInt()<=g.capsule.height)
@@ -25,8 +26,10 @@ class DockGeometryTest {
                     assertTrue(g.capsule.left>=0)
                     assertTrue(g.capsule.right<circle.left)
                     assertTrue(circle.right<=width)
-                    assertTrue(g.capsule.width>g.capsule.height*3)
-                    assertTrue(g.selectorInset+g.selectorTravel+g.selectorWidth<=g.capsule.width)
+                    assertTrue(g.selectorWidth>=48*density)
+                    assertTrue(g.capsule.height>=48*density)
+                    assertEquals(g.capsule.width,2*g.selectorInset+3*g.selectorWidth)
+                    assertTrue(g.iconSize>0)
                     assertTrue(g.selectorHeight<=g.capsule.height)
                 }
             }

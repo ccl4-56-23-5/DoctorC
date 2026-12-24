@@ -10,6 +10,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.wirelessalien.zipxtract.activity.MainActivity
+import com.wirelessalien.zipxtract.nativeui.DockGeometry
 import com.wirelessalien.zipxtract.nativeui.GestureDock
 import org.junit.*
 import org.junit.Assert.*
@@ -17,7 +18,6 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
-import kotlin.math.roundToInt
 
 @RunWith(AndroidJUnit4::class)
 class Interaction106RegressionTest{
@@ -41,17 +41,56 @@ class Interaction106RegressionTest{
             val host=a.findViewById<View>(R.id.native_dock_host)
             val dock=a.findViewById<GestureDock>(R.id.native_dock)
             val search=a.findViewById<View>(R.id.native_search_dock)
-            assertTrue(kotlin.math.abs((host.width*.45f).roundToInt()-dock.width)<=2)
-            assertEquals((host.width*.145f).roundToInt(),dock.height)
+            val metrics=DockGeometry.calculate(host.width,a.resources.displayMetrics.density,a.resources.configuration.fontScale)
+            assertEquals(metrics.capsule.width,dock.width)
+            assertEquals(metrics.capsule.height,dock.height)
             assertEquals(search.width,search.height);assertEquals(dock.height,search.height)
-            assertEquals((host.width*.03f).roundToInt(),search.left-dock.right)
+            assertEquals(metrics.search!!.left,search.left)
+            assertTrue(search.left>dock.right)
             val tabs=dock.getChildAt(1) as ViewGroup
+            assertEquals(3,tabs.childCount)
             for(i in 0 until tabs.childCount){
                 val tab=tabs.getChildAt(i) as ViewGroup;val icon=tab.getChildAt(0) as ImageView
+                assertEquals(metrics.selectorWidth,tab.width)
+                assertEquals(metrics.selectorInset+i*metrics.selectorWidth,tab.left)
                 assertEquals(icon.width,icon.height);assertEquals(ImageView.ScaleType.FIT_CENTER,icon.scaleType)
                 assertEquals(1f,tab.scaleX);assertEquals(1f,tab.scaleY)
             }
         }
+    }
+    @Test fun settingsTracksAllThreeTabsAndRestoresDirectoryAfterRecreation(){
+        File(folder,"one.txt").writeText("fixture");launch()
+        fun verify(index:Int,page:MainActivity.Page){
+            scenario!!.onActivity{a->
+                val dock=a.findViewById<GestureDock>(R.id.native_dock)
+                val lens=a.findViewById<View>(R.id.native_dock_selector)
+                val tabs=dock.getChildAt(1) as ViewGroup
+                assertEquals(page,field(a,"page"))
+                assertEquals(index,dock.selectedIndex)
+                for(i in 0 until tabs.childCount)assertEquals(i==index,tabs.getChildAt(i).isSelected)
+                val tab=tabs.getChildAt(index)
+                assertEquals(tab.left.toFloat(),lens.x,.01f)
+                assertEquals(tab.width,lens.width)
+                assertEquals(0f,a.recycler.translationX,.01f)
+            }
+        }
+        fun select(index:Int){
+            scenario!!.onActivity{a->
+                val tabs=a.findViewById<GestureDock>(R.id.native_dock).getChildAt(1) as ViewGroup
+                assertTrue(tabs.getChildAt(index).performClick())
+            }
+            settle()
+        }
+        verify(1,MainActivity.Page.DIRECTORY)
+        select(2);verify(2,MainActivity.Page.SETTINGS)
+        scenario!!.recreate();settle();verify(2,MainActivity.Page.SETTINGS)
+        scenario!!.onActivity{it.onBackPressed()};settle();verify(1,MainActivity.Page.DIRECTORY)
+        scenario!!.onActivity{assertEquals(folder,field(it,"directory"))}
+        select(0);verify(0,MainActivity.Page.ARCHIVES)
+        select(2);verify(2,MainActivity.Page.SETTINGS)
+        select(2);verify(2,MainActivity.Page.SETTINGS)
+        scenario!!.onActivity{it.onBackPressed()};settle();verify(0,MainActivity.Page.ARCHIVES)
+        select(1);verify(1,MainActivity.Page.DIRECTORY)
     }
     @Test fun leadingFolderIconEntersAndLongPressRetainsSelection(){
         val child=File(folder,"child").apply{mkdirs()};File(child,"file.txt").writeText("fixture");launch()

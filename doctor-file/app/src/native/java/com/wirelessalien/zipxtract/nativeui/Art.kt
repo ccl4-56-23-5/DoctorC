@@ -1,4 +1,4 @@
-/* ImageGen raster artwork; rename is the intentional lightweight local-clock Canvas exception. */
+/* Raster artwork, themed vector actions and the live rename clock. */
 package com.wirelessalien.zipxtract.nativeui
 
 import android.content.Context
@@ -39,11 +39,12 @@ object Art {
         "recent" to R.drawable.art_recent,
         "browse" to R.drawable.art_browse,
         "compress" to R.drawable.art_compress,
+        "settings" to R.drawable.ic_settings,
         "check" to R.drawable.art_check,
         "circle" to R.drawable.art_circle,
         "notification" to R.drawable.art_notification
     )
-    private val neutral=setOf("back","close","search","more","sort","newfolder","all","chevron","copy","move","transfer","delete","eye","phone","download","favorite","recent","browse","compress","extractAction","circle")
+    private val neutral=setOf("back","close","search","more","sort","newfolder","all","chevron","copy","move","transfer","delete","eye","phone","download","favorite","recent","browse","compress","settings","extractAction","circle")
     val keys:Set<String> get()=resources.keys+"rename"
     fun drawable(context:Context,name:String):Drawable {
         val key=when(name){"file"->"document";"zip"->"archive";"folderSolid"->"folder";"tasks"->"recent";else->name}

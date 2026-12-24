@@ -77,7 +77,7 @@ class Presentation104RegressionTest {
                 val host=a.findViewById<View>(R.id.native_dock_host)
                 val expected=DockGeometry.calculate(host.width,a.resources.displayMetrics.density,a.resources.configuration.fontScale)
                 assertEquals("normal dock width after each deletion",expected.capsule.width,dock.width)
-                val content=dock.getChildAt(1) as ViewGroup;assertEquals(2,content.childCount)
+                val content=dock.getChildAt(1) as ViewGroup;assertEquals(3,content.childCount)
                 val search=findDescription(a.findViewById(R.id.native_dock_host),"搜索")!!
                 val left=Rect();val right=Rect();dock.getGlobalVisibleRect(left);search.getGlobalVisibleRect(right)
                 assertTrue("search never overlaps dock",left.right<right.left)

@@ -436,13 +436,9 @@ abstract class FileActionActivity : Activity() {
         incomingDialog = null
         displayedOffer = offer
         if (offer == null || offer.decision.isDone || isFinishing || isDestroyed) return
-        val prefs = getSharedPreferences("native_ui", MODE_PRIVATE)
-        val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        val roots = storageRoots()
-        var folder = prefs.getString("lan_receive_folder", null)?.let(AndroidFolderAccess::file)?.takeIf { saved ->
-            roots.any { saved == it || saved.path.startsWith(it.path + "/") } &&
-                runCatching { saved.isDirectory }.getOrDefault(false)
-        } ?: downloads.takeIf { it.isDirectory } ?: roots.first()
+        val folders = ComputerReceiveFolder(getSharedPreferences("native_ui", MODE_PRIVATE))
+        val selection = folders.resolve(storageRoots(), offer.shape)
+        var folder = selection.folder
         val page = fullDialog("接收 ${offer.description}")
         val content = lanForm(page)
         incomingDialog = page.dialog
@@ -450,20 +446,19 @@ abstract class FileActionActivity : Activity() {
         val summary = offer.preview.joinToString("\n") { "${it.name} · ${it.size?.let(::size) ?: "文件夹"}" }
         val more = (offer.rootCount - offer.preview.size).takeIf { it > 0 }?.let { "\n另有 $it 个根项目" }.orEmpty()
         content.lanRow(label(summary + more, 15f, colors.secondary))
-        content.lanRow(pathRow("保存到", folder) { folder = it })
+        val fromComputer = offer.shape == LanShape.PC
+        selection.warning?.let { content.lanRow(label(it, 14f, colors.text, true)) }
+        content.lanRow(pathRow(if (fromComputer) "本次保存到" else "保存到", folder) { folder = it })
+        if (fromComputer) content.lanRow(label("本次更换目录不会修改电脑接收默认目录。", 13f, colors.secondary))
         val actions = LinearLayout(this)
         val reject = primary("拒绝") { page.dialog.close { offer.decision.complete(null) } }
         val accept = primary("保存到此处并接收") {
-            val target = runCatching {
-                AndroidFolderAccess.file(folder).canonicalFile.takeIf { it.isDirectory && it.canWrite() }
-            }.getOrNull()
+            val target = folders.writable(folder, storageRoots())
             if (target == null) {
-                notice("请选择可写的保存目录")
+                notice("目录不可用，请重新选择可写的保存位置")
             } else {
                 page.dialog.close {
-                    if (lan.accept(offer, target)) {
-                        prefs.edit().putString("lan_receive_folder", folder.absolutePath).apply()
-                    }
+                    if (lan.accept(offer, target)) folders.rememberAccepted(offer.shape, target)
                 }
             }
         }
@@ -616,6 +611,7 @@ abstract class FileActionActivity : Activity() {
             editor.putStringSet(key, paths)
         }
         directoryBookmarks.remap(editor, ::remap)
+        ComputerReceiveFolder(prefs).remap(editor, ::remap)
         editor.apply()
         EventBus.emit(AppEvent.RenameComplete(true))
     }
@@ -703,7 +699,7 @@ abstract class FileActionActivity : Activity() {
         row.setOnClickListener{folderPicker(current){current=it;value.text=displayPath(it);changed(it)}};return row
     }
     protected fun displayPath(file:File):String{val root=Environment.getExternalStorageDirectory().path;val path=AndroidFolderAccess.displayFile(file).path;return if(path.startsWith(root))"内部存储"+path.removePrefix(root)else path}
-    private fun folderPicker(start:File,chosen:(File)->Unit) =
+    protected fun folderPicker(start:File,chosen:(File)->Unit) =
         browsePicker(start, null) { folder, _ -> chosen(folder) }
 
     protected fun pickArchiveFiles(start: File, archive: File, chosen: (List<File>) -> Unit) =
@@ -857,13 +853,20 @@ abstract class FileActionActivity : Activity() {
     protected fun createArchive(paths:List<String>){
         if(paths.isEmpty())return
         if(ActiveOperation.busy()){notice("请等待当前任务完成");return}
+        archiveForm(paths)
+    }
+
+    protected fun editArchiveDefaults(saved: () -> Unit) = archiveForm(emptyList(), saved)
+
+    private fun archiveForm(paths:List<String>, onSaved: (() -> Unit)? = null) {
+        val defaults = onSaved != null
         val importedSources=paths.any{it.startsWith(File(cacheDir,"imports").path+"/")}
         val saved=CreationOptions.load(this)
         var format=saved.format
         var tarFormat=saved.format.takeUnless { it in listOf("7Z", "ZIP") } ?: "TAR_ONLY"
-        val source=CreationOptions.sourceDirectory(paths)
-        var output=if(importedSources)Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)else source
-        val dialog=fullDialog("创建压缩包")
+        var output=if(importedSources || defaults) Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            else CreationOptions.sourceDirectory(paths)
+        val dialog=fullDialog(if(defaults) "压缩默认选项" else "创建压缩包")
         val content=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(22),dp(2),dp(22),dp(20))}
         val defaultName = output.name.takeIf(FileManagerKernel::validName) ?: "文件归档"
         val name = edit("压缩包名称").apply {
@@ -871,14 +874,16 @@ abstract class FileActionActivity : Activity() {
             setText(defaultName)
             selectAll()
         }
-        section(content,"压缩包名称");content.addView(name,LinearLayout.LayoutParams(-1,dp(56)))
+        if (!defaults) { section(content,"压缩包名称");content.addView(name,LinearLayout.LayoutParams(-1,dp(56))) }
         section(content,"压缩格式")
         val formats=LinearLayout(this).apply{background=colors.background(colors.surface,dp(16).toFloat());setPadding(dp(4),dp(4),dp(4),dp(4))}
         val formatButtons=mutableListOf<TextView>()
         val tarType=label("",14f,colors.blue).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(dp(8),dp(6),dp(8),dp(6))}
         content.addView(formats,LinearLayout.LayoutParams(-1,dp(52)));content.addView(tarType,LinearLayout.LayoutParams(-1,dp(40)))
-        section(content,"保存位置")
-        content.addView(pathRow("",output){output=it})
+        if (!defaults) {
+            section(content,"保存位置")
+            content.addView(pathRow("",output){output=it})
+        }
         section(content,"其他选项")
         fun toggleRow(title:String,idValue:Int,initial:Boolean):Pair<LinearLayout,NativeToggle>{
             val row=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL;setPadding(0,dp(3),0,dp(3))}
@@ -897,7 +902,7 @@ abstract class FileActionActivity : Activity() {
         splitPair.second.setOnCheckedChangeListener{_,checked->splitValue.visibility=if(format=="ZIP"&&checked)View.VISIBLE else View.GONE}
         val delete=toggleRow("校验后删除源文件",R.id.archive_delete,saved.delete).second
         var startButton:TextView?=null
-        fun deletionText(){startButton?.text=if(delete.isChecked)"压缩并删除源文件"else"开始压缩"}
+        fun deletionText(){startButton?.text=if(defaults)"保存" else if(delete.isChecked)"压缩并删除源文件"else"开始压缩"}
         delete.setOnCheckedChangeListener{_,_->deletionText()}
         if(importedSources){delete.isEnabled=false;delete.isChecked=false}
         fun animateOptions(){/* Form visibility is atomic; there is no retained layout-transition overlay. */}
@@ -923,23 +928,29 @@ abstract class FileActionActivity : Activity() {
         )
         val start=primary("开始压缩"){
             val archiveName=name.text.toString().trim()
-            if(!FileManagerKernel.validName(archiveName)){name.error="名称不能含路径分隔符";return@primary}
+            if(!defaults && !FileManagerKernel.validName(archiveName)){name.error="名称不能含路径分隔符";return@primary}
             if(passwordToggle.isChecked&&passwordToggle.isEnabled&&password.text.isEmpty()){password.error="请输入密码，或关闭密码选项";return@primary}
             val splitMb=splitValue.text.toString().toLongOrNull()?:0
             if(format=="ZIP"&&splitPair.second.isChecked&&(splitMb<1||splitMb>1048576)){splitValue.error="请输入 1—1048576 MB";return@primary}
             val options=currentOptions()
-            dialog.dialog.close{startArchive(paths,archiveName,output,options.copy(delete=delete.isChecked))}
+            if (onSaved != null) {
+                runCatching { CreationOptions.save(this, saved, options) }
+                    .onSuccess { dialog.dialog.close { onSaved() } }
+                    .onFailure { notice("无法保存压缩设置") }
+            } else {
+                dialog.dialog.close{startArchive(paths,archiveName,output,options.copy(delete=delete.isChecked))}
+            }
         }.apply{id=R.id.archive_start}
         startButton=start;deletionText()
         dialog.body.addView(start,LinearLayout.LayoutParams(-1,dp(54)).apply{setMargins(dp(22),dp(12),dp(22),dp(20))})
-        dialog.dialog.setOnDismissListener {
+        if (!defaults) dialog.dialog.setOnDismissListener {
             openDialogs.remove(dialog.dialog)
             runCatching { CreationOptions.save(this, saved, currentOptions()) }
                 .onFailure { notice("无法保存压缩设置") }
         }
         sizeDialog(dialog);dialog.dialog.show()
     }
-    private fun formatLabel(format:String)=when(format){"TAR_ONLY"->"TAR";"bzip2"->"TAR.BZ2";"zstd"->"TAR.ZST";else->"TAR.${format.uppercase()}"}
+    protected fun formatLabel(format:String)=when(format){"7Z"->"7z";"ZIP"->"ZIP";"TAR_ONLY"->"TAR";"bzip2"->"TAR.BZ2";"zstd"->"TAR.ZST";else->"TAR.${format.uppercase()}"}
     private fun startArchive(paths:List<String>,name:String,output:File,options:CreationOptions){
         if(ActiveOperation.busy()){notice("请等待当前任务完成");return}
         val job=FileOperationsDao(this).addFilesForJob(paths)

@@ -1,6 +1,6 @@
 # ZipDoctorC图形来源
 
-1.0.8新增的 [重命名图标](<sources/SevenZipAndroid/1.0.8/app/src/native/res/drawable-nodpi/art_rename.png>) 直接复用用户已有 [LiteLaunch Renamer图标](<sources/LiteLaunchBatchRenamer/1.0.6/plugins/renamer.ico>) 的256×256帧，经Pillow转换为RGBA PNG；没有生成或重绘图形。该图标不属于下述历史ImageGen资源计数。
+1.0.8的历史重命名图标曾采用LiteLaunch Renamer图标的256×256帧。当前改用ClockRenameDrawable，已清理停用的art_rename.png。关闭和通知使用art_close和art_notification，旧图标不再保留在当前资源目录。历史图标不计入下述ImageGen原图。
 
 ## 既有生成图形
 

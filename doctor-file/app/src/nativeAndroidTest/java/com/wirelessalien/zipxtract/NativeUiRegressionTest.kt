@@ -156,6 +156,8 @@ class NativeUiRegressionTest {
                     channels.maxOrNull()!!-channels.minOrNull()!!<=10
                 })
                 bitmap.recycle()
+            }else if(key in setOf("transfer","extractAction","settings")){
+                assertTrue("$key is a packaged vector",art is android.graphics.drawable.VectorDrawable)
             }else{
                 assertTrue("$key is a packaged raster",art is android.graphics.drawable.BitmapDrawable)
                 val bitmap=(art as android.graphics.drawable.BitmapDrawable).bitmap
@@ -164,7 +166,8 @@ class NativeUiRegressionTest {
             }
         }
         assertTrue("Renamer artwork is explicitly packaged", "rename" in Art.keys)
-        assertEquals(31,Art.keys.size)
+        assertTrue("settings" in Art.keys)
+        assertEquals(34,Art.keys.size)
         assertThrows(ClassNotFoundException::class.java){Class.forName("com.wirelessalien.zipxtract.nativeui.LineIcon")}
     }
     private fun popupBounds(){
@@ -284,13 +287,20 @@ class NativeUiRegressionTest {
     }
     @Test fun dockFloatsAtTopAndDraggingMovesSelectorAndAmplifiesGlass(){
         launchHome()
-        var restElevation=0f;var down=0L
+        var restWidth=0f;var down=0L
+        fun optics(dock:GestureDock) = LiquidGlassView::class.java.getDeclaredField("material")
+            .apply{isAccessible=true}.get(dock) as LiquidGlassOptics
         scenario!!.onActivity{a->
             val dock=a.findViewById<GestureDock>(R.id.native_dock)
-            assertTrue("always floating at top",dock.elevation>0f);assertNotNull(dock.background)
+            // The Haze shader owns the shadow. A second platform shadow would double the rim.
+            assertEquals(LiquidGlassStyle.HAZE_DOCK,optics(dock).style)
+            assertEquals(0f,dock.elevation,.01f)
+            assertTrue(dock.isShown && !dock.clipToOutline)
+            assertNotNull(dock.background)
             val selector=a.findViewById<View>(R.id.native_dock_selector)
             assertTrue("content must sit above the glass highlight",(selector.parent as ViewGroup).getChildAt(1).elevation>selector.elevation)
-            restElevation=dock.elevation
+            restWidth=optics(dock).lensHalfWidth
+            assertEquals(selector.width/2f,restWidth,.5f)
             val x=selector.translationX
             down=android.os.SystemClock.uptimeMillis()
             fun send(action:Int,px:Float){android.view.MotionEvent.obtain(down,down,action,px,dock.height/2f,0).also{dock.dispatchTouchEvent(it);it.recycle()}}
@@ -298,18 +308,23 @@ class NativeUiRegressionTest {
             send(android.view.MotionEvent.ACTION_MOVE,dock.width*.28f)
             assertTrue("selector follows the finger",selector.translationX<x)
         }
-        // Strength now animates over 180ms; checking in the MOVE callback only sees its initial frame.
+        // Wait for the press animation before checking the shader input.
         android.os.SystemClock.sleep(260);ins.waitForIdleSync()
         scenario!!.onActivity{a->
             val dock=a.findViewById<GestureDock>(R.id.native_dock)
             val selector=a.findViewById<View>(R.id.native_dock_selector)
             assertTrue("selected lens grows without scaling labels",selector.scaleX>1.02f)
             assertEquals(1f,dock.scaleX);assertEquals(1f,dock.scaleY)
-            assertTrue("glass shadow grows during drag",dock.elevation>restElevation)
+            val lens=optics(dock)
+            assertTrue("the shader follows the enlarged lens",lens.lensHalfWidth>restWidth*1.02f)
+            assertEquals(selector.x+selector.width/2f,lens.lensX,.5f)
+            assertEquals(selector.height*selector.scaleY/2f,lens.lensHalfHeight,.5f)
             android.view.MotionEvent.obtain(down,android.os.SystemClock.uptimeMillis(),android.view.MotionEvent.ACTION_UP,dock.width*.28f,dock.height/2f,0).also{dock.dispatchTouchEvent(it);it.recycle()}
         };settle()
         onView(withId(R.id.native_large_title)).check(matches(withText("压缩")))
         onView(withId(R.id.native_dock)).perform(swipeRight());settle()
+        onView(withId(R.id.native_large_title)).check(matches(withText("设置")))
+        onView(withContentDescription("文件")).perform(click());settle()
         onView(withId(R.id.native_large_title)).check(matches(withText("浏览")))
         saveScreenshot("floating-dock")
     }
