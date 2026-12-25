@@ -438,6 +438,9 @@ abstract class FileActionActivity : Activity() {
         if (offer == null || offer.decision.isDone || isFinishing || isDestroyed) return
         val folders = ComputerReceiveFolder(getSharedPreferences("native_ui", MODE_PRIVATE))
         val selection = folders.resolve(storageRoots(), offer.shape)
+        folders.autoReceive(offer.shape, selection)?.let { target ->
+            if (lan.accept(offer, target)) return
+        }
         var folder = selection.folder
         val page = fullDialog("接收 ${offer.description}")
         val content = lanForm(page)

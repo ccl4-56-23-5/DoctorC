@@ -982,6 +982,14 @@ class MainActivity:FileActionActivity(){
                                     directory = true, groupKey = bookmark.path))
                             }
                             add(storageItem())
+                            val receiver = ComputerReceiveFolder(prefs)
+                            receiver.chosen()?.let { folder ->
+                                add(Item("电脑来件", displayPath(folder), "transfer", action = {
+                                    val target = receiver.writable(folder, storageRoots())
+                                    if (target != null) openDirectory(target)
+                                    else notice("目录不可用，请在设置中重新选择电脑来件默认目录")
+                                }))
+                            }
                         }
                     }
                     publish(rows)
@@ -1502,6 +1510,7 @@ class MainActivity:FileActionActivity(){
         val destination = if (allowed) receiver.resolve(storageRoots()) else null
         val summary = when {
             destination == null -> "请先开启存储访问权限"
+            receiver.chosen() == null -> "请选择目录 · 当前默认 " + displayPath(destination.folder)
             destination.warning != null -> "目录不可用，请重新选择 · " + displayPath(destination.configured)
             else -> displayPath(destination.folder)
         }
@@ -1518,7 +1527,15 @@ class MainActivity:FileActionActivity(){
                         if (!receiver.setDefault(chosen, storageRoots())) notice("目录不可写，请选择其他文件夹")
                         loadPage()
                     }
-                }),
+                },
+                *listOfNotNull(receiver.chosen()?.let {
+                    SettingRow("信任电脑", "phone", "自动接收所有自报为电脑的来件，仅建议在可信网络开启",
+                        checked = receiver.trusted) {
+                        if (!receiver.setTrusted(!receiver.trusted, storageRoots()))
+                            notice("请先选择可写的电脑来件默认目录")
+                        loadPage()
+                    }
+                }).toTypedArray()),
             group("文件浏览",
                 SettingRow("显示隐藏文件", "eye", checked = prefs.getBoolean("hidden", false)) { toggleHidden() },
                 SettingRow("排序方式", "sort", if (prefs.contains("sort")) order else "目录按名称，分类按日期") { it.menuAnchor(); showSort() },

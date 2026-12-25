@@ -13,10 +13,10 @@ import java.lang.reflect.Proxy
 
 class ComputerReceiveFolderTest {
     @get:Rule val temp = TemporaryFolder()
-    private val values = mutableMapOf<String, String>()
+    private val values = mutableMapOf<String, Any>()
     private val prefs = proxy<SharedPreferences> { _, name, args ->
         when (name) {
-            "getString" -> values[args[0] as String] ?: args[1]
+            "getString", "getBoolean" -> values[args[0] as String] ?: args[1]
             "contains" -> values.containsKey(args[0] as String)
             "edit" -> editor()
             else -> error(name)
@@ -108,11 +108,38 @@ class ComputerReceiveFolderTest {
         assertEquals(File(after, child.name), folders.resolve(roots, LanShape.TABLET).folder)
     }
 
+    @Test fun explicitChoiceAndTrustAreIndependent() {
+        val selection = folders.resolve(roots)
+        assertNull(folders.chosen())
+        assertFalse(folders.setTrusted(true, roots))
+        assertTrue(folders.setDefault(downloads, roots))
+        assertEquals(downloads, folders.chosen())
+        assertNull(folders.autoReceive(LanShape.PC, selection))
+        assertTrue(folders.setTrusted(true, roots))
+        val reopened = ComputerReceiveFolder(prefs, downloads)
+        assertEquals(downloads, reopened.autoReceive(LanShape.PC, selection))
+        for (sender in listOf(LanShape.PHONE, LanShape.TABLET))
+            assertNull(reopened.autoReceive(sender, selection))
+        assertTrue(reopened.setTrusted(false, roots))
+        assertNull(folders.autoReceive(LanShape.PC, selection))
+    }
+
+    @Test fun legacyCustomPathAndUnavailableStorage() {
+        val card = temp.newFolder("card").canonicalFile
+        values["computer_receive_folder"] = card.path
+        assertEquals(card, folders.chosen())
+        assertFalse(folders.trusted)
+        assertTrue(folders.setTrusted(true, roots + card))
+        assertNull(folders.autoReceive(LanShape.PC, folders.resolve(roots)))
+        assertTrue(folders.setDefault(downloads, roots))
+        assertFalse(folders.trusted)
+    }
+
     private fun editor(): SharedPreferences.Editor {
-        val changes = mutableMapOf<String, String>()
+        val changes = mutableMapOf<String, Any>()
         return proxy { self, name, args ->
             when (name) {
-                "putString" -> { changes[args[0] as String] = args[1] as String; self }
+                "putString", "putBoolean" -> { changes[args[0] as String] = args[1]!!; self }
                 "apply" -> values.putAll(changes)
                 else -> error(name)
             }
