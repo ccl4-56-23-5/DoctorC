@@ -58,8 +58,7 @@ final class AudioToolSheet extends LinearLayout {
         names.addView(heading);
         if (!subtitle.isBlank()) {
             detail = ui.text(subtitle, 13, muted, false);
-            detail.setMaxLines(2);
-            detail.setEllipsize(TextUtils.TruncateAt.END);
+            PlayerControls.wrapMetadata(detail);
             names.addView(detail);
         }
         header.addView(names, new LayoutParams(0, ShelfUi.WRAP, 1));
@@ -183,8 +182,7 @@ final class AudioToolSheet extends LinearLayout {
             number.setSingleLine();
             addView(number, new LayoutParams(ui.dp(43), ShelfUi.WRAP));
             title = ui.text("", 15, ink, false);
-            title.setMaxLines(2);
-            title.setEllipsize(TextUtils.TruncateAt.END);
+            PlayerControls.wrapMetadata(title);
             addView(title, new LayoutParams(0, ShelfUi.WRAP, 1));
             badge = ui.text("当前", 12, accent, true);
             badge.setPadding(ui.dp(7), 0, 0, 0);

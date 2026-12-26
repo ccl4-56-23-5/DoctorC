@@ -47,7 +47,7 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
     private val colors = colors(ui)
     private val title = label(ui, "", 26, colors.ink(), true).apply {
         letterSpacing = -.026f
-        maxLines = 2
+        PlayerControls.wrapMetadata(this)
     }
     private val sub = label(ui, "", 14, colors.muted(), false)
     private val position = ui.text("", 11, colors.muted(), false)
@@ -171,7 +171,7 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
         val track = ui.row().apply { gravity = Gravity.CENTER_VERTICAL }
         if (Build.VERSION.SDK_INT >= 28) title.isAccessibilityHeading = true
         controls.addView(title)
-        sub.maxLines = 2
+        PlayerControls.wrapMetadata(sub)
         track.addView(sub, LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1f))
         track.addView(rateButton, LinearLayout.LayoutParams(ui.px(90), ui.px(48)).apply { marginStart = ui.px(8) })
         controls.addView(track)

@@ -440,8 +440,7 @@ final class AudiobookPage {
     private TextView metadataText(int size, int color, boolean strong) {
         TextView label = ui.text("", size, color, strong);
         label.setGravity(Gravity.CENTER);
-        label.setMaxLines(2);
-        label.setEllipsize(TextUtils.TruncateAt.END);
+        PlayerControls.wrapMetadata(label);
         return label;
     }
 

@@ -4,12 +4,23 @@ import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.text.Layout;
+import android.text.TextUtils;
 import android.widget.ImageButton;
 import android.widget.ImageView;
+import android.widget.TextView;
 
 /** Keep the touch target independent of the optically sized transport glyph. */
 final class PlayerControls {
     private PlayerControls() {}
+
+    // Balance the two available lines without inserting breaks in the stored
+    // title, the accessibility label, or the text shared with the media session.
+    static void wrapMetadata(TextView label) {
+        label.setMaxLines(2);
+        label.setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED);
+        label.setEllipsize(TextUtils.TruncateAt.END);
+    }
 
     private static GradientDrawable circle(int color) {
         GradientDrawable disk = new GradientDrawable();
