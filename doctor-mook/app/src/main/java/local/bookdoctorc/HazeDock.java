@@ -219,19 +219,18 @@ final class HazeDock {
             shader.setFloatUniform("sampleSize", w + 2f * padding, h + 2f * padding);
             shader.setFloatUniform("materialOrigin", padding, padding);
             shader.setFloatUniform("materialSize", w, h);
+            // The dock, its selected segment and both floating controls have a common
+            // radius at all four corners. Both shaders rely on that symmetry.
             shader.setFloatUniform("cornerRadii", radius, radius, radius, radius);
             shader.setFloatUniform("sampleStep", 2f);
             shader.setFloatUniform("edgeSoftness", density);
+            // At 15% height Haze's optical field weight is always zero. The AGSL
+            // specializes this profile so unused paths do not stall the first frame.
             shader.setFloatUniform("refractionHeight", Math.min(w, h) * .15f);
             shader.setFloatUniform("refractionStrength", REFRACTION);
-            shader.setFloatUniform("refractionFoldStrength", 0f);
             shader.setFloatUniform("refractionScale", REFRACTION_DP * density);
             shader.setFloatUniform("edgeRefractionWidth", 22f * density);
-            shader.setFloatUniform("chromaticAberrationStrength", 0f);
-            shader.setFloatUniform("chromaticAberrationMode", 0f);
-            shader.setFloatUniform("surfaceProfile", 0f);
             shader.setFloatUniform("contentNormalBlend", .15f);
-            shader.setFloatUniform("fresnelExponent", 3f);
             shader.setFloatUniform("ambientResponse", dark ? .08f : .15f);
             shader.setFloatUniform("contrast", dark ? .08f : 0f);
             shader.setFloatUniform("whitePoint", dark ? -.22f : .43f);
@@ -247,7 +246,7 @@ final class HazeDock {
             rim.setFloatUniform("specularExponent", 18f);
             rim.setColorUniform("edgeShadow", dark ? 0x52000000 : 0x24000000);
             rim.setFloatUniform("lightPosition", -h, -h);
-            // The retained Android rim shader is drawn directly and does not sample an input.
+            // The rim is drawn directly and does not sample an input.
             return RenderEffect.createRuntimeShaderEffect(shader, "content");
         }
     }

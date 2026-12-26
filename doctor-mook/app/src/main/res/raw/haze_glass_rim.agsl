@@ -1,7 +1,6 @@
 // Copyright 2025, Christopher Banes and the Haze project contributors
 // SPDX-License-Identifier: Apache-2.0
-uniform shader content;
-uniform float2 sampleSize;
+// MookDoctorC: use the common radius of the dock instead of branching per corner.
 uniform float2 materialOrigin;
 uniform float2 materialSize;
 uniform float sampleStep;
@@ -31,32 +30,11 @@ float smootherstep(float x) {
   return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
 }
 
-float sdRectangle(vec2 localCoord, vec2 size) {
+// All four corners have the same radius in HazeDock.
+float sdRoundedRect(vec2 p, vec2 size, vec4 radii) {
   vec2 halfSize = size * 0.5;
-  vec2 edgeDistance = abs(localCoord - halfSize) - halfSize;
-  float outside = length(max(edgeDistance, 0.0));
-  float inside = min(max(edgeDistance.x, edgeDistance.y), 0.0);
-  return outside + inside;
-}
-
-float sdRoundedRect(vec2 localCoord, vec2 size, vec4 radii) {
-  float sd = sdRectangle(localCoord, size);
-  if (localCoord.x < radii.x && localCoord.y < radii.x) {
-    sd = max(sd, length(localCoord - vec2(radii.x)) - radii.x);
-  }
-  if (localCoord.x > size.x - radii.y && localCoord.y < radii.y) {
-    sd = max(sd, length(localCoord - vec2(size.x - radii.y, radii.y)) - radii.y);
-  }
-  if (localCoord.x > size.x - radii.z && localCoord.y > size.y - radii.z) {
-    sd = max(
-      sd,
-      length(localCoord - vec2(size.x - radii.z, size.y - radii.z)) - radii.z
-    );
-  }
-  if (localCoord.x < radii.w && localCoord.y > size.y - radii.w) {
-    sd = max(sd, length(localCoord - vec2(radii.w, size.y - radii.w)) - radii.w);
-  }
-  return sd;
+  vec2 d = abs(p - halfSize) - halfSize + radii.x;
+  return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - radii.x;
 }
 
 vec2 safeNormalize(vec2 value, vec2 fallback) {

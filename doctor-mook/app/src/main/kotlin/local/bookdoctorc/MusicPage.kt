@@ -12,6 +12,7 @@ import android.widget.ImageButton
 import android.view.ViewTreeObserver
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -314,10 +315,10 @@ internal class MusicPage(
         if (activity.playingModule() == ModuleTabs.PODCAST) {
             val album = podcast.displayAlbum.orEmpty()
             val cover = podcast.displayCover
-            if (recentBinding != null || recentPodcastArt !== cover) {
+            if (recentBinding != null || recentPodcastArt !== cover || recentArt.drawable == null) {
                 recentPodcastArt = cover
                 recentArt.scaleType = ImageView.ScaleType.FIT_CENTER
-                recentArt.setImageBitmap(cover)
+                podcastArtwork(recentArt, cover)
             }
             recentBinding = null
             recentPlaylistId = null
@@ -581,7 +582,9 @@ internal class MusicPage(
             words.addView(title)
             words.addView(artist)
             view.addView(words, LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1f).apply { marginStart = ui.px(12) })
-            view.addView(length)
+            view.addView(length, LinearLayout.LayoutParams(ShelfUi.WRAP, ShelfUi.WRAP).apply {
+                marginStart = ui.px(8)
+            })
             view.setTag(R.id.track_key, song.key)
             view.setTag(R.id.track_parts, PlayerMorph.Row(cover, title, artist, length, ui.dp(11f), false))
             view.setOnClickListener { click(song, view) }
@@ -592,7 +595,9 @@ internal class MusicPage(
             update(title, tags?.title ?: song.displayName)
             update(artist, tags?.artist ?: song.folder.substringAfterLast('/'))
             update(length, (listened ?: tags?.duration)?.takeIf { it > 0 }?.let(::timestamp).orEmpty())
-            val active = chosen && model.current?.key == song.key
+            // Keep the previous music selection for return, without presenting
+            // it as playing alongside an active podcast.
+            val active = chosen && model.isActive && model.current?.key == song.key
             if (view.isSelected != active) {
                 view.isSelected = active
                 view.background = if (active) activeRow else idleRow
@@ -703,7 +708,7 @@ internal class MusicPage(
                 artworkView.scaleType = if (poster) ImageView.ScaleType.FIT_CENTER else ImageView.ScaleType.CENTER_CROP
                 artworkView.clipToOutline = !poster
                 artworkView.background = if (poster) null else ui.rounded(0xff2a4357.toInt(), 19)
-                artwork(artworkView, picture, key)
+                if (isMusic) artwork(artworkView, picture, key) else podcastArtwork(artworkView, picture)
             }
             update(title, if (isMusic) music.title else podcast.displayChapter ?: podcast.displayAlbum.orEmpty())
             update(source, if (isMusic) music.problem ?: ("音乐 · " + music.artist)
@@ -798,6 +803,11 @@ internal class MusicPage(
         internal fun artwork(view: ImageView, bitmap: Bitmap?, key: String?) {
             if (bitmap != null) view.setImageBitmap(bitmap)
             else view.setImageResource(key?.let(::fallbackArt) ?: 0)
+        }
+
+        private fun podcastArtwork(view: ImageView, bitmap: Bitmap?) {
+            if (bitmap != null) view.setImageBitmap(bitmap)
+            else view.setImageDrawable(InsetDrawable(view.context.getDrawable(R.drawable.nav_podcast), .22f))
         }
 
         internal fun fallbackArt(key: String) = FALLBACK[(key.hashCode() and Int.MAX_VALUE) % FALLBACK.size]

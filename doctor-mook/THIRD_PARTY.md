@@ -13,7 +13,7 @@
 
 ## 导航底栏
 
-- [Haze](https://github.com/chrisbanes/haze) 2.1.0的AGSL着色器由FileDoctorC的原生View移植沿用至导航底栏。适用[Apache-2.0](app/src/main/assets/Haze-2.1.0-LICENSE.txt)。
+- [Haze](https://github.com/chrisbanes/haze) 2.1.0的AGSL着色器由FileDoctorC的原生View移植沿用至导航底栏和在播条。MookDoctorC按现有等半径轮廓、15%折射高度和固定光学配置简化着色器计算，保留折射、边缘光照和主题取色。适用[Apache-2.0](app/src/main/assets/Haze-2.1.0-LICENSE.txt)。
 
 ## Android 构建依赖
 
