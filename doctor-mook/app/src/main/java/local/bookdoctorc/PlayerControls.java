@@ -4,7 +4,7 @@ import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
-import android.text.Layout;
+import android.graphics.text.LineBreaker;
 import android.text.TextUtils;
 import android.widget.ImageButton;
 import android.widget.ImageView;
@@ -18,7 +18,7 @@ final class PlayerControls {
     // title, the accessibility label, or the text shared with the media session.
     static void wrapMetadata(TextView label) {
         label.setMaxLines(2);
-        label.setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED);
+        label.setBreakStrategy(LineBreaker.BREAK_STRATEGY_BALANCED);
         label.setEllipsize(TextUtils.TruncateAt.END);
     }
 
