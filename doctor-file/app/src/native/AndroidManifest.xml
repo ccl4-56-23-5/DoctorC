@@ -66,7 +66,7 @@
         </activity>
         <!-- Keep the original MainActivity send target first for existing shares and pinned shortcuts. -->
         <activity-alias android:name=".activity.ShareTransfer" android:targetActivity=".activity.MainActivity"
-            android:exported="true" android:label="@string/share_transfer" android:icon="@mipmap/ic_launcher">
+            android:exported="true" android:label="@string/share_transfer" android:icon="@drawable/ic_share_transfer">
             <intent-filter android:label="@string/share_transfer" android:order="0">
                 <action android:name="android.intent.action.SEND" />
                 <action android:name="android.intent.action.SEND_MULTIPLE" />

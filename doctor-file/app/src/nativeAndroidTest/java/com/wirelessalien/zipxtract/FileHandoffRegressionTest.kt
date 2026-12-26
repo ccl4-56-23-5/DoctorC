@@ -148,6 +148,9 @@ class FileHandoffRegressionTest {
             val labels = matches.associate { it.activityInfo.name to it.loadLabel(pm).toString() }
             assertEquals("FileDoctorC压缩", labels[MainActivity::class.java.name])
             assertEquals("FileDoctorC传输", labels[SharedFiles.TRANSFER_ALIAS])
+            val target = matches.single { it.activityInfo.name == SharedFiles.TRANSFER_ALIAS }
+            assertEquals(R.drawable.ic_share_transfer, target.activityInfo.icon)
+            assertNotNull(target.loadIcon(pm))
             for (match in matches) {
                 val name = match.activityInfo.name
                 val batch = SharedFiles(Intent(request).setClassName(context.packageName, name))

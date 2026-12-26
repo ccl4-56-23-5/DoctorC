@@ -89,7 +89,7 @@ class SearchActivity : FileActionActivity() {
     private lateinit var taskBanner: LinearLayout
     private lateinit var taskText: TextView
     private val adapter by lazy { SearchRows() }
-    private val selected = linkedSetOf<String>()
+    private lateinit var selected: MutableSet<String>
     private var selectionBack: OnBackInvokedCallback? = null
     private var resumed = false
     private var androidDataObserver: AutoCloseable? = null
@@ -112,7 +112,7 @@ class SearchActivity : FileActionActivity() {
         super.onCreate(state)
         type = state?.getString("type")
         source = state?.getString("source")
-        selected.addAll(state?.getStringArrayList("selected").orEmpty())
+        selected = bindSelection(state?.getStringArrayList("selected"), ::renderSelection)
         startedOperation = state?.getBoolean("startedOperation") == true && ActiveOperation.busy()
         val restored = state?.getString("submitted")
         val pageColor = if (colors.dark) Color.BLACK else colors.page
@@ -402,7 +402,7 @@ class SearchActivity : FileActionActivity() {
         addAction("copy", "复制") { transfer("copy") }
         extractAction = addAction("extractAction", "解压") { showBatchExtraction(selected.toList(), ::clearSelection) }
         renameAction = addAction("rename", "重命名") { renameFiles(selectedFiles(), it) }
-        addAction("transfer", "传输") { showLanSend(selectedFiles()) }
+        addAction("transfer", "传输") { showLanSend(selectedFiles(), selected) }
         addAction("more", "更多") { showSelectionMenu() }
         glass.applySurface(this, style = LiquidGlassStyle.HAZE_DOCK)
         addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->

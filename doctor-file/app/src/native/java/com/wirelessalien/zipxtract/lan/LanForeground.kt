@@ -39,6 +39,14 @@ internal enum class LanShape(val label: String) {
 
 internal data class LanDevice(val model: String, val brand: String, val shape: LanShape) {
     companion object {
+        val localModel by lazy {
+            DeviceModels.localName(Build.MODEL.ifBlank { "FileDoctorC" }) { editionHints() }
+        }
+
+        // Only queried on the 17 Ultra family, which launched after API 31.
+        @android.annotation.SuppressLint("NewApi")
+        private fun editionHints() = listOf(Build.SKU, Build.ODM_SKU, Build.PRODUCT, Build.DEVICE, XiaomiMarketName.read())
+
         fun current(activity: Activity, hasFold: Boolean = false): LanDevice {
             val metrics = WindowMetricsCalculator.getOrCreate().computeMaximumWindowMetrics(activity).bounds
             val shortDp = minOf(metrics.width(), metrics.height()) / activity.resources.displayMetrics.density
@@ -49,10 +57,23 @@ internal data class LanDevice(val model: String, val brand: String, val shape: L
                 shortDp >= 600f -> LanShape.TABLET
                 else -> LanShape.PHONE
             }
-            val name = DeviceModels.pretty(Build.MODEL.ifBlank { "FileDoctorC" })
+            val name = localModel
             return LanDevice(name,
                 Build.BRAND.takeUnless { it.isBlank() || it.equals("unknown", true) } ?: Build.MANUFACTURER, DeviceModels.shape(name, shape))
         }
+    }
+}
+
+private object XiaomiMarketName {
+    private external fun marketName(): ByteArray?
+
+    fun read(): String = try {
+        System.loadLibrary("zipdoctor_times")
+        marketName()?.decodeToString().orEmpty()
+    } catch (_: LinkageError) {
+        ""
+    } catch (_: SecurityException) {
+        ""
     }
 }
 
@@ -74,7 +95,7 @@ internal class LanForeground(private val context: Context) {
     private data class Sender(val send: ((LanProgress) -> Unit) -> LanBatchResult, val cancel: () -> Unit)
     private var sender: Sender? = null
     private val usb = UsbCable(context, scope, { postOffer(null, it) },
-        { id, progress -> updateProgress(_receiving, id, progress) }, ::finishReceive, ::schedule)
+        { id, progress -> updateProgress(_receiving, id, progress) }, ::finishReceive, ::scheduleUsb)
     val usbStatus get() = usb.status
     private val desktopCable = DesktopCable(scope, { postOffer(null, it) },
         { id, progress -> updateProgress(_receiving, id, progress) }, ::finishReceive)
@@ -109,10 +130,25 @@ internal class LanForeground(private val context: Context) {
     private var receivingRoute: LanSubnet? = null
     private var stopReceiving: (() -> Unit)? = null
     private val scheduled = java.util.concurrent.atomic.AtomicBoolean()
+    // A slow Wi-Fi listener or TLS setup must not delay AOA re-enumeration or link recovery.
+    private var usbRefreshPending = false
+    private val usbPoll = object : Runnable {
+        override fun run() {
+            usbRefreshPending = false
+            val active = _sending.value?.active == true || _receiving.value?.active == true
+            runCatching { usb.reconcile(device, visible > 0, active) }
+            if ((visible > 0 || active) && !usbRefreshPending) main.postDelayed(this, usb.pollDelay)
+        }
+    }
+
+    private fun scheduleUsb() {
+        main.removeCallbacks(usbPoll)
+        usbRefreshPending = main.postDelayed(usbPoll, 80L)
+    }
+
     private val refreshPoll = Runnable { schedule() }
     private val refresh = Runnable { scheduled.set(false); scope.launch {
         desktopCable.reconcile(device, visible > 0 && storageAllowed(), _sending.value?.active == true || _receiving.value?.active == true)
-        runCatching { usb.reconcile(device, visible > 0, _sending.value?.active == true || _receiving.value?.active == true) }
         try { reconcile() } catch (e: CancellationException) { throw e } catch (_: Exception) {
             localResponder.update(emptyList())
         }
@@ -135,6 +171,7 @@ internal class LanForeground(private val context: Context) {
         visible = (visible - 1).coerceAtLeast(0)
         if (visible == 0) { localResponder.update(emptyList()); wifiDiscovery(false) }
         watchNetwork()
+        scheduleUsb()
         schedule()
     }
 
@@ -157,20 +194,21 @@ internal class LanForeground(private val context: Context) {
 
     fun update(hostDevice: LanDevice) {
         device = hostDevice
+        scheduleUsb()
         schedule()
     }
 
     suspend fun ownFingerprint(): String = withContext(Dispatchers.IO) { LanTls.receiver().fingerprint }
 
-    fun send(files: List<File>, peer: LanPeer, onRelease: (() -> Unit)? = null): Boolean =
-        sendTask(peer.device, onRelease, channel = if (peer.route.link == LanLink.WIRED) "有线网络" else "Wi-Fi") {
+    fun send(files: List<File>, peer: LanPeer, onRelease: (() -> Unit)?, onDelivered: (() -> Unit)?): Boolean =
+        sendTask(peer.device, onRelease, onDelivered, channel = if (peer.route.link == LanLink.WIRED) "有线网络" else "Wi-Fi") {
             if (peer.route !in lanSubnets(context)) throw IOException("所选连接已断开，请重新选择设备")
             val client = LanSender(peer.endpoint, peer.fingerprint, peer.route, peer.supportsTree, device?.shape ?: LanShape.PHONE)
-            Sender({ progress -> client.send(files, DeviceModels.pretty(Build.MODEL), progress) }, client::cancel)
+            Sender({ progress -> client.send(files, LanDevice.localModel, progress) }, client::cancel)
         }
 
-    fun send(files: List<File>, peer: UsbPeer, onRelease: (() -> Unit)? = null): Boolean =
-        sendTask(peer.device, onRelease, channel = "USB") {
+    fun send(files: List<File>, peer: UsbPeer, onRelease: (() -> Unit)?, onDelivered: (() -> Unit)?): Boolean =
+        sendTask(peer.device, onRelease, onDelivered, channel = "USB") {
             if (usb.status.value.peer !== peer && desktopPeer.value !== peer) throw IOException("USB 连接已断开，请重新选择设备")
             Sender({ progress -> peer.session.send(files, progress) }, { peer.session.cancelSend() })
         }
@@ -178,6 +216,7 @@ internal class LanForeground(private val context: Context) {
     private fun sendTask(
         peer: LanDevice,
         onRelease: (() -> Unit)?,
+        onDelivered: (() -> Unit)?,
         channel: String,
         prepare: () -> Sender
     ): Boolean {
@@ -203,11 +242,20 @@ internal class LanForeground(private val context: Context) {
                 sender = null
                 release(onRelease)
             }
-            _sending.update { if (it?.id == task.id) it.finish(result) else it }
-            if (result.error == null) clearSuccess(_sending, task.id)
+            finishSend(task.id, result, onDelivered)
             schedule()
         }
         return true
+    }
+
+    // Main thread. A cleanup callback also runs on failure, so it cannot acknowledge delivery.
+    internal fun finishSend(id: String, result: LanBatchResult, onDelivered: (() -> Unit)?) {
+        val task = _sending.value?.takeIf { it.id == id && it.active } ?: return
+        _sending.value = task.finish(result)
+        if (result.error == null) {
+            clearSuccess(_sending, id)
+            if (result.countsConfirmed && !task.cancelling) onDelivered?.invoke()
+        }
     }
 
     fun release(cleanup: (() -> Unit)?) {

@@ -1,9 +1,6 @@
 package com.wirelessalien.zipxtract.lan
 
 import android.content.Context
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.RectF
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -32,11 +29,11 @@ internal fun lanDeviceButton(context: Context, device: LanDevice, link: LanLink,
     val content = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER
-        setPadding(dp(8), dp(14), dp(8), dp(14))
+        setPadding(dp(8), dp(18), dp(8), dp(14))
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     }
     val graphic = FrameLayout(this)
-    graphic.addView(deviceArt(this, device, palette.text), FrameLayout.LayoutParams(dp(70), dp(72), Gravity.CENTER))
+    graphic.addView(deviceArt(this, device), FrameLayout.LayoutParams(dp(70), dp(72), Gravity.CENTER))
     val model = label(device.model, 14f, palette.text, true).apply {
         gravity = Gravity.CENTER
         maxLines = 2
@@ -55,54 +52,39 @@ internal fun lanDeviceButton(context: Context, device: LanDevice, link: LanLink,
     content.addView(type, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3) })
     button.addView(content, FrameLayout.LayoutParams(-1, -2))
     button.addView(ImageView(this).apply {
-        setImageResource(if (wired) R.drawable.ic_wired_link else R.drawable.ic_wireless_link)
-        setColorFilter(palette.blue)
-        setPadding(dp(5), dp(5), dp(5), dp(5))
-        background = palette.background(palette.selected, dp(12).toFloat())
+        setImageResource(when {
+            directUsb -> R.drawable.ic_usb_link
+            wired -> R.drawable.ic_wired_link
+            else -> R.drawable.ic_wireless_link
+        })
+        setColorFilter(when {
+            !wired -> palette.blue
+            palette.dark -> 0xff73e4d3.toInt()
+            else -> 0xff007a71.toInt()
+        })
+        val fill = when {
+            !wired -> palette.selected
+            palette.dark -> 0xff163b3b.toInt()
+            else -> 0xffddf5f0.toInt()
+        }
+        setPadding(dp(4), dp(4), dp(4), dp(4))
+        background = palette.background(fill, dp(13).toFloat())
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }, FrameLayout.LayoutParams(dp(26), dp(26), Gravity.TOP or Gravity.END).apply {
-        topMargin = dp(8)
-        marginEnd = dp(8)
+        topMargin = dp(6)
+        marginEnd = dp(6)
     })
     button
 }
 
-internal class DeviceGlyph(context: Context, private val shape: LanShape, tint: Int) : View(context) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = tint
-        style = Paint.Style.STROKE
-        strokeWidth = 2.5f
-        strokeCap = Paint.Cap.ROUND
-    }
-    private val outline = RectF()
-
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        canvas.save()
-        canvas.scale(width / 56f, height / 54f)
-        fun frame(left: Float, top: Float, right: Float, bottom: Float, radius: Float) {
-            outline.set(left, top, right, bottom)
-            canvas.drawRoundRect(outline, radius, radius, paint)
-        }
-        when (shape) {
-            LanShape.PHONE -> {
-                frame(15f, 5f, 40f, 48f, 6f)
-                canvas.drawLine(25f, 42f, 30f, 42f, paint)
-            }
-            LanShape.TABLET -> {
-                frame(3f, 10f, 52f, 44f, 6f)
-                canvas.drawLine(24f, 39f, 31f, 39f, paint)
-            }
-            LanShape.PC -> {
-                frame(3f, 7f, 52f, 38f, 4f)
-                canvas.drawLine(27.5f, 38f, 27.5f, 47f, paint)
-                canvas.drawLine(19f, 47f, 36f, 47f, paint)
-            }
-            LanShape.FOLDABLE -> {
-                frame(5f, 7f, 50f, 46f, 6f)
-                canvas.drawLine(27.5f, 8f, 27.5f, 45f, paint)
-            }
-        }
-        canvas.restore()
-    }
+/** The picker and both roles of the transfer scene share the same aspect-preserving artwork. */
+internal fun genericDeviceArt(context: Context, shape: LanShape): ImageView = ImageView(context).apply {
+    scaleType = ImageView.ScaleType.FIT_CENTER
+    setImageResource(when (shape) {
+        LanShape.PHONE -> R.drawable.ic_device_phone
+        LanShape.TABLET -> R.drawable.ic_device_tablet
+        LanShape.PC -> R.drawable.ic_device_computer
+        LanShape.FOLDABLE -> R.drawable.ic_device_foldable
+    })
+    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
 }

@@ -1,6 +1,19 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:pathData="M4,8h15M15,4l4,4l-4,4M20,16H5M9,12l-4,4l4,4"
-        android:strokeColor="#202124" android:strokeWidth="2" android:strokeLineCap="round"
-        android:strokeLineJoin="round" />
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <group android:scaleX="0.86" android:scaleY="0.86" android:translateX="1.45" android:translateY="1.6">
+        <path android:pathData="M8.29,14.05 Q8.29,13.28 8.9,12.87 L16.98,6.4 L10.89,13.76 Q10.42,14.27 10.79,14.77 L12.24,16.72 L9.52,19.23 C8.89,19.77 8.29,19.49 8.29,18.74 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startX="11" android:startY="11" android:endX="11" android:endY="19"
+                    android:startColor="#A3A5AE" android:endColor="#5F616A" />
+            </aapt:attr>
+        </path>
+        <path android:pathData="M20.85,2.25 C21.98,2.02 22.57,2.97 22.24,4.19 L17.87,20.13 C17.49,21.63 16.27,22.14 15.32,20.82 L10.79,14.77 Q10.42,14.27 10.89,13.76 L17.49,6.94 C17.86,6.51 17.42,6.08 16.98,6.4 L8.71,12.3 Q8.23,12.64 7.57,12.41 L2.56,10.55 C1.18,10.02 1.43,8.73 2.84,8.22 L19.39,2.67 Q20.26,2.36 20.85,2.25 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:startX="8" android:startY="3" android:endX="14" android:endY="22"
+                    android:startColor="#42444A" android:endColor="#191A20" />
+            </aapt:attr>
+        </path>
+    </group>
 </vector>

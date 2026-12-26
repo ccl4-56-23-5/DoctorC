@@ -1,6 +1,9 @@
 package com.wirelessalien.zipxtract
 
 import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Rect
 import android.os.ParcelFileDescriptor
 import android.view.View
@@ -15,6 +18,14 @@ import androidx.test.espresso.matcher.ViewMatchers.*
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.wirelessalien.zipxtract.activity.MainActivity
+import com.wirelessalien.zipxtract.lan.LanDevice
+import com.wirelessalien.zipxtract.lan.LanLink
+import com.wirelessalien.zipxtract.lan.LanProgress
+import com.wirelessalien.zipxtract.lan.LanShape
+import com.wirelessalien.zipxtract.lan.LanTask
+import com.wirelessalien.zipxtract.lan.ProductBack
+import com.wirelessalien.zipxtract.lan.TransferScene
+import com.wirelessalien.zipxtract.lan.lanDeviceButton
 import com.wirelessalien.zipxtract.nativeui.*
 import org.junit.*
 import org.junit.Assert.*
@@ -209,7 +220,7 @@ class NativeUiRegressionTest {
                     channels.maxOrNull()!!-channels.minOrNull()!!<=10
                 })
                 bitmap.recycle()
-            }else if(key in setOf("transfer","extractAction","settings")){
+            }else if(key in setOf("transfer","computerInbox","computerTrust","transferDiscovery","extractAction","settings")){
                 assertTrue("$key is a packaged vector",art is android.graphics.drawable.VectorDrawable)
             }else{
                 assertTrue("$key is a packaged raster",art is android.graphics.drawable.BitmapDrawable)
@@ -220,8 +231,85 @@ class NativeUiRegressionTest {
         }
         assertTrue("Renamer artwork is explicitly packaged", "rename" in Art.keys)
         assertTrue("settings" in Art.keys)
-        assertEquals(34,Art.keys.size)
+        assertTrue(Art.keys.containsAll(setOf("transfer", "computerInbox", "computerTrust", "transferDiscovery")))
+        assertEquals(37,Art.keys.size)
         assertThrows(ClassNotFoundException::class.java){Class.forName("com.wirelessalien.zipxtract.nativeui.LineIcon")}
+    }
+    @Test fun transferCardsShowDifferentRoutesAndThemedArtwork() {
+        val themeHeight = context.dp(550)
+        val image = Bitmap.createBitmap(context.dp(564), 2 * themeHeight, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(image)
+        val artwork = mutableListOf<Bitmap>()
+        ins.runOnMainSync {
+            listOf(Configuration.UI_MODE_NIGHT_NO, Configuration.UI_MODE_NIGHT_YES).forEachIndexed { mode, night ->
+                val ctx = context.createConfigurationContext(Configuration(context.resources.configuration).apply {
+                    uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or night
+                })
+                val colors = Palette(ctx)
+                canvas.save()
+                canvas.translate(0f, (mode * themeHeight).toFloat())
+                canvas.clipRect(0, 0, ctx.dp(564), themeHeight)
+                canvas.drawColor(colors.page)
+                listOf("transfer", "computerInbox", "computerTrust", "transferDiscovery").forEachIndexed { i, key ->
+                    val icon = Art.drawable(ctx, key)
+                    val width = ctx.dp(if (i == 3) 92 else 28)
+                    val height = ctx.dp(if (i == 3) 72 else 28)
+                    val x = ctx.dp(i * 140 + 72) - width / 2
+                    val y = ctx.dp(42) - height / 2
+                    icon.setBounds(x, y, x + width, y + height)
+                    icon.draw(canvas)
+                }
+                val devices = listOf("Phone" to LanShape.PHONE, "Tablet" to LanShape.TABLET,
+                    "PC" to LanShape.PC, "Fold" to LanShape.FOLDABLE, "Xiaomi 14 Ultra" to LanShape.PHONE,
+                    "REDMI K Pad" to LanShape.TABLET, "Xiaomi 17 Ultra" to LanShape.PHONE, "Leica 17 Ultra" to LanShape.PHONE)
+                devices.forEachIndexed { i, (name, shape) ->
+                    val link = if (i % 3 == 1) LanLink.WIFI else LanLink.WIRED
+                    val card = lanDeviceButton(ctx, LanDevice(name, "", shape), link, i % 3 == 0) {} as ViewGroup
+                    val width = ctx.dp(124)
+                    card.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+                    card.layout(0, 0, width, card.measuredHeight)
+                    val x = ctx.dp(10 + i % 4 * 140)
+                    val y = ctx.dp(84 + i / 4 * 174)
+                    canvas.save()
+                    canvas.translate(x.toFloat(), y.toFloat())
+                    card.draw(canvas)
+                    canvas.restore()
+                    val product = card.getChildAt(0).getChildAt(0).getChildAt(0)
+                    assertEquals(name, name in listOf("Xiaomi 14 Ultra", "REDMI K Pad", "Leica 17 Ultra"), product is ProductBack)
+                    if (i < 3) {
+                        val badge = card.getChildAt(1)
+                        val bitmap = Bitmap.createBitmap(image, x + badge.left, mode * themeHeight + y + badge.top, badge.width, badge.height)
+                        assertFalse("route and theme must be distinguishable", artwork.any { it.sameAs(bitmap) })
+                        artwork.add(bitmap)
+                    }
+                }
+                listOf(true, false).forEachIndexed { i, outgoing ->
+                    val name = "Leica 17 Ultra"
+                    val scene = TransferScene(ctx, outgoing, colors.text)
+                    scene.render(LanTask("17u-$i", "", LanProgress("传输中", 50),
+                        peer = LanDevice(name, "Xiaomi", LanShape.PHONE)))
+                    val remote = if (outgoing) 3 else 1
+                    assertTrue(scene.getChildAt(remote) is ProductBack)
+                    assertEquals(name, (scene.getChildAt(remote + 1) as TextView).text)
+                    val width = ctx.dp(264)
+                    val height = ctx.dp(96)
+                    scene.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+                    scene.layout(0, 0, width, height)
+                    canvas.save()
+                    canvas.translate(ctx.dp(10 + i * 280).toFloat(), ctx.dp(446).toFloat())
+                    scene.draw(canvas)
+                    canvas.restore()
+                }
+                canvas.restore()
+            }
+        }
+        File(context.getExternalFilesDir(null), "transfer-cards.png").outputStream().use {
+            assertTrue(image.compress(Bitmap.CompressFormat.PNG, 100, it))
+        }
+        artwork.forEach { it.recycle() }
+        image.recycle()
     }
     private fun popupBounds(){
         android.os.SystemClock.sleep(400);ins.waitForIdleSync()

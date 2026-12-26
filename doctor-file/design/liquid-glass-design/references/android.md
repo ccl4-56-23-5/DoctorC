@@ -53,7 +53,7 @@ ZipDoctorC 1.0.19 沿用 1.0.17 的两标签胶囊、独立搜索圆及前景素
 
 ## 已有实现线索
 
-若当前机器仍有工程，可从 `D:\Codex\软件工程\source\ZipDoctorC` 的实际维护版本中按类名查找：
+若当前机器仍有工程，可从 `FileDoctorC` 的实际维护版本中按类名查找：
 
 - `LiquidLensRenderer`：独立背景 RenderNode、效果链、SDF 轮廓、折射、色散与高光。
 - `LiquidGlassView` / `GlassMaterial`：清晰前景、继承合成顶栏、兼容材质及选区管理。

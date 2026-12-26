@@ -40,9 +40,9 @@ internal class ProductBack(context: Context, slot: Int) : View(context) {
     }
 }
 
-internal fun deviceArt(context:Context, device:LanDevice, tint:Int):View {
+internal fun deviceArt(context:Context, device:LanDevice):View {
     val slot = DeviceModels.slot(device.model)
-    return if(slot>=0) ProductBack(context,slot) else DeviceGlyph(context,device.shape,tint)
+    return if(slot>=0) ProductBack(context,slot) else genericDeviceArt(context,device.shape)
 }
 
 internal class TransferScene(context:Context, private val outgoing:Boolean, private val tint:Int):FrameLayout(context) {
@@ -59,13 +59,13 @@ internal class TransferScene(context:Context, private val outgoing:Boolean, priv
         if(task.id!=taskId) {
             taskId=task.id
             while(childCount>1) removeViewAt(1)
-            val local = LanDevice(DeviceModels.pretty(android.os.Build.MODEL),"",if(resources.configuration.smallestScreenWidthDp>=600) LanShape.TABLET else LanShape.PHONE)
+            val local = LanDevice(LanDevice.localModel,"",if(resources.configuration.smallestScreenWidthDp>=600) LanShape.TABLET else LanShape.PHONE)
             val remote = task.peer ?: LanDevice("","",LanShape.PHONE)
             val devices = if(outgoing) listOf(local,remote) else listOf(remote,local)
             devices.forEachIndexed { i, device ->
                 val align = Gravity.TOP or (if(i==0) Gravity.LEFT else Gravity.RIGHT)
                 val width = context.dp(100)
-                addView(deviceArt(context,device,tint), LayoutParams(context.dp(46),context.dp(50),align).apply {
+                addView(deviceArt(context,device), LayoutParams(context.dp(46),context.dp(50),align).apply {
                     topMargin=context.dp(5)
                     leftMargin=context.dp(27)
                     rightMargin=context.dp(27)

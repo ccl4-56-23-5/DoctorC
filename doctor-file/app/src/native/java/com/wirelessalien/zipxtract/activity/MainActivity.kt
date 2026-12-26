@@ -92,7 +92,7 @@ class MainActivity:FileActionActivity(){
     private var archiveEntryJob: Job? = null
     private data class QuickExtraction(val archive: File, val mode: ExtractionMode)
     private var quickExtraction: QuickExtraction? = null
-    private val selected=linkedSetOf<String>()
+    private lateinit var selected: MutableSet<String>
     private val selectedEntries=linkedSetOf<String>()
     private lateinit var dragSelection:DragSelectionController
     private val selectionPayload=Any()
@@ -258,10 +258,11 @@ class MainActivity:FileActionActivity(){
 
     override fun onCreate(state:Bundle?){
         super.onCreate(state)
+        selected = bindSelection(state?.getStringArrayList("selection"), ::refreshSelectionChrome)
         if(state!=null){page=runCatching{Page.valueOf(state.getString("page")?:"ARCHIVES")}.getOrDefault(Page.ARCHIVES)
             // Older builds saved ARCHIVE without its file/entries. Never restore that empty shell.
             if(page==Page.ARCHIVE)page=Page.ARCHIVES
-            directory=AndroidFolderAccess.displayFile(File(state.getString("directory")?:directory.path));selected.addAll(state.getStringArrayList("selection")?:emptyList());category=state.getString("category")?:""
+            directory=AndroidFolderAccess.displayFile(File(state.getString("directory")?:directory.path));category=state.getString("category")?:""
             categoryReturn=Screen(runCatching{Page.valueOf(state.getString("category_return")?:"HUB")}.getOrDefault(Page.HUB),directory.path)
             directoryOrigin=Screen(runCatching{Page.valueOf(state.getString("directory_origin")?:"HUB")}.getOrDefault(Page.HUB),directory.path)
             restoredScroll=state.getParcelable("viewport");query=state.getString("query")?:"";collapsedGroups.addAll(state.getStringArrayList("collapsed_groups")?:emptyList())}
@@ -294,9 +295,10 @@ class MainActivity:FileActionActivity(){
                         page in listOf(Page.CATEGORY, Page.RECENT, Page.FAVORITES, Page.SETTINGS))) loadPage()
             }
         }
-        // Replaying an old folder or sharing intent would displace the restored settings tab.
+        // Reopening the original folder would discard the restored location and selection.
         val processIntent = when {
             state == null -> true
+            intent.action == ACTION_OPEN_DIRECTORY -> false
             SharedFiles.handles(intent.action) -> state.getBoolean("share_pending")
             else -> page != Page.SETTINGS && intent.action != BookMigration.SEND_ACTION
         }
@@ -731,7 +733,7 @@ class MainActivity:FileActionActivity(){
                 addDock("copy","复制"){fileOperation("copy")}
                 if (selectedArchives()) addDock("extractAction", "解压") { showBatchExtraction(selected.toList()) { selected.clear(); refreshSelectionChrome() } }
                 addDock("rename","重命名"){renameSelection()}
-                addDock("transfer","传输"){showLanSend(selectedFiles())}
+                addDock("transfer","传输"){showLanSend(selectedFiles(), selected)}
                 addDock("more","更多"){selectionMenu()}
             }
         }else if(page==Page.ARCHIVE){
@@ -984,7 +986,7 @@ class MainActivity:FileActionActivity(){
                             add(storageItem())
                             val receiver = ComputerReceiveFolder(prefs)
                             receiver.chosen()?.let { folder ->
-                                add(Item("电脑来件", displayPath(folder), "transfer", action = {
+                                add(Item("电脑来件", displayPath(folder), "computerInbox", action = {
                                     val target = receiver.writable(folder, storageRoots())
                                     if (target != null) openDirectory(target)
                                     else notice("目录不可用，请在设置中重新选择电脑来件默认目录")
@@ -1521,7 +1523,7 @@ class MainActivity:FileActionActivity(){
         val bookmarks = directoryBookmarks.list().size
         return listOf(
             group("文件互传",
-                SettingRow("电脑来件默认目录", "transfer", summary, path = true) {
+                SettingRow("电脑来件默认目录", "computerInbox", summary, path = true) {
                     if (destination == null) askStorage()
                     else folderPicker(destination.folder) { chosen ->
                         if (!receiver.setDefault(chosen, storageRoots())) notice("目录不可写，请选择其他文件夹")
@@ -1529,7 +1531,7 @@ class MainActivity:FileActionActivity(){
                     }
                 },
                 *listOfNotNull(receiver.chosen()?.let {
-                    SettingRow("信任电脑", "phone", "自动接收所有自报为电脑的来件，仅建议在可信网络开启",
+                    SettingRow("信任电脑", "computerTrust", "自动接收所有自报为电脑的来件，仅建议在可信网络开启",
                         checked = receiver.trusted) {
                         if (!receiver.setTrusted(!receiver.trusted, storageRoots()))
                             notice("请先选择可写的电脑来件默认目录")
@@ -1647,7 +1649,7 @@ class MainActivity:FileActionActivity(){
         actions+="复制" to {fileOperation("copy",directory,listOf(file.path))}
         actions+="重命名" to {showSingleRename(file)}
         actions+="分享" to {shareFiles(listOf(file))}
-        if (folder || AndroidFolderAccess.remote(file) || file.isFile) actions += "传输" to { showLanSend(listOf(file)) }
+        if (folder || AndroidFolderAccess.remote(file) || file.isFile) actions += "传输" to { showLanSend(listOf(file), listOf(file.path)) }
         actions += "加入中转站" to { transferStation.stage(listOf(file.path)) }
         val saved = file.path in prefs.getStringSet("favorites",emptySet()).orEmpty()
         actions += (if (saved) "取消收藏" else "收藏") to {
@@ -1934,7 +1936,7 @@ class MainActivity:FileActionActivity(){
                 }
                 if (isDestroyed || isFinishing) return@launch
                 val before = openDialogs.lastOrNull()
-                if (batch.transfer) showLanSend(files, batch::discardCopies)
+                if (batch.transfer) showLanSend(files, onRelease = batch::discardCopies)
                 else createSharedArchive(files.map { it.path }, batch) {
                     if (!storageAllowed()) askStorage()
                     else notice("保存目录不可用，请重新选择")

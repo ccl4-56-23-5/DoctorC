@@ -20,6 +20,7 @@ import android.widget.FrameLayout
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import com.wirelessalien.zipxtract.App
 import com.wirelessalien.zipxtract.R
 import java.util.WeakHashMap
 
@@ -195,6 +196,7 @@ class MotionDialog(context:Context,theme:Int,private val page:Boolean=false):Dia
     }}
     override fun onStart(){
         configureWindow();super.onStart();closing=false;finished=false;visibility=0f
+        if (activity != null) window?.let { (activity.application as? App)?.transferScreen?.dialogStarted(activity, it) }
         motionContent.alpha=1f;motionContent.scaleX=1f;motionContent.scaleY=1f
         if(page)distance=context.resources.displayMetrics.widthPixels.coerceAtLeast(1)
         else check(host!=null){"Modal panels must be measured by showPanel before showing"}
@@ -238,6 +240,7 @@ class MotionDialog(context:Context,theme:Int,private val page:Boolean=false):Dia
     override fun dismiss(){close{}}
     @Deprecated("Deprecated in Java") override fun onBackPressed(){if(!closing&&!disposed&&!finished&&!onBackAction())super.onBackPressed()}
     override fun onStop(){
+        if (activity != null) window?.let { (activity.application as? App)?.transferScreen?.dialogStopped(activity, it) }
         if(::motionContent.isInitialized)UiMotion.cancel(motionContent)
         // If the platform removed the window, do not retain an inert Closing state.
         if(closing&&!finished&&!disposed){finished=true;closing=false;val done=finishAction;finishAction=null;done?.invoke()}

@@ -5,6 +5,7 @@ import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.ImageView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -105,6 +106,26 @@ class Interaction106RegressionTest{
         val zip=File(folder,"archive.zip")
         ZipOutputStream(zip.outputStream()).use{it.putNextEntry(ZipEntry("fixture.txt"));it.write("fixture".toByteArray());it.closeEntry()}
         launch();scenario!!.onActivity{row(it).getChildAt(0).performClick()};settle()
+        // Archive taps open the actions menu first. The icon must not start a selection.
+        scenario!!.onActivity { a ->
+            assertTrue((field(a,"selected") as Set<*>).isEmpty())
+            assertEquals(MainActivity.Page.DIRECTORY,field(a,"page"))
+        }
+        val deadline = SystemClock.uptimeMillis() + 9000
+        var clicked = false
+        while (!clicked && SystemClock.uptimeMillis() < deadline) {
+            var preview = ins.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText("预览")
+                ?.firstOrNull { it.isVisibleToUser && it.text?.toString() == "预览" }
+            while (preview != null && !preview.isClickable) preview = preview.parent
+            clicked = preview?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
+            if (!clicked) SystemClock.sleep(80)
+        }
+        assertTrue("archive actions contain Preview", clicked)
+        var opened = false
+        while (!opened && SystemClock.uptimeMillis() < deadline) {
+            SystemClock.sleep(80)
+            scenario!!.onActivity { opened = field(it,"page") == MainActivity.Page.ARCHIVE }
+        }
         scenario!!.onActivity{a->assertTrue((field(a,"selected") as Set<*>).isEmpty());assertEquals(MainActivity.Page.ARCHIVE,field(a,"page"))}
     }
 }

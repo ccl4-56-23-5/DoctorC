@@ -1,6 +1,6 @@
 # FileDoctorC
 
-FileDoctorC是Android文件管理、压缩解压和设备互传工具。当前版本为**1.2.20+55**，维护和验收范围为Android 17及以上的ARM64设备。签名APK支持覆盖安装相同应用ID和签名的版本。
+FileDoctorC是Android文件管理、压缩解压和设备互传工具。当前版本为**1.2.21+56**，维护和验收范围为Android 17及以上的ARM64设备。签名APK支持覆盖安装相同应用ID和签名的版本。
 
 ## 从其他应用分享
 
@@ -35,7 +35,11 @@ FileDoctorC是Android文件管理、压缩解压和设备互传工具。当前�
 
 ## 无线和有线互传
 
-设备列表会识别REDMI K Pad、Xiaomi 14 Ultra和Leica 17 Ultra并显示对应背面图案。其他设备按手机、平板或电脑显示。等待接收时请让应用保持在前台。
+设备列表与收发进度沿用REDMI K Pad、Xiaomi 14 Ultra专属背面图案。17 Ultra系列中，只有能确认是徕卡版的设备显示黑银机身。其余设备使用通用图。请让两端应用保持在前台。
+
+两台Android设备可用USB直连。请解锁并按系统提示授权，必要时在USB选项里选文件传输。建议两端都更新至1.2.21+56。若传输中断，保持插线并重新打开两端应用，等待恢复或点「重新搜索」。恢复连接后请重新发起需要的批次，应用不会自动补发。USB直连、有线网络和Wi-Fi各有独立标识。
+
+收发任务在前台进行时会保持亮屏，结束或退到后台后恢复系统设置。收到成功回执后，会取消本批次原有的勾选。失败或取消时保留勾选，方便重试。
 
 连接电脑时可以分别选择USB有线和局域网。USB直连使用电脑本机已运行的ADB服务及已授权的USB调试连接，支持单台USB设备。只对信任的电脑授权。也可用系统USB网络共享提供的有线网络。Windows 0.1.3+4及以上打开窗口即开启接收，可随时关闭。若电脑显示「开启接收」，请先点它。电脑需允许FileDoctorC在同一局域网内接收UDP与TCP端口42863的通信。拔线不会把传输自动切换到其他通道。
 
@@ -62,7 +66,7 @@ Android 11及更高版本先安装并启动[Shizuku](https://shizuku.rikka.app/g
 
 ## 安装、构建与许可
 
-签名ARM64 APK和SHA-256见[1.2.20+55的GitHub发布页](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/filedoctorc-v1.2.19%2B54)。源码使用Android SDK Platform 37、Build Tools 37.0.0、NDK 28.2.13676358、CMake 3.22.1、JDK 21和Gradle Wrapper。构建、签名与验证入口见维护文档。
+签名ARM64 APK和SHA-256见[1.2.21+56的GitHub发布页](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/filedoctorc-v1.2.21%2B56)。源码使用Android SDK Platform 37、Build Tools 37.0.0、NDK 28.2.13676358、CMake 3.22.1、JDK 21和Gradle Wrapper。构建、签名与验证入口见维护文档。
 
 FileDoctorC 是 ZipXtract 的非官方衍生项目，保留 GPL-3.0-or-later 和第三方声明。感谢 ZipXtract、Liquid-Glass-Android、Haze、7-Zip 及各第三方项目的贡献者。压缩组件的对应源码随仓库提供。
 

@@ -306,7 +306,21 @@ abstract class FileActionActivity : Activity() {
         addView(view, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
     }
 
-    protected fun showLanSend(files: List<File>, onRelease: (() -> Unit)? = null) {
+    private val transferSelection by lazy { lastNonConfigurationInstance as? TransferSelection ?: TransferSelection() }
+
+    override fun onRetainNonConfigurationInstance(): Any = transferSelection
+
+    protected fun bindSelection(saved: List<String>?, refresh: () -> Unit): MutableSet<String> {
+        if (lastNonConfigurationInstance == null && saved != null) transferSelection.addAll(saved)
+        scope.launch { transferSelection.delivered.collect { refresh() } }
+        return transferSelection
+    }
+
+    protected fun showLanSend(
+        files: List<File>,
+        selectedPaths: Collection<String> = emptyList(),
+        onRelease: (() -> Unit)? = null
+    ) {
         if (isDestroyed || isFinishing) {
             lan.release(onRelease)
             return
@@ -326,6 +340,7 @@ abstract class FileActionActivity : Activity() {
             notice("正在选择接收设备")
             return
         }
+        val onDelivered = transferSelection.receipt(selectedPaths)
         val page = fullDialog("选择接收设备")
         deviceChooser = page.dialog
         val content = lanForm(page)
@@ -350,13 +365,13 @@ abstract class FileActionActivity : Activity() {
             content.removeAllViews()
             val usb = lan.usbStatus.value
             val peers = listOfNotNull(usb.peer, lan.desktopPeer.value).map { peer ->
-                Target(peer.device, LanLink.WIRED, true) { lan.send(files, peer, pendingRelease) }
+                Target(peer.device, LanLink.WIRED, true) { lan.send(files, peer, pendingRelease, onDelivered) }
             } + networkPeers.map { peer ->
-                Target(peer.device, peer.route.link, false) { lan.send(files, peer, pendingRelease) }
+                Target(peer.device, peer.route.link, false) { lan.send(files, peer, pendingRelease, onDelivered) }
             }
             if (peers.isEmpty()) {
                 val title = if (unavailable && usb.hint == null) "暂时无法发现设备" else "正在搜索接收设备"
-                content.lanRow(emptyState(title, usb.hint ?: "请让两台设备打开 FileDoctorC，连接同一局域网，或通过 USB 数据线连接并授权。", "transfer"))
+                content.lanRow(emptyState(title, usb.hint ?: "请让两台设备打开 FileDoctorC，连接同一局域网，或通过 USB 数据线连接并授权。", "transferDiscovery"))
                 content.lanRow(retryButton())
                 return
             }
@@ -663,12 +678,15 @@ abstract class FileActionActivity : Activity() {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
         setPadding(dp(24), dp(28), dp(24), dp(28))
+        val discovery = icon == "transferDiscovery"
         addView(ImageView(context).apply {
-            setPadding(dp(13), dp(13), dp(13), dp(13))
+            if (!discovery) {
+                setPadding(dp(13), dp(13), dp(13), dp(13))
+                background = colors.background(colors.selected, dp(19).toFloat())
+            }
             setImageDrawable(Art.drawable(context, icon))
-            background = colors.background(colors.selected, dp(19).toFloat())
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, LinearLayout.LayoutParams(dp(56), dp(56)))
+        }, if (discovery) LinearLayout.LayoutParams(dp(92), dp(72)) else LinearLayout.LayoutParams(dp(56), dp(56)))
         addView(label(title, 16f, colors.text, true).apply { gravity = Gravity.CENTER },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
         if (description.isNotBlank()) addView(label(description, 13f, colors.secondary).apply { gravity = Gravity.CENTER },

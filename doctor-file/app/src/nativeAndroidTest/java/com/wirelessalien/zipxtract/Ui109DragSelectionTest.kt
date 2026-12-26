@@ -276,25 +276,27 @@ class Ui109DragSelectionTest {
     fun contractedRangeRestoresThePreGestureSelection() {
         prepareList()
         // Seed an out-of-range selection with a genuine separate hold/释放.
-        val seed = screenPoint(6)
+        // Row 6 is already in the bottom auto-scroll band on compact displays.
+        val retained = 5
+        val seed = screenPoint(retained)
         inject(MotionEvent.ACTION_DOWN, seed.x, seed.y)
         holdForLongPress()
         inject(MotionEvent.ACTION_UP, seed.x, seed.y)
         settle(220)
-        assertContinuousRange(6, 6)
+        assertContinuousRange(retained, retained)
 
         val start = screenPoint(1)
         inject(MotionEvent.ACTION_DOWN, start.x, start.y)
         holdForLongPress()
         val far = screenPoint(4)
         inject(MotionEvent.ACTION_MOVE, far.x, far.y); settle(90)
-        assertRangeWithRetained(1, 4, 6)
+        assertRangeWithRetained(1, 4, retained)
         val back = screenPoint(2)
         inject(MotionEvent.ACTION_MOVE, back.x, back.y); settle(90)
-        assertRangeWithRetained(1, 2, 6)
+        assertRangeWithRetained(1, 2, retained)
         inject(MotionEvent.ACTION_UP, back.x, back.y)
         settle(200)
-        assertRangeWithRetained(1, 2, 6)
+        assertRangeWithRetained(1, 2, retained)
     }
 
     /** The dragged range plus the selection that existed before the gesture must survive. */

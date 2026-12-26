@@ -39,6 +39,7 @@ internal class UsbTransfer(
 
     private class Receiving(val offer: LanReceiver.Offer, val tree: LanTreeOffer) {
         var folder: File? = null
+        var dataDeadline: Long? = null
         val cancelled = AtomicBoolean()
     }
 
@@ -46,26 +47,80 @@ internal class UsbTransfer(
     private val state = Any()
     private val writer = Any()
     private val input = DataInputStream(pipe.input)
-    private val output = DataOutputStream(UsbOutputBuffer(pipe.output))
+    private val buffered = UsbOutputBuffer(pipe.output, pipe.input is UsbBlockInput)
+    private val output = DataOutputStream(buffered)
     private var sending: Sending? = null
     private var receiving: Receiving? = null
     private lateinit var remote: LanDevice
     private var remoteCanStop = false
 
+    // The host initiates as in USB.1. New Android peers can also refresh their hello
+    // after either app is reopened while the physical cable remains attached.
+    private val sessionId = UUID.randomUUID().toString()
+    private var remoteId: String? = null
+    private var ready = false
+    private var retiring = false
+    private val pulse = UsbIdleProbe()
+    private fun nowMs() = System.nanoTime() / 1_000_000L
+
+    /** Called from USB discovery. Never wait for a writer or perform USB I/O on its thread. */
+    fun checkIdle(local: LanDevice, force: Boolean, now: Long = nowMs()): Boolean {
+        val challenge = synchronized(state) {
+            if (closed.get() || retiring) return false
+            if (!ready || pipe is DesktopPipe || sending != null) return true
+            receiving?.let { active ->
+                // The existing control read may already be blocked before the user accepts.
+                // Until DATA arrives, inPayload cannot enforce its normal read deadline.
+                val deadline = active.dataDeadline ?: return true
+                if (now < deadline) return true
+                retiring = true
+                return false
+            }
+            if (remoteId == null) {
+                // Old peers do not understand periodic refresh. An explicit retry may reopen them.
+                if (!force) return true
+                retiring = true
+                return false
+            }
+            when (pulse.tick(now, force)) {
+                UsbIdleProbe.Step.WAIT -> return true
+                UsbIdleProbe.Step.EXPIRED -> { retiring = true; return false }
+                UsbIdleProbe.Step.PROBE -> checkNotNull(pulse.outstanding)
+            }
+        }
+        dispatch {
+            synchronized(writer) {
+                if (synchronized(state) { !retiring && pulse.outstanding == challenge &&
+                        sending == null && receiving == null }) {
+                    runCatching { writeHello(local, probe = challenge) }.onFailure { close() }
+                }
+            }
+        }
+        return true
+    }
+
+    /** A previous host might be waiting for a decision in a now-dead accessory app.
+     * Normally the host hello arrives immediately and this delayed fallback never runs. */
+    fun wakeHost(local: LanDevice) {
+        if (pipe.host || pipe is DesktopPipe) return
+        dispatch {
+            synchronized(writer) {
+                if (synchronized(state) { !ready && !closed.get() })
+                    runCatching { writeHello(local, probe = sessionId) }.onFailure { close() }
+            }
+        }
+    }
+
     fun listen(local: LanDevice, onReady: (UsbPeer) -> Unit) {
         try {
-            if (pipe.host) writeHello(local)
-            val hello = readControl()
-            require(hello.getString("type") == MAGIC)
-            remoteCanStop = hello.optBoolean("stop")
-            val shape = LanShape.entries.firstOrNull { it.name == hello.optString("shape") } ?: LanShape.PHONE
-            remote = LanDevice(DeviceModels.pretty(hello.optString("model").cleanName().ifBlank { "USB 设备" }),
-                hello.optString("brand").cleanName(), shape)
-            if (!pipe.host) writeHello(local)
-            if (hello.optBoolean("receive", true)) onReady(UsbPeer(remote, this))
-            else if (pipe is DesktopPipe) pipe.ready()
+            if (pipe.host) writeHello(local, probe = sessionId)
             while (!closed.get()) {
                 val frame = readControl()
+                if (frame.getString("type") == MAGIC) {
+                    hello(frame, local, onReady)
+                    continue
+                }
+                require(ready) { "USB 握手尚未完成" }
                 val id = frame.getString("id")
                 require(LanFile.identifier.matches(id)) { "无效的 USB 传输编号" }
                 when (frame.getString("type")) {
@@ -94,8 +149,9 @@ internal class UsbTransfer(
 
     fun send(files: List<File>, progress: (LanProgress) -> Unit): LanBatchResult {
         val tx = synchronized(state) {
-            if (closed.get()) return LanBatchResult(error = "USB 连接已断开")
+            if (closed.get() || retiring || !ready) return LanBatchResult(error = "USB 连接已断开")
             if (sending != null || receiving != null) return LanBatchResult(error = "USB 连接正在处理另一批文件")
+            pulse.reset(nowMs())
             Sending().also { sending = it }
         }
         var offered = false
@@ -162,9 +218,9 @@ internal class UsbTransfer(
 
     private fun offer(id: String, tree: LanTreeOffer) {
         val receive = synchronized(state) {
-            if (sending != null || receiving != null) null else Receiving(
+            if (closed.get() || retiring || sending != null || receiving != null) null else Receiving(
                 LanReceiver.Offer(id, remote.model, "USB 有线", tree.fileCount, tree.folderCount,
-                    tree.rootCount, tree.preview, CompletableFuture(), remote.shape) { cancelReceive(id) }, tree).also { receiving = it }
+                    tree.rootCount, tree.preview, CompletableFuture(), remote.shape) { cancelReceive(id) }, tree).also { pulse.reset(nowMs()); receiving = it }
         }
         if (receive == null) {
             sendControl(frame("decision", id).put("accepted", false))
@@ -179,7 +235,11 @@ internal class UsbTransfer(
                 synchronized(writer) {
                     synchronized(state) {
                         if (receiving !== receive || closed.get()) return@dispatch
-                        if (allowed) receive.folder = folder else receiving = null
+                        if (allowed) {
+                            // Scanning is finished before OFFER. DATA is flushed before reading file contents.
+                            receive.folder = folder
+                            receive.dataDeadline = nowMs() + 30_000L
+                        } else receiving = null
                     }
                     writeControl(frame("decision", id).put("accepted", allowed))
                 }
@@ -193,9 +253,13 @@ internal class UsbTransfer(
 
     private fun receive(id: String) {
         val (active, folder) = synchronized(state) {
+            if (retiring || closed.get()) throw IOException("USB 连接已断开")
             val pending = receiving?.takeIf { it.offer.id == id } ?: throw IOException("未确认的 USB 文件")
+            pending.dataDeadline = null
             pending to (pending.folder ?: throw IOException("未确认 USB 接收目录"))
         }
+        val cableInput = pipe.input as? UsbBlockInput
+        cableInput?.inPayload = true
         val body = PayloadInput(input)
         val completed = LanCompleted()
         val progress = LanBatchProgress(active.tree.fileCount + active.tree.folderCount, active.tree.contentBytes) {
@@ -226,6 +290,8 @@ internal class UsbTransfer(
         } catch (e: Exception) {
             clearReceive(active, completed.result(e.message ?: "USB 接收失败"))
             throw e
+        } finally {
+            cableInput?.inPayload = false
         }
         synchronized(writer) {
             val outcome = if (active.cancelled.get()) result.copy(error = "接收已取消") else result
@@ -268,8 +334,53 @@ internal class UsbTransfer(
         if (closed.get()) throw IOException("USB 连接已断开")
     }
 
-    private fun writeHello(local: LanDevice) = sendControl(JSONObject().put("type", MAGIC).put("stop", true)
-        .put("model", local.model.cleanName()).put("brand", local.brand.cleanName()).put("shape", local.shape.name))
+    private fun writeHello(local: LanDevice, probe: String? = null, reply: String? = null) {
+        val frame = JSONObject().put("type", MAGIC).put("stop", true)
+            .put("model", local.model.cleanName()).put("brand", local.brand.cleanName()).put("shape", local.shape.name)
+        if (pipe !is DesktopPipe && (probe != null || reply != null)) {
+            frame.put("session", sessionId)
+            if (probe != null) frame.put("probe", probe) else frame.put("reply", reply)
+        }
+        sendControl(frame)
+    }
+
+    private fun hello(frame: JSONObject, local: LanDevice, onReady: (UsbPeer) -> Unit) {
+        val token = frame.optString("session").takeIf { it.isNotEmpty() && pipe !is DesktopPipe }
+        val probe = frame.optString("probe").takeIf { token != null && it.isNotEmpty() }
+        val reply = frame.optString("reply").takeIf { token != null && it.isNotEmpty() }
+        if (token != null) {
+            require((probe != null) xor (reply != null))
+            require(LanFile.identifier.matches(token) && LanFile.identifier.matches(checkNotNull(probe ?: reply)))
+        }
+        val changed = synchronized(state) {
+            if (closed.get() || retiring) return
+            // Only the challenge we just sent can prove that an old descriptor is alive.
+            if (reply != null) {
+                if (ready && !pulse.acknowledge(reply, nowMs())) return
+                if (!ready && reply != sessionId) return
+            }
+            val replacement = !ready || remoteId != token
+            if (replacement) {
+                // A new app session cannot inherit an unfinished offer or payload.
+                if (sending != null || receiving != null) throw IOException("对端已重新连接")
+                remoteCanStop = frame.optBoolean("stop")
+                val shape = LanShape.entries.firstOrNull { it.name == frame.optString("shape") } ?: LanShape.PHONE
+                remote = LanDevice(DeviceModels.pretty(frame.optString("model").cleanName().ifBlank { "USB 设备" }),
+                    frame.optString("brand").cleanName(), shape)
+                remoteId = token
+                ready = true
+                pulse.reset(nowMs())
+            }
+            replacement
+        }
+        // Respond only to a request. Never echo an echo, including after simultaneous retries.
+        if (probe != null) writeHello(local, reply = probe)
+        else if (token == null && !pipe.host) writeHello(local)
+        if (changed) {
+            if (frame.optBoolean("receive", true)) onReady(UsbPeer(remote, this))
+            else if (pipe is DesktopPipe) pipe.ready()
+        }
+    }
 
     private fun readControl(): JSONObject {
         val length = input.readInt()
@@ -283,9 +394,15 @@ internal class UsbTransfer(
         if (closed.get()) throw IOException("USB 连接已断开")
         val bytes = frame.toString().toByteArray(Charsets.UTF_8)
         require(bytes.size in 1..MAX_CONTROL)
-        output.writeInt(bytes.size)
-        output.write(bytes)
-        output.flush()
+        try {
+            output.writeInt(bytes.size)
+            output.write(bytes)
+            output.flush()
+        } catch (failure: PipeWriteFailed) {
+            // Even the first offer can fail. A poisoned writer must not remain discoverable.
+            close()
+            throw failure
+        }
     }
 
     override fun close() {
@@ -299,6 +416,7 @@ internal class UsbTransfer(
             it.offer.decision.complete(null)
             onResult(it.offer.id, LanBatchResult(error = "USB 连接已断开", countsConfirmed = false))
         }
+        buffered.shutdown()
         runCatching { pipe.close() }
     }
 
@@ -335,40 +453,6 @@ internal class UsbTransfer(
     }
 
     private class ReceiveCancelled : IOException("接收已取消")
-
-    private class PipeWriteFailed(cause: IOException) : IOException(cause.message, cause)
-
-    private class UsbOutputBuffer(private val stream: OutputStream) : OutputStream() {
-        private val buffer = ByteArray(MAX_PACKET)
-        private var used = 0
-
-        override fun write(value: Int) {
-            if (used == buffer.size) flush()
-            buffer[used++] = value.toByte()
-        }
-
-        override fun write(bytes: ByteArray, offset: Int, length: Int) {
-            var copied = 0
-            while (copied < length) {
-                if (used == buffer.size) flush()
-                val count = minOf(buffer.size - used, length - copied)
-                bytes.copyInto(buffer, used, offset + copied, offset + copied + count)
-                used += count
-                copied += count
-            }
-        }
-
-        override fun flush() {
-            if (used == 0) return
-            try {
-                stream.write(buffer, 0, used)
-            } catch (e: IOException) {
-                throw PipeWriteFailed(e)
-            } finally {
-                used = 0
-            }
-        }
-    }
 
     private class PayloadAborted : IOException("发送端已取消")
 
