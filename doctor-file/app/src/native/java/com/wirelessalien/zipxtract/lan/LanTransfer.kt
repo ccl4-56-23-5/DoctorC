@@ -19,6 +19,7 @@ import java.security.cert.X509Certificate
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.SynchronousQueue
@@ -124,6 +125,7 @@ internal class LanReceiver(
             onProgress(id, it)
         }
         val completedIds = mutableSetOf<String>()
+        val released = CountDownLatch(1)
         var deadline = SystemClock.elapsedRealtime() + APPROVAL_SECONDS * 1000
         var destination: File? = null
         var uploading = false
@@ -311,14 +313,30 @@ internal class LanReceiver(
         runCatching { stream?.close() }
     }
 
-    private fun cancel(request: IHTTPSession, peer: String): Response = synchronized(lock) {
+    private fun cancel(request: IHTTPSession, peer: String): Response {
         val id = request.parameter("sessionId")
-        if (receiverCancelled == (peer to id)) {
-            return response(Status.OK, JSONObject().put("receiverCancelled", true))
+        val (byReceiver, released) = synchronized(lock) {
+            val cancelledHere = receiverCancelled == (peer to id)
+            val session = active?.takeIf { it.peer == peer && it.id == id }
+            if (!cancelledHere) {
+                if (session == null) return response(Status.FORBIDDEN)
+                abort(session, "发送端已取消")
+            }
+            cancelledHere to session?.released
         }
-        val session = active?.takeIf { it.peer == peer && it.id == id } ?: return response(Status.FORBIDDEN)
-        abort(session, "发送端已取消")
-        response(Status.OK)
+        // The TLS socket may already be closed while the upload still owns its
+        // staging file. Never acknowledge a reusable session before finish().
+        // Wait outside the lock so the upload can unwind and release the slot.
+        if (released != null) {
+            try {
+                if (!released.await(2500, TimeUnit.MILLISECONDS)) return response(Status.CONFLICT)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return response(Status.CONFLICT)
+            }
+        }
+        return if (byReceiver) response(Status.OK, JSONObject().put("receiverCancelled", true))
+        else response(Status.OK)
     }
 
     private fun expire() = synchronized(lock) {
@@ -332,6 +350,7 @@ internal class LanReceiver(
 
     private fun finish(session: Session, error: String?) {
         active = null
+        session.released.countDown()
         session.decision.complete(null)
         if (!closed.get()) onResult(session.id, session.completed.result(error))
     }
@@ -462,7 +481,7 @@ internal class LanSender(private val endpoint: LanEndpoint, private val fingerpr
             return completed.result()
         } catch (e: Exception) {
             val rejected = session?.let { id ->
-                runCatching { post("/cancel?sessionId=$id", 0, 1500, cleanup = true) {}
+                runCatching { post("/cancel?sessionId=$id", 0, 3200, cleanup = true) {}
                     .optBoolean("receiverCancelled") }.getOrDefault(false)
             } == true
             val error = when {
@@ -494,7 +513,7 @@ internal class LanSender(private val endpoint: LanEndpoint, private val fingerpr
         val http = client.newBuilder().readTimeout(timeout.toLong(), TimeUnit.MILLISECONDS).apply {
             if (cleanup) {
                 connectTimeout(1500, TimeUnit.MILLISECONDS)
-                callTimeout(2, TimeUnit.SECONDS)
+                callTimeout(4, TimeUnit.SECONDS)
             }
         }.build().newCall(request)
         if (!cleanup) connection.set(http)

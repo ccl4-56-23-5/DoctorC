@@ -152,6 +152,9 @@ class LanDestinationDeviceTest {
         }, { _, progress ->
             if (progress.percent != null && progress.percent > 0 && cancelFirst.compareAndSet(true, false)) {
                 offer.get().cancelReceive()
+                // Widen the gap after closing the socket, before the worker can
+                // remove the staging file. The sender must still retry immediately.
+                android.os.SystemClock.sleep(250)
             }
         }, { _, _ -> }).use { receiver ->
             receiver.start(5000)
