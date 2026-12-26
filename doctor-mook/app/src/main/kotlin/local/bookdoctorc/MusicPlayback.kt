@@ -117,7 +117,12 @@ internal class MusicPlayback private constructor(context: Context) {
         private set
 
     val tree: Uri? get() = source
-    val isActive: Boolean get() = prefs.getBoolean("active", false)
+    // UI ownership changes immediately. Persist ownership only once audio starts,
+    // so a failed open, a background scan or restoring both libraries cannot steal it.
+    var isActive = prefs.getBoolean("active", false)
+        private set
+    val restoringSong get() = isActive && current == null && !restoredInitial && prefs.contains("last")
+    val lastTitle: String get() = prefs.getString("last_title", null).orEmpty()
     val playing: Boolean get() = engine?.isPlaying == true
     val wantsPlayback: Boolean get() = engine?.let { it.playWhenReady && it.playbackState != Player.STATE_ENDED && it.playbackState != Player.STATE_IDLE } == true
     val busy: Boolean get() = engine?.playbackState == Player.STATE_BUFFERING
@@ -259,7 +264,7 @@ internal class MusicPlayback private constructor(context: Context) {
         if (played != history) history = played
         if (!restoredInitial) {
             restoredInitial = true
-            current = find(prefs.getString("last", null))
+            if (current == null) current = find(prefs.getString("last", null))
         } else {
             current?.let { selected -> find(selected.key)?.let { current = it } }
         }
@@ -408,8 +413,12 @@ internal class MusicPlayback private constructor(context: Context) {
         setWakeMode(C.WAKE_MODE_LOCAL)
         addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (engine !== player) return
                 if (isPlaying) {
+                    if (!isActive || !isSelectedMedia(player)) return
                     current?.let {
+                        prefs.edit().putBoolean("active", true).putString("last", it.key)
+                            .putString("last_title", title).apply()
                         queue.mark(it.key)
                         listeningSong = it.key
                         listeningSince = SystemClock.elapsedRealtime()
@@ -479,7 +488,6 @@ internal class MusicPlayback private constructor(context: Context) {
         problem = null
         counted = false
         request(song)
-        prefs.edit().putString("last", song.key).apply()
         if (song.isDsd && !hasCable(app)) {
             blockDsd()
             return
@@ -499,14 +507,20 @@ internal class MusicPlayback private constructor(context: Context) {
     }
 
     private fun activate() {
-        if (!isActive) prefs.edit().putBoolean("active", true).apply()
+        isActive = true
         ClmPlayback.get(app).pause()
     }
 
     private fun deactivated() {
-        if (isActive) prefs.edit().putBoolean("active", false).apply()
+        if (!isActive) return
+        isActive = false
         pause()
         changed()
+    }
+
+    fun podcastStarted() {
+        deactivated()
+        if (prefs.getBoolean("active", false)) prefs.edit().putBoolean("active", false).apply()
     }
 
     fun pause() { engine?.pause(); save() }

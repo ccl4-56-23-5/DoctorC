@@ -272,7 +272,11 @@ final class PanelFlight extends FrameLayout {
         canvas.restoreToCount(save);
         save=canvas.save();
         outline.rewind();
-        ContinuousShape.add(outline,artwork,mix(sourceRadius,18*getResources().getDisplayMetrics().density*scale,FullscreenMotion.INSTANCE.ramp(p/.52f)));
+        float startExtent = ContinuousShape.cardExtent(cover);
+        if (startExtent == 0) startExtent = sourceRadius * CardGeometry.SCALE;
+        float endExtent = CardGeometry.videoExtent(Math.round(CardGeometry.VIDEO_RADIUS_DP *
+                getResources().getDisplayMetrics().density) * scale);
+        ContinuousShape.cardPath(outline, artwork, mix(startExtent, endExtent, FullscreenMotion.INSTANCE.ramp(p/.52f)));
         canvas.clipPath(outline);
         float a=1-FullscreenMotion.INSTANCE.ramp((p-.52f)/.42f);
         if(a>0){

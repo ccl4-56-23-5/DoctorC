@@ -5,6 +5,9 @@ final class CardGeometry {
     static final int RADIUS_DP = 62;
     static final float SCALE = 1.528665f;
     static final float HANDLE = .62f, INNER = .38f, MID = INNER / 2;
+    // Video keeps its original nominal radius even as its outer frame changes size.
+    static final int VIDEO_RADIUS_DP = 18;
+    static float videoExtent(float radius) { return radius * SCALE; }
     static float extent(float nominal, float width, float height) {
         // Scale with the measured short side. Ease into the nominal limit without
         // a change of slope when a window is resized across the threshold.

@@ -39,6 +39,8 @@ internal class MusicPage(
     private val posters = ui.row()
     private val picks = ArrayList<Pick>()
     private val featured = FrameLayout(activity)
+    private val podcast = ClmPlayback.get(activity)
+    private val podcastObserver = Runnable { refreshFeature() }
     private val playlists = ui.row()
     private val songs = ui.column()
     private val cue = ui.text("", 12, colors.muted(), false)
@@ -51,10 +53,13 @@ internal class MusicPage(
     private var last: String? = null
     private var pendingAppend = false
     private var preparingPlaylist = false
-    private data class Feature(
-        val id: String, val art: ArtBinding, val caption: TextView, val title: TextView, val count: TextView
-    )
-    private var feature: Feature? = null
+    private val recentArt = cardImage(ui)
+    private val recentCaption = label(ui, "", 12, colors.accent(), false)
+    private val recentTitle = label(ui, "", 15, colors.ink(), true)
+    private val recentCount = label(ui, "", 12, colors.muted(), false)
+    private var recentBinding: ArtBinding? = null
+    private var recentPodcastArt: Bitmap? = null
+    private var recentPlaylistId: String? = null
     private val playlistArt = ArrayList<ArtBinding>()
     private val listener = Runnable { render() }
     private val locator = TrackLocator(ui, music, host, viewport, songs, GlassDock.stripBottomPx(ui)) { song ->
@@ -89,7 +94,15 @@ internal class MusicPage(
         rail.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
             if (right - left != oldRight - oldLeft) sizePosters(right - left)
         }
-        library.addView(featured, LinearLayout.LayoutParams(ShelfUi.MATCH, ui.px(64)).apply { topMargin = ui.px(10) })
+        buildFeature()
+        library.addView(featured, LinearLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP).apply { topMargin = ui.px(10) })
+        featured.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) {
+                podcast.addObserver(podcastObserver)
+                refreshFeature()
+            }
+            override fun onViewDetachedFromWindow(v: View) = podcast.removeObserver(podcastObserver)
+        })
         ui.spacer(library, 13)
         library.addView(ui.text("歌单", 17, colors.ink(), true))
         ui.spacer(library, 6)
@@ -157,22 +170,7 @@ internal class MusicPage(
             index = 0
             if (visibleRows.isEmpty()) append()
         }
-        val recent = music.history.firstOrNull()?.let { heard -> music.playlists.firstOrNull { it.id == heard.folderId } }
-        val hero = recent
-        val caption = if (recent != null) "最近播放" else "歌单"
-        val currentFeature = feature
-        if (hero == null) {
-            if (currentFeature != null) showFeature(null, caption)
-        } else if (currentFeature == null || currentFeature.id != hero.id || !currentFeature.art.matches(hero.songs.first())) {
-            showFeature(hero, caption)
-        } else {
-            update(currentFeature.caption, caption)
-            update(currentFeature.title, hero.title)
-            update(currentFeature.count, "${hero.songs.size} 首")
-            val description = "打开歌单 " + hero.title
-            if (featured.contentDescription != description) featured.contentDescription = description
-        }
-        featured.visibility = if (hero != null) View.VISIBLE else View.GONE
+        refreshFeature()
         val status = when {
             music.libraryProblem != null -> music.libraryProblem
             music.scanning && music.tracks.isEmpty() -> "正在读取音乐目录…"
@@ -187,7 +185,7 @@ internal class MusicPage(
 
     private fun refreshArtwork() {
         picks.forEach { it.refresh() }
-        feature?.art?.refresh(music)
+        recentBinding?.refresh(music)
         playlistArt.forEach { it.refresh(music) }
         val key = music.current?.key
         if (highlighted?.parent !== songs || highlighted?.getTag(R.id.track_key) != key) {
@@ -286,33 +284,69 @@ internal class MusicPage(
         sizePosters(rail.width.takeIf { it > 0 } ?: ui.px(350))
     }
 
-    private fun showFeature(playlist: MusicStore.Playlist?, caption: String) {
-        featured.removeAllViews()
-        feature = null
-        if (playlist == null) return
+    private fun buildFeature() {
         featured.background = ui.cardShape(colors.control())
         featured.clipToOutline = true
         val row = ui.row()
         row.gravity = Gravity.CENTER_VERTICAL
-        row.setPadding(ui.px(10), 0, ui.px(14), 0)
-        val art = cardImage(ui)
-        row.addView(art, LinearLayout.LayoutParams(ui.px(44), ui.px(44)))
+        row.setPadding(ui.px(10), ui.px(10), ui.px(14), ui.px(10))
+        row.addView(recentArt, LinearLayout.LayoutParams(ui.px(44), ui.px(44)))
         val stack = ui.column()
-        val category = ui.text(caption, 11, colors.accent(), true)
-        val title = label(ui, playlist.title, 15, colors.ink(), true)
-        stack.addView(category)
-        stack.addView(title)
+        stack.addView(recentCaption)
+        stack.addView(recentTitle)
         row.addView(stack, LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1f).apply { marginStart = ui.px(12) })
-        val count = ui.text("${playlist.songs.size} 首", 12, colors.muted(), false)
-        row.addView(count)
+        recentCount.setPadding(ui.px(6), 0, 0, 0)
+        row.addView(recentCount)
         row.addView(ui.text("  ›", 19, colors.accent(), true))
-        featured.addView(row, FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH))
-        featured.setTag(R.id.motion_heading, title)
-        featured.setTag(R.id.motion_art, art)
+        featured.addView(row, FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP))
+        featured.setTag(R.id.motion_heading, recentTitle)
+        featured.setTag(R.id.motion_art, recentArt)
         featured.setTag(R.id.motion_panel, featured.background)
-        featured.contentDescription = "最近播放，打开歌单 " + playlist.title
-        featured.setOnClickListener { openPlaylist(playlist.id, it) }
-        feature = Feature(playlist.id, ArtBinding(playlist.songs.first(), art), category, title, count)
+        Transitions.attachPress(featured, .98f)
+        featured.setOnClickListener { anchor ->
+            if (activity.playingModule() == ModuleTabs.PODCAST) activity.showNowPlaying(anchor)
+            else recentPlaylistId?.let { openPlaylist(it, anchor) }
+        }
+    }
+
+    private fun refreshFeature() {
+        val description: String
+        if (activity.playingModule() == ModuleTabs.PODCAST) {
+            val album = podcast.displayAlbum.orEmpty()
+            val cover = podcast.displayCover
+            if (recentBinding != null || recentPodcastArt !== cover) {
+                recentPodcastArt = cover
+                recentArt.scaleType = ImageView.ScaleType.FIT_CENTER
+                recentArt.setImageBitmap(cover)
+            }
+            recentBinding = null
+            recentPlaylistId = null
+            update(recentCaption, "最近播放 · 播客")
+            update(recentTitle, album)
+            update(recentCount, if (podcast.openingTitle == null) "第${podcast.selected + 1}章" else "")
+            description = "最近播放，打开播客《$album》" + podcast.displayChapter.orEmpty()
+        } else {
+            val heard = music.current ?: music.history.firstOrNull()
+            val playlist = heard?.let { item -> music.playlists.firstOrNull { it.id == item.folderId } }
+            if (playlist == null || (!music.isActive && podcast.error != null)) {
+                featured.visibility = View.GONE
+                return
+            }
+            recentPodcastArt = null
+            recentPlaylistId = playlist.id
+            val first = playlist.songs.first()
+            if (recentBinding?.matches(first) != true) {
+                recentArt.scaleType = ImageView.ScaleType.CENTER_CROP
+                recentArt.setImageDrawable(null)
+                recentBinding = ArtBinding(first, recentArt).also { it.refresh(music) }
+            }
+            update(recentCaption, "最近播放 · 音乐")
+            update(recentTitle, playlist.title)
+            update(recentCount, "${playlist.songs.size}首")
+            description = "最近播放，打开歌单 " + playlist.title
+        }
+        if (featured.contentDescription != description) featured.contentDescription = description
+        featured.visibility = View.VISIBLE
     }
 
     private fun songRow(song: MusicStore.Song) = Row(ui, colors, song) { item, origin ->
@@ -604,7 +638,7 @@ internal class MusicPage(
                     val t=fold.coerceIn(0f,1f)
                     val inner=(GlassDock.stripSizePx(ui)-ui.px(38))/2
                     view.setPadding((ui.px(7)*(1-t)+inner*t).toInt(),0,(ui.px(4)*(1-t)+inner*t).toInt(),0)
-                    play.layoutParams=play.layoutParams.apply{width=(ui.px(44)*(1-t)).toInt()}
+                    play.layoutParams=play.layoutParams.apply{width=(ui.px(48)*(1-t)).toInt()}
                     play.alpha=(1-2*t).coerceAtLeast(0f)
                     play.isEnabled=t<.6f
                     title.alpha=play.alpha;source.alpha=play.alpha
@@ -637,26 +671,29 @@ internal class MusicPage(
             play.gravity = Gravity.CENTER
             play.setPadding(0, 0, 0, 0)
             play.background = PaperMenu.press(ui, Color.TRANSPARENT, 24)
-            view.addView(play, LinearLayout.LayoutParams(ui.px(44), ShelfUi.MATCH))
+            view.addView(play, LinearLayout.LayoutParams(ui.px(48), ShelfUi.MATCH))
             play.setOnClickListener {
-                if (music.isActive && music.current != null) music.toggle() else podcast.toggle()
+                when (activity.playingModule()) {
+                    ModuleTabs.MUSIC -> music.toggle()
+                    ModuleTabs.PODCAST -> podcast.toggle()
+                }
             }
         }
         fun sync() {
             val playing = activity.playingModule()
             val isMusic = playing == ModuleTabs.MUSIC
-            val item: LibraryItem? = podcast.currentItem()
+            val item: LibraryItem? = podcast.displayItem
             val visible = playing >= 0
             view.visibility = if (visible) View.VISIBLE else View.GONE
             if (!visible) return
             if (stripMusic != isMusic) {
                 stripMusic = isMusic
                 val color = if (isMusic) DesignHome.music(true) else DesignHome.podcast(true)
-                glass.color(color.selected(),true)
+                glass.color(color.paper(),true)
                 play.setTextColor(color.accent())
-                source.setTextColor(color.muted())
+                source.setTextColor(if (isMusic) 0xffdce6f7.toInt() else 0xffeee8dd.toInt())
             }
-            val picture = if (isMusic) music.cover else podcast.cover
+            val picture = if (isMusic) music.cover else podcast.displayCover
             val key = if (isMusic) music.current?.folderId
                 else item?.folderId ?: "podcast"
             if ((!isMusic || music.coverHandoff(picture) != CoverHandoff.HOLD) && (artKey != key || bitmap !== picture)) {
@@ -668,9 +705,9 @@ internal class MusicPage(
                 artworkView.background = if (poster) null else ui.rounded(0xff2a4357.toInt(), 19)
                 artwork(artworkView, picture, key)
             }
-            update(title, if (isMusic) music.title else podcast.openingTitle ?: podcast.trackNames.getOrNull(podcast.selected)
-                ?: podcast.albumTitle.orEmpty())
-            update(source, if (isMusic) music.problem ?: ("音乐 · " + music.artist) else "播客 · " + (podcast.albumTitle ?: item?.folder.orEmpty()))
+            update(title, if (isMusic) music.title else podcast.displayChapter ?: podcast.displayAlbum.orEmpty())
+            update(source, if (isMusic) music.problem ?: ("音乐 · " + music.artist)
+                else "播客 · " + (if (podcast.displayChapter == null) item?.folder else podcast.displayAlbum).orEmpty())
             val paused = !(if (isMusic) music.wantsPlayback else podcast.wantsPlayback)
             if (play.tag != paused) {
                 play.tag = paused
@@ -678,7 +715,7 @@ internal class MusicPage(
                 val glyph = activity.getDrawable(if (paused) R.drawable.play_glyph else R.drawable.pause_glyph)!!.mutate()
                 glyph.setTint(0xffe1edff.toInt())
                 glyph.setBounds(0, 0, ui.px(25), ui.px(25))
-                play.setPadding(ui.px(10), 0, ui.px(9), 0)
+                play.setPadding(ui.px(12), 0, ui.px(11), 0)
                 play.setCompoundDrawables(glyph, null, null, null)
             }
             val description = if (paused) "播放" else "暂停"

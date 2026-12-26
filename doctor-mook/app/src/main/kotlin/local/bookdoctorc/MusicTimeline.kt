@@ -8,11 +8,12 @@ import android.view.animation.DecelerateInterpolator
 import android.widget.SeekBar
 
 /** Keep platform range semantics, keyboard and accessibility controls. */
-internal class MusicTimeline private constructor(context: Context, private val dark: Boolean) : SeekBar(context) {
-    constructor(ui: ShelfUi) : this(ui.context, ui.dark)
+internal class MusicTimeline private constructor(context: Context, private val dark: Boolean, private val podcast: Boolean) : SeekBar(context) {
+    @JvmOverloads constructor(ui: ShelfUi, podcast: Boolean = false) : this(ui.context, ui.dark, podcast)
     constructor(context: Context) : this(context, (context.resources.configuration.uiMode and
-        Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES)
-    private val ink = DesignHome.music(dark).accent()
+        Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES, false)
+    private val colors = if (podcast) DesignHome.podcast(dark) else DesignHome.music(dark)
+    private val ink = colors.accent()
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var focus = 0f
     private var animation: ValueAnimator? = null
@@ -31,8 +32,9 @@ internal class MusicTimeline private constructor(context: Context, private val d
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        fill = LinearGradient(0f, 0f, w.coerceAtLeast(1).toFloat(), 0f,
-            if (dark) 0xff88a6dd.toInt() else 0xff738fbd.toInt(), ink, Shader.TileMode.CLAMP)
+        val start = if (podcast) (if (dark) 0xffffc08f.toInt() else 0xffe78451.toInt())
+            else if (dark) 0xff88a6dd.toInt() else 0xff738fbd.toInt()
+        fill = LinearGradient(0f, 0f, w.coerceAtLeast(1).toFloat(), 0f, start, ink, Shader.TileMode.CLAMP)
     }
 
     fun dragging(active: Boolean) {
@@ -82,7 +84,8 @@ internal class MusicTimeline private constructor(context: Context, private val d
         val end = (width - paddingRight).toFloat()
         val x = start + (end - start) * ((visual ?: progress.toFloat()) / max)
         paint.shader = null
-        paint.color = if (dark) 0x39dbe6ff else 0x30233754
+        paint.color = colors.ink()
+        paint.alpha = if (dark) 54 else 44
         canvas.drawRoundRect(start - r, y - r, end + r, y + r, r, r, paint)
         if (!isEnabled) return
         paint.alpha = 255
@@ -94,7 +97,7 @@ internal class MusicTimeline private constructor(context: Context, private val d
         canvas.drawCircle(x, y, (9 + 4 * focus) * dp, paint)
         paint.color = ink
         canvas.drawCircle(x, y, (6 + 2 * focus) * dp, paint)
-        paint.color = if (dark) 0xff1c2942.toInt() else Color.WHITE
+        paint.color = colors.paper()
         canvas.drawCircle(x, y, (2 + focus) * dp, paint)
     }
 }

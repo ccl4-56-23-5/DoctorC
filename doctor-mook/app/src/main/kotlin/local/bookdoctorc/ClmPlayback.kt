@@ -91,6 +91,13 @@ class ClmPlayback private constructor(context: Context) {
         private set
     var openingTitle: String? = null
         private set
+    private var openingItem: LibraryItem? = null
+    private var openingChapter: String? = null
+    private var openingCover: Bitmap? = null
+    val displayAlbum: String? get() = openingTitle ?: albumTitle
+    val displayChapter: String? get() = PlaybackPresentation.chapter(opening, openingChapter, trackNames, selected)
+    val displayCover: Bitmap? get() = if (opening) openingCover else cover
+    val displayItem: LibraryItem? get() = openingItem ?: current
     var cover: Bitmap? = null
         private set
     internal var notificationArtwork: Bitmap? = null
@@ -116,8 +123,9 @@ class ClmPlayback private constructor(context: Context) {
     val albumTitle: String? get() = archive?.title
     val busy: Boolean get() = opening || preparing
     val wantsPlayback: Boolean get() = controller.wantsPlayback()
-    val canSeek: Boolean get() = !busy && duration > 0 && controller.canSeek()
-    internal val canSkipNext: Boolean get() = selected + 1 < trackNames.size || nextAlbum() != null
+    val canSeek: Boolean get() = !busy && error == null && duration > 0 &&
+        (if (controller.isActive()) controller.canSeek() else hasResume)
+    val canSkipNext: Boolean get() = selected + 1 < trackNames.size || nextAlbum() != null
     val tree: Uri? get() = prefs.getString("library_tree", null)?.let(Uri::parse)
 
     init {
@@ -166,7 +174,10 @@ class ClmPlayback private constructor(context: Context) {
         }
     }
 
-    val audioOnly: Boolean get() = controller.audioOnly
+    // A restored, paused book has no live decoder. Zero is a confirmed audio track,
+    // unlike a missing size, which must retain its poster until a format is known.
+    val audioOnly: Boolean get() = if (controller.isActive()) controller.audioOnly
+        else !opening && archive?.let { catalog.sizes.cached(it, selected) } == 0f
     private var openingRatio = 0f
     val videoRatio: Float get() {
         if (opening) return openingRatio
@@ -249,11 +260,11 @@ class ClmPlayback private constructor(context: Context) {
     }
 
     fun open(item: LibraryItem) {
-        MusicPlayback.claimPodcast(app)
         val source = scanned[sourceId(item)] ?: item
         val loaded = current
         val sameArchive = loaded != null && sourceId(source) == sourceId(loaded) && sameRevision(source, loaded)
         if (!opening && sameArchive) {
+            MusicPlayback.claimPodcast(app)
             if (!wantsPlayback && !busy) toggle()
         } else open(source, auto = true)
     }
@@ -263,8 +274,17 @@ class ClmPlayback private constructor(context: Context) {
         val cancellation = CancellationSignal()
         archiveRequest = cancellation
         saveCurrent()
+        val preview = catalog.preview(item)
+        val known = heard.firstOrNull { sourceId(it.item) == sourceId(item) && sameRevision(it.item, item) }
+        openingItem = item
+        openingTitle = known?.title?.takeIf(String::isNotBlank) ?: preview.title
+        openingChapter = if (fresh) null else known?.let {
+            val resume = prefs.getString("resume:" + it.id, null)?.substringBefore('|')?.toIntOrNull()
+            if (resume != null && resume == prefs.getInt("heard_track:" + it.id, -1))
+                prefs.getString("heard_chapter:" + it.id, null) else null
+        }
+        openingCover = preview.cover ?: catalog.smallPreview(item).cover
         opening = true
-        openingTitle = catalog.preview(item).title
         openingRatio = catalog.sizes.preview(item)
         controller.stop()
         if (auto) {
@@ -288,8 +308,9 @@ class ClmPlayback private constructor(context: Context) {
                             notifyChanged()
                         }
                     }
-                    Triple(book, CoverDecoder.decode(book.cover, 1200)?.apply { prepareToDraw() },
-                        CoverDecoder.decode(book.cover, AudiobookCatalog.NOTIFICATION_SIDE)?.apply { prepareToDraw() })
+                    Loaded(book, CoverDecoder.decode(book.cover, 1200)?.apply { prepareToDraw() },
+                        CoverDecoder.decode(book.cover, AudiobookCatalog.NOTIFICATION_SIDE)?.apply { prepareToDraw() },
+                        book.tracks.map { chapterTitle(it.name) })
                 } catch (error: Exception) {
                     book.close()
                     throw error
@@ -305,9 +326,8 @@ class ClmPlayback private constructor(context: Context) {
                     return@post
                 }
                 archiveRequest = null
-                opening = false
-                openingTitle = null
-                loaded.fold(onSuccess = { (book, image, small) ->
+                clearOpening()
+                loaded.fold(onSuccess = { (book, image, small, names) ->
                     archive?.close()
                     archive = book
                     cover = image
@@ -315,25 +335,31 @@ class ClmPlayback private constructor(context: Context) {
                     current = item
                     val revision = scanned[sourceId(item)]?.takeIf { sameRevision(it, item) } ?: item
                     catalog.remember(revision, book.title, book.cover)
-                    trackNames = book.tracks.map { track ->
-                        val name = track.name
-                        if (name.endsWith(".m4a", ignoreCase = true)) name.dropLast(4).trimEnd().ifEmpty { "未命名音轨" }
-                        else name
-                    }
-                    prefs.edit().putString("last_clm_uri", item.uri.toString())
-                        .putString("last_clm_name", item.name)
-                        .putString("last_clm_folder", item.folder).apply()
+                    trackNames = names
                     val previous = if (fresh) null else (prefs.getString("resume:" + book.id, null)
                         ?: ModuleTransfer.resume(library.readableDatabase, book.id))?.split('|')
                     selected = previous?.getOrNull(0)?.toIntOrNull()?.coerceIn(book.tracks.indices) ?: 0
                     position = previous?.getOrNull(1)?.toLongOrNull()?.coerceAtLeast(0) ?: 0
                     hasResume = previous != null && previous.getOrNull(2) == "saved"
-                    duration = 0
+                    duration = PlaybackPresentation.restoredLength(
+                        hasResume, selected, prefs.getInt("heard_track:" + book.id, -1),
+                        prefs.getLong("heard_duration:" + book.id, 0L), position
+                    )
                     if (auto) playTrack(selected, fresh) else loadComments(book, book.tracks[selected])
                 }, onFailure = { error = it.localizedMessage ?: "无法打开 CLM" })
                 notifyChanged()
             }
         }
+    }
+
+    private data class Loaded(val book: ClmArchive, val cover: Bitmap?, val small: Bitmap?, val titles: List<String>)
+
+    private fun clearOpening() {
+        opening = false
+        openingItem = null
+        openingTitle = null
+        openingChapter = null
+        openingCover = null
     }
 
     fun toggle() {
@@ -345,8 +371,7 @@ class ClmPlayback private constructor(context: Context) {
         if (opening) {
             archiveRequest?.cancel()
             archiveRequest = null
-            opening = false
-            openingTitle = null
+            clearOpening()
         }
         saveCurrent()
         controller.pause()
@@ -528,8 +553,13 @@ class ClmPlayback private constructor(context: Context) {
         val book = archive ?: return
         val current = current ?: return
         val item = scanned[sourceId(current)] ?: current
-        prefs.edit().putInt("heard_track:" + book.id, selected)
+        prefs.edit().putString("last_clm_uri", item.uri.toString())
+            .putString("last_clm_name", item.name)
+            .putString("last_clm_folder", item.folder)
+            .putString("heard_chapter:" + book.id, trackNames.getOrNull(selected)?.take(512))
+            .putInt("heard_track:" + book.id, selected)
             .putLong("heard_duration:" + book.id, duration).apply()
+        MusicPlayback.get(app).podcastStarted()
         val record = HeardAlbum(book.id, book.title.take(512), item)
         if (record == heard.firstOrNull()) return
         heard = (listOf(record) + heard.filterNot {

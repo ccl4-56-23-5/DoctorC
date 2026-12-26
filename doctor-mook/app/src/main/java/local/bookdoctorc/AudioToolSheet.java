@@ -31,20 +31,22 @@ import java.util.function.Function;
 final class AudioToolSheet extends LinearLayout {
     private final ShelfUi ui;
     private final int ink, muted, accent, field, active, edge;
+    private TextView detail;
 
     private AudioToolSheet(ShelfUi ui, String title, String subtitle, Runnable dismiss) {
         super(ui.context);
         this.ui = ui;
-        ink = ui.dark ? 0xfff1f4fd : 0xff182840;
-        muted = ui.dark ? 0xffb4c4dd : 0xff506581;
-        accent = ui.dark ? 0xffbbd4ff : 0xff274e8e;
-        field = ui.dark ? 0xff233550 : 0xffe9eef7;
-        active = ui.dark ? 0xff28416a : 0xffe1ebfc;
-        edge = ui.dark ? 0xff3b526f : 0xffdbe4f0;
+        var palette = DesignHome.podcast(ui.dark);
+        ink = palette.ink();
+        muted = palette.muted();
+        accent = palette.accent();
+        field = palette.selected();
+        active = ui.dark ? 0xff473027 : 0xffffeadd;
+        edge = palette.rule();
         setOrientation(VERTICAL);
         setFocusableInTouchMode(true);
         setPadding(ui.dp(16), ui.dp(9), ui.dp(16), ui.dp(14));
-        GradientDrawable card = ContinuousShape.card(ui.dark ? 0xff17263e : 0xfff7f9fd, ui.dp(26));
+        GradientDrawable card = ContinuousShape.card(palette.paper(), ui.dp(26));
         card.setStroke(ui.dp(1), edge);
         setBackground(card);
 
@@ -55,7 +57,7 @@ final class AudioToolSheet extends LinearLayout {
         if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
         names.addView(heading);
         if (!subtitle.isBlank()) {
-            TextView detail = ui.text(subtitle, 13, muted, false);
+            detail = ui.text(subtitle, 13, muted, false);
             detail.setMaxLines(2);
             detail.setEllipsize(TextUtils.TruncateAt.END);
             names.addView(detail);
@@ -90,16 +92,30 @@ final class AudioToolSheet extends LinearLayout {
                          Function<LinearLayout, Consumer<Runnable>> present) {
         List<String> titles = playback.getTrackNames();
         if (titles.isEmpty()) return;
-        String album = playback.getAlbumId(), name = playback.getAlbumTitle();
-        int selected = playback.getSelected();
-        String count = titles.size() + " 章";
-        AudioToolSheet sheet = new AudioToolSheet(ui, "章节目录",
-                TextUtils.isEmpty(name) ? count : name + "  ·  " + count, dismiss);
+        AudioToolSheet sheet = new AudioToolSheet(ui, "章节目录", chapterSummary(playback), dismiss);
         ListView list = new GentleEdge.Rows(ui.context);
         list.setDivider(null);
         list.setCacheColorHint(Color.TRANSPARENT);
         list.setSelector(DesignHome.cardSurface(ui,Color.TRANSPARENT,0));
-        list.setAdapter(sheet.new Chapters(titles, selected));
+        Chapters chapters = sheet.new Chapters(playback);
+        list.setAdapter(chapters);
+        sheet.addOnAttachStateChangeListener(new OnAttachStateChangeListener() {
+            final Runnable changed = () -> {
+                boolean switching = playback.getOpeningTitle() != null;
+                list.setEnabled(!switching);
+                if (switching) return;
+                boolean replaced = chapters.titles != playback.getTrackNames();
+                if (!replaced && chapters.selected == playback.getSelected()) return;
+                chapters.sync(playback);
+                chapters.notifyDataSetChanged();
+                if (replaced) {
+                    sheet.detail.setText(chapterSummary(playback));
+                    list.setSelection(Math.max(0, chapters.selected - 1));
+                }
+            };
+            @Override public void onViewAttachedToWindow(View v) { playback.addObserver(changed); changed.run(); }
+            @Override public void onViewDetachedFromWindow(View v) { playback.removeObserver(changed); }
+        });
         FrameLayout chapterHost=new FrameLayout(ui.context);
         chapterHost.addView(list);
         list.setPadding(0,0,0,ui.dp(56));
@@ -110,25 +126,38 @@ final class AudioToolSheet extends LinearLayout {
         locate.setContentDescription("定位当前章节");
         locate.setBackground(new FloatingGlass(locate,ui,()->list,sheet.field,false));
         locate.setOnClickListener(v->{
-            if(Objects.equals(album,playback.getAlbumId()))
+            if(list.isEnabled())
                 list.smoothScrollToPositionFromTop(playback.getSelected(),list.getHeight()/2-ui.dp(40),280);
         });
         chapterHost.addView(locate,new FrameLayout.LayoutParams(ui.dp(48),ui.dp(48),Gravity.END|Gravity.BOTTOM));
         sheet.addView(chapterHost, new LayoutParams(ShelfUi.MATCH, 0, 1));
         Consumer<Runnable> close = present.apply(sheet);
-        list.setOnItemClickListener((parent, row, index, id) -> close.accept(() -> {
-            if (Objects.equals(album, playback.getAlbumId())) playback.selectTrack(index);
-        }));
-        if (selected >= 0 && selected < titles.size()) list.setSelection(Math.max(0, selected - 1));
+        list.setOnItemClickListener((parent, row, index, id) -> {
+            // A notification or automatic advance can change chapters while this sheet closes.
+            String album = playback.getAlbumId();
+            boolean current = index == playback.getSelected() && playback.getError() == null;
+            close.accept(() -> {
+                if (!current && Objects.equals(album, playback.getAlbumId()) &&
+                        (index != playback.getSelected() || playback.getError() != null)) playback.selectTrack(index);
+            });
+        });
+        list.setSelection(Math.max(0, chapters.selected - 1));
+    }
+
+    private static String chapterSummary(ClmPlayback playback) {
+        String name = playback.getAlbumTitle(), count = playback.getTrackNames().size() + "章";
+        return TextUtils.isEmpty(name) ? count : name + "  ·  " + count;
     }
 
     private final class Chapters extends BaseAdapter {
-        private final List<String> titles;
-        private final int selected;
+        private List<String> titles;
+        private int selected;
 
-        Chapters(List<String> titles, int selected) {
-            this.titles = titles;
-            this.selected = selected;
+        Chapters(ClmPlayback playback) { sync(playback); }
+
+        void sync(ClmPlayback playback) {
+            titles = playback.getTrackNames();
+            selected = playback.getSelected();
         }
 
         @Override public int getCount() { return titles.size(); }
@@ -136,7 +165,7 @@ final class AudioToolSheet extends LinearLayout {
         @Override public long getItemId(int index) { return index; }
         @Override public View getView(int index, View recycled, ViewGroup parent) {
             ChapterRow row = recycled instanceof ChapterRow existing ? existing : new ChapterRow();
-            row.bind(index, getItem(index), index == selected);
+            row.bind(index, getItem(index), index == selected, getCount());
             return row;
         }
     }
@@ -162,10 +191,16 @@ final class AudioToolSheet extends LinearLayout {
             addView(badge);
         }
 
-        void bind(int index, String value, boolean current) {
+        void bind(int index, String value, boolean current, int count) {
+            int digits = Math.max(2, Integer.toString(count).length());
+            int width = Math.max(ui.dp(43), (int) Math.ceil(number.getPaint().measureText("0") * digits) + ui.dp(10));
+            if (number.getLayoutParams().width != width) {
+                number.getLayoutParams().width = width;
+                number.requestLayout();
+            }
             number.setText(String.format(Locale.ROOT, "%02d", index + 1));
             number.setTextColor(current ? accent : muted);
-            title.setText(value);
+            title.setText(PlaybackPresentation.directoryTitle(value, index));
             title.setTypeface(Typeface.create(current ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
             badge.setVisibility(current ? VISIBLE : GONE);
             setBackground(current ? ui.cardShape(active) : null);
@@ -183,7 +218,9 @@ final class AudioToolSheet extends LinearLayout {
         sheet.addView(scroll, new LayoutParams(ShelfUi.MATCH, 0, 1));
 
         LinearLayout rateTitle = ui.row();
-        TextView speedLabel = ui.text("播放倍速（自动记忆）", 15, sheet.ink, true);
+        LinearLayout speedLabel = ui.column();
+        speedLabel.addView(ui.text("播放倍速", 15, sheet.ink, true));
+        speedLabel.addView(ui.text("自动记忆", 12, sheet.muted, false));
         rateTitle.addView(speedLabel, new LayoutParams(0, ShelfUi.WRAP, 1));
         EditText speed = sheet.number("播放倍速", Float.toString(playback.getSpeed()), true);
         rateTitle.addView(sheet.unitField(speed, "×"), new LayoutParams(ui.dp(106), ShelfUi.WRAP));
@@ -196,7 +233,7 @@ final class AudioToolSheet extends LinearLayout {
         rate.setThumbTintList(ColorStateList.valueOf(sheet.accent));
         rate.setProgressTintList(ColorStateList.valueOf(sheet.accent));
         rate.setProgressBackgroundTintList(ColorStateList.valueOf(sheet.edge));
-        body.addView(rate, new LayoutParams(ShelfUi.MATCH, ui.dp(37)));
+        body.addView(rate, new LayoutParams(ShelfUi.MATCH, ui.dp(48)));
         LinearLayout range = ui.row();
         range.setPadding(ui.dp(8), 0, ui.dp(8), 0);
         range.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
@@ -229,8 +266,9 @@ final class AudioToolSheet extends LinearLayout {
         EditText outro = sheet.skip(skips, "跳过片尾", playback.getOutro());
         body.addView(skips);
         TextView save = ui.action("保存设置", () -> {});
-        save.setTextColor(ui.dark ? 0xff142748 : Color.WHITE);
-        save.setBackground(sheet.press(ui.dark ? 0xffbdd2fc : 0xff305794, 15));
+        save.setMinHeight(ui.dp(48));
+        save.setTextColor(ui.dark ? DesignHome.podcast(true).canvas() : Color.WHITE);
+        save.setBackground(sheet.press(sheet.accent, 15));
         LayoutParams footer = new LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP);
         footer.topMargin = ui.dp(12);
         sheet.addView(save, footer);
@@ -278,7 +316,7 @@ final class AudioToolSheet extends LinearLayout {
         LinearLayout group = ui.row();
         group.setBackground(ui.cardShape(field));
         group.setPadding(ui.dp(11), 0, ui.dp(10), 0);
-        group.addView(input, new LayoutParams(0, ui.dp(46), 1));
+        group.addView(input, new LayoutParams(0, ui.dp(48), 1));
         TextView suffix = ui.text(unit, 13, muted, false);
         suffix.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         group.addView(suffix);
@@ -286,7 +324,7 @@ final class AudioToolSheet extends LinearLayout {
     }
 
     private RippleDrawable press(int fill, int radius) {
-        int ripple = ui.dark ? 0x42d4e1fb : 0x315277af;
+        int ripple = fill == accent ? 0x36ffffff : (accent & 0x00ffffff) | 0x28000000;
         return new RippleDrawable(ColorStateList.valueOf(ripple),
                 ui.rounded(fill, radius), ui.rounded(Color.WHITE, radius));
     }

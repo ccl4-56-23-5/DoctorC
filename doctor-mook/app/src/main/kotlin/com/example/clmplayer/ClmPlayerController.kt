@@ -17,6 +17,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.extractor.DefaultExtractorsFactory
 
@@ -65,8 +67,13 @@ internal class ClmPlayerController(private val context: Context) {
     private var resumeMs: Long? = null
     private var introMs = 0L
     private var outroMs = 0L
+    // Media3 handles decoder initialization failures itself. Some codecs initialize
+    // but reject the first buffer. Exclude that decoder for this controller only.
+    @Volatile private var failedVideoDecoder: String? = null
+    private var retriedVideo = false
 
     fun play(archive: ClmArchive, track: ClmTrack, resumeMs: Long?, playbackSpeed: Float, introMs: Long, outroMs: Long, hint: Float) {
+        retriedVideo = false
         prepared = false
         frameReady = false
         this.resumeMs = resumeMs
@@ -101,6 +108,13 @@ internal class ClmPlayerController(private val context: Context) {
                 DefaultAudioSink.Builder(context).setEnableFloatOutput(false)
                     .setEnableAudioOutputPlaybackParameters(false).setAudioProcessorChain(speech).build()
         }.setEnableAudioOutputPlaybackParameters(false).setEnableAudioFloatOutput(false)
+            .setEnableDecoderFallback(true)
+            .setMediaCodecSelector { mime, secure, tunneled ->
+                val codecs = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunneled)
+                val rejected = failedVideoDecoder
+                if (rejected == null || secure || tunneled || !mime.startsWith("video/")) codecs
+                else codecs.filterNot { it.name == rejected }.ifEmpty { codecs }
+            }
         val media = ExoPlayer.Builder(context, renderers)
             .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(5000, 15000, 250, 750).build()).build()
         player = media
@@ -148,6 +162,17 @@ internal class ClmPlayerController(private val context: Context) {
             }
             override fun onPlayerError(error: PlaybackException) {
                 if (player !== media) return
+                val bad = (error.cause as? MediaCodecDecoderException)?.codecInfo
+                if (!retriedVideo && error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED &&
+                    bad != null && !bad.secure && bad.mimeType.startsWith("video/") &&
+                    runCatching { MediaCodecSelector.DEFAULT.getDecoderInfos(bad.mimeType, false, false)
+                        .any { it.name != bad.name } }.getOrDefault(false)) {
+                    retriedVideo = true
+                    failedVideoDecoder = bad.name
+                    // Reuse the source, player, surface, current position and play/pause intent.
+                    media.prepare()
+                    return
+                }
                 stop(); onError?.invoke("媒体无法播放（${error.errorCodeName}）")
             }
         })

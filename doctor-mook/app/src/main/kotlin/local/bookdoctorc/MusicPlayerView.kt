@@ -17,7 +17,6 @@ import android.widget.TextView
 import kotlin.math.roundToInt
 
 import local.bookdoctorc.MusicPage.Companion.colors
-import local.bookdoctorc.MusicPage.Companion.iconButton
 import local.bookdoctorc.MusicPage.Companion.label
 import local.bookdoctorc.MusicPage.Companion.artwork
 import local.bookdoctorc.MusicPage.Companion.update
@@ -29,6 +28,19 @@ import local.bookdoctorc.MusicPage.Companion.MODE_ICONS
 import local.bookdoctorc.MusicPage.Row
 
 internal class MusicPlayerView(private val activity: MainActivity, private val ui: ShelfUi, private val music: MusicPlayback) {
+    companion object {
+        @JvmStatic fun bindHeading(heading: TextView, music: MusicPlayback) {
+            observe(heading, music, Runnable {
+                update(heading, when {
+                    music.current == null -> "音乐"
+                    music.problem != null -> "播放中断"
+                    music.wantsPlayback -> "正在播放"
+                    else -> "已暂停"
+                })
+            })
+        }
+    }
+
     val view = ui.column()
     val backdrop = MusicPlayerBackdrop(ui)
     private val cover = MusicPage.cardImage(ui)
@@ -41,8 +53,33 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
     private val position = ui.text("", 11, colors.muted(), false)
     private val duration = ui.text("", 11, colors.muted(), false)
     private val seek = MusicTimeline(ui)
-    private val action = iconButton(ui, if (ui.dark) 0xff17243a.toInt() else Color.WHITE)
-    private val mode = iconButton(ui, colors.ink())
+    private val primarySize = if (activity.resources.configuration.screenWidthDp < 352) 60 else 68
+    private val action = PlayerControls.button(ui, R.drawable.play_glyph, "播放",
+        if (ui.dark) colors.paper() else Color.WHITE, colors.accent(), primarySize, 34, music::toggle)
+    private val previous = PlayerControls.button(ui, R.drawable.previous_glyph, "上一首",
+        colors.ink(), Color.TRANSPARENT, 56, 32, music::previous)
+    private val next = PlayerControls.button(ui, R.drawable.next_glyph, "下一首",
+        colors.ink(), Color.TRANSPARENT, 56, 32) { music.next() }
+    private val modeHint = ui.text("", 12, colors.accent(), true).apply {
+        gravity = Gravity.CENTER
+        isSingleLine = true
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+    }
+    private val hideMode = Runnable {
+        modeHint.animate().alpha(0f).setDuration(140).setInterpolator(Transitions.EASE)
+            .withEndAction { modeHint.text = "" }.start()
+    }
+    private val mode = PlayerControls.button(ui, MODE_ICONS[music.modeIndex()], "播放模式",
+        colors.accent(), Color.TRANSPARENT, 48, 24) {
+        music.cycleMode()
+        modeHint.removeCallbacks(hideMode)
+        modeHint.animate().cancel()
+        modeHint.alpha = 1f
+        modeHint.text = music.currentModeName()
+        modeHint.postDelayed(hideMode, 1600L)
+    }
+    private val queue = PlayerControls.button(ui, R.drawable.queue_glyph, "播放队列",
+        colors.accent(), Color.TRANSPARENT, 48, 24, ::openQueue)
     private val artStage = DissolveLayout(activity)
     private val coverFace = FrameLayout(activity)
     private val lyrics = LyricViewport(ui, ::tapLyric) { down ->
@@ -52,16 +89,17 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
     private val scroll = lyrics.scroll
     private val words = ui.column()
     private val rateButton = ui.action("1×") {}.apply {
-        setPadding(ui.px(4), 0, 0, 0)
-        gravity = Gravity.END or Gravity.CENTER_VERTICAL
-        background = PaperMenu.press(ui, Color.TRANSPARENT, 20)
+        gravity = Gravity.CENTER
+        background = android.graphics.drawable.InsetDrawable(
+            PaperMenu.press(ui, colors.control(), 18), 0, ui.px(6), 0, ui.px(6))
+        setPadding(ui.px(10), 0, ui.px(9), 0)
         val chevron = activity.getDrawable(R.drawable.rate_chevron)!!.mutate()
-        chevron.setTint(colors.muted())
+        chevron.setTint(colors.accent())
         setCompoundDrawablesWithIntrinsicBounds(null, null, chevron, null)
         compoundDrawablePadding = ui.px(3)
         setSingleLine()
         setAutoSizeTextTypeUniformWithConfiguration(11, 15, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
-        setTextColor(colors.muted())
+        setTextColor(colors.accent())
         setOnClickListener { SpeedSheet.open(activity, ui, music, it) }
     }
     private val lyricMotion = MotionProgress(440, Transitions.OPEN_CLOSE, ::lyricFrame)
@@ -92,10 +130,11 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
     init {
         val config = activity.resources.configuration
         val wide = TabletLayout.wide(ui)
-        view.setPadding(0, ui.px(if (wide) 28 else 17), 0, ui.px(26))
+        val compact = config.screenHeightDp < 740 || config.fontScale > 1.2f
+        view.setPadding(0, ui.px(if (wide) 28 else if (compact) 8 else 17), 0, ui.px(if (compact) 12 else 24))
         val side = ui.px(if (wide) minOf(414, (config.screenWidthDp - 148) / 2,
             (config.screenHeightDp * .65f).roundToInt()) else
-            minOf(346, config.screenWidthDp - 64, (config.screenHeightDp * .45f).roundToInt()).coerceAtLeast(132))
+            minOf(346, config.screenWidthDp - 64, (config.screenHeightDp * (if (compact) .39f else .45f)).roundToInt()).coerceAtLeast(132))
         coverFace.addView(cover, FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH))
         artStage.addView(coverFace, FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH))
         // Keep both masked children at Z=0 so the renderer cannot reorder them outside the clip.
@@ -123,24 +162,20 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
             view.addView(console)
         } else {
             view.addView(artStage, stageSize)
-            val controlWidth = ui.px(minOf(346, config.screenWidthDp - 64).coerceAtLeast(166))
+            val controlWidth = ui.px(minOf(346, config.screenWidthDp - 48).coerceAtLeast(252))
             view.addView(controls, LinearLayout.LayoutParams(controlWidth, ShelfUi.WRAP, 1f).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
-                topMargin = ui.px(18)
+                topMargin = ui.px(if (compact) 14 else 24)
             })
         }
         val track = ui.row().apply { gravity = Gravity.CENTER_VERTICAL }
         if (Build.VERSION.SDK_INT >= 28) title.isAccessibilityHeading = true
-        val caption = ui.text("正在播放", 11, colors.accent(), true)
-        caption.letterSpacing = .16f
-        caption.setPadding(0,0,0,ui.px(6))
-        controls.addView(caption)
         controls.addView(title)
         sub.maxLines = 2
         track.addView(sub, LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1f))
-        track.addView(rateButton, LinearLayout.LayoutParams(ui.px(90), ui.px(44)))
+        track.addView(rateButton, LinearLayout.LayoutParams(ui.px(90), ui.px(48)).apply { marginStart = ui.px(8) })
         controls.addView(track)
-        controls.addView(View(activity), LinearLayout.LayoutParams(1, ui.px(16), if (wide) 0f else .24f))
+        controls.addView(View(activity), LinearLayout.LayoutParams(1, ui.px(if (compact) 4 else 12), if (wide) 0f else .45f))
         listOf(position, duration).forEach {
             it.fontFeatureSettings = "tnum"
             it.textSize = 12f
@@ -164,29 +199,23 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
                 music.seekTo(music.duration * bar.progress / bar.max)
             }
         })
-        controls.addView(seek, LinearLayout.LayoutParams(ShelfUi.MATCH, ui.px(44)))
+        controls.addView(seek, LinearLayout.LayoutParams(ShelfUi.MATCH, ui.px(48)))
         val ruler = ui.row()
+        ruler.setPadding(seek.paddingLeft, 0, seek.paddingRight, 0)
         ruler.addView(position, LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1f))
-        ruler.addView(duration)
+        ruler.addView(modeHint, LinearLayout.LayoutParams(ShelfUi.WRAP, ShelfUi.WRAP))
+        duration.gravity = Gravity.END
+        ruler.addView(duration, LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1f))
         controls.addView(ruler)
-        controls.addView(View(activity), LinearLayout.LayoutParams(1, ui.px(if (wide) 38 else 32), 1f))
+        controls.addView(View(activity), LinearLayout.LayoutParams(1, ui.px(if (compact) 16 else 30), if (wide) 0f else .55f))
         val buttons = ui.row().apply { gravity = Gravity.CENTER_VERTICAL }
-        mode.setOnClickListener { music.cycleMode() }
-        val queue = transport(R.drawable.queue_glyph, "播放队列") {}
-        queue.setOnClickListener { showQueue(queue) }
-        val previous = transport(R.drawable.previous_glyph, "上一首", music::previous)
-        val next = transport(R.drawable.next_glyph, "下一首") { music.next() }
-        action.background = PaperMenu.press(ui, colors.accent(), 34)
-        action.setImageResource(R.drawable.play_glyph)
-        action.contentDescription = "播放"
-        action.setOnClickListener { music.toggle() }
-        val primary = ui.px(if (wide) 68 else 64)
+        val primary = ui.px(primarySize)
         for (item in listOf(mode, previous, action, next, queue)) {
             if (item === action) buttons.addView(item, LinearLayout.LayoutParams(primary, primary))
-            else buttons.addView(item, LinearLayout.LayoutParams(0, ui.px(48), 1f))
+            else buttons.addView(item, LinearLayout.LayoutParams(0,
+                ui.px(if (item === previous || item === next) 56 else 48), 1f))
         }
-        buttons.background = ui.rounded(colors.card(), 40)
-        buttons.setPadding(ui.px(4),ui.px(5),ui.px(4),ui.px(5))
+        buttons.clipChildren = false
         controls.addView(buttons)
         view.setTag(R.id.player_parts, PlayerMorph.Player(backdrop, artStage, title, sub,
             rateButton, seek, position, duration, buttons, cover))
@@ -194,6 +223,9 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
         view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) = Unit
             override fun onViewDetachedFromWindow(v: View) {
+                modeHint.removeCallbacks(hideMode)
+                modeHint.animate().cancel()
+                modeHint.text = ""
                 lyricMotion.stop()
                 lyricMotion.set(if (lyricsShown) 1f else 0f)
             }
@@ -202,12 +234,7 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
         sync()
     }
 
-    private fun transport(resource: Int, description: String, click: () -> Unit) =
-        iconButton(ui, colors.ink()).apply {
-            setImageResource(resource)
-            contentDescription = description
-            setOnClickListener { click() }
-        }
+    private fun openQueue() { showQueue(queue) }
 
     private fun toggleLyrics() {
         lyricsShown = !lyricsShown
@@ -347,15 +374,29 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
         shell.background = ContinuousShape.card(colors.card(), ui.dp(24f).toFloat())
         val header = ui.row()
         header.gravity = Gravity.CENTER_VERTICAL
-        header.addView(ui.text("播放队列", 18, colors.ink(), true), LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1f))
+        header.setPadding(ui.px(5), 0, 0, ui.px(4))
+        header.addView(ui.text("播放队列", 19, colors.ink(), true), LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1f))
         shell.addView(header)
-        val queueScroll = TrackViewport(activity)
+        // Size the sheet on its first measure. Resizing the host from a child's
+        // layout callback can be lost while the menu is being positioned.
+        val cap = ui.px(minOf(activity.resources.configuration.screenHeightDp / 2, 368))
+        val queueScroll = object : TrackViewport(activity) {
+            override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+                val available = if (MeasureSpec.getMode(heightSpec) == MeasureSpec.UNSPECIFIED) cap
+                    else minOf(cap, MeasureSpec.getSize(heightSpec))
+                super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(available, MeasureSpec.AT_MOST))
+            }
+        }
         val body = ui.column()
         queueScroll.addView(body)
-        val height = minOf(activity.resources.configuration.screenHeightDp / 2, 368)
-        shell.addView(TrackLocator.wrap(ui, music, queueScroll, body), LinearLayout.LayoutParams(ShelfUi.MATCH, ui.px(height)))
+        val queueHost = TrackLocator.wrap(ui, music, queueScroll, body)
+        shell.addView(queueHost, LinearLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP))
         val close = activity.showSettingsMenu(shell, anchor, Runnable {})
-        header.addView(button(ui, colors, "关闭", { close.accept(null) }))
+        header.addView(button(ui, colors, "关闭", { close.accept(null) }).apply {
+            minimumWidth = ui.px(48)
+            minimumHeight = ui.px(48)
+            gravity = Gravity.CENTER
+        })
         var rows = emptyList<Row>()
         var members = emptyList<MusicStore.Song>()
         observe(shell, music, Runnable {
@@ -384,8 +425,14 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
             artwork(cover, bitmap, key)
             backdrop.show(bitmap, key?.let(::fallbackArt) ?: 0)
         }
-        update(title, music.title)
-        update(sub, music.problem ?: music.artist)
+        update(title, if (selected != null) music.title else music.lastTitle.ifBlank { "音乐" })
+        update(sub, if (selected != null) music.problem ?: music.artist
+            else if (music.scanning) "正在恢复曲目…" else "曲目不可用，请检查音乐文件夹")
+        PlayerControls.available(action, selected != null)
+        PlayerControls.available(previous, selected != null && music.canSkipPrevious)
+        PlayerControls.available(next, selected != null && music.canSkipNext)
+        PlayerControls.available(queue, selected != null && music.currentInLibrary() != null)
+        PlayerControls.available(rateButton, selected != null)
         if (!seeking) {
             update(position, timestamp(music.position))
             val progress = if (music.duration > 0)
@@ -401,8 +448,7 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
         val stopped = !music.wantsPlayback
         if (paused != stopped) {
             paused = stopped
-            action.setImageResource(if (paused) R.drawable.play_glyph else R.drawable.pause_glyph)
-            action.contentDescription = if (paused) "播放" else "暂停"
+            PlayerControls.playing(action, !paused)
         }
         if (seek.isEnabled != ready) seek.isEnabled = ready
         if (modeIndex != music.modeIndex()) {

@@ -39,7 +39,7 @@ internal object SpeedSheet {
                 setPadding(0, 0, 0, 0)
                 minWidth = 0
             }
-            parent.addView(item, LinearLayout.LayoutParams(0, ui.dp(44f), 1f).apply {
+            parent.addView(item, LinearLayout.LayoutParams(0, ui.dp(48f), 1f).apply {
                 setMargins(ui.dp(3f), ui.dp(3f), ui.dp(3f), ui.dp(3f))
             })
             return item

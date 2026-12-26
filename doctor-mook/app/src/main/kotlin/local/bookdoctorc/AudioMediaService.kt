@@ -31,7 +31,7 @@ class AudioMediaService : Service() {
 
     private lateinit var playback: ClmPlayback
     private lateinit var music: MusicPlayback
-    private val isMusic: Boolean get() = music.isActive && music.current != null
+    private val isMusic: Boolean get() = music.isActive
     private lateinit var session: MediaSession
     private lateinit var notifications: NotificationManager
     private lateinit var playerIntent: PendingIntent
@@ -51,8 +51,11 @@ class AudioMediaService : Service() {
         music = MusicPlayback.get(this)
         notifications = getSystemService(NotificationManager::class.java)
         notifications.createNotificationChannel(NotificationChannel(CHANNEL, "音频播放", NotificationManager.IMPORTANCE_LOW))
+        // An identical, payload-free intent can be treated as a task resume on repeat
+        // taps. Android would crossfade from the previous list snapshot over the player.
         playerIntent = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java)
-            .setAction(OPEN_PLAYER).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            .setAction(OPEN_PLAYER).putExtra("local.bookdoctorc.extra.ENTRY", "media_session")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         session = MediaSession(this, "MookDoctorC 音频")
         session.setSessionActivity(playerIntent)
@@ -109,12 +112,10 @@ class AudioMediaService : Service() {
     private fun sync(forcePosition: Boolean = false) {
         val musicActive = isMusic
         val opening = if (musicActive) null else playback.openingTitle
-        val album = if (musicActive) music.artist else opening ?: playback.albumTitle.orEmpty()
+        val album = if (musicActive) music.artist else playback.displayAlbum.orEmpty()
         val title = when {
             musicActive -> music.title
-            opening != null -> "正在读取音轨…"
-            album.isEmpty() -> "音频播放"
-            else -> playback.trackNames.getOrNull(playback.selected) ?: album
+            else -> playback.displayChapter ?: album.ifEmpty { "音频播放" }
         }
         val next = if (musicActive) Track(title, album, music.duration, music.notificationArtwork)
             else Track(title, album, if (opening == null) playback.duration else 0,

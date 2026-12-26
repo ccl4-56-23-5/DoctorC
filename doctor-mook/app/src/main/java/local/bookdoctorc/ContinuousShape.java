@@ -163,9 +163,23 @@ final class ContinuousShape extends GradientDrawable {
         p.close();
     }
     private static final ThreadLocal<Path> buffer=ThreadLocal.withInitial(Path::new);
+    static void videoOutline(Outline out, float l, float t, float r, float b, float radius) {
+        outline(out, l, t, r, b, radius, true);
+    }
     static void outline(Outline out,int l,int t,int r,int b,float d){
-        if(Build.VERSION.SDK_INT<33){out.setRoundRect(l,t,r,b,d);return;}
-        Path path=buffer.get();path.rewind();add(path,l,t,r,b,d);out.setPath(path);
+        outline(out, l, t, r, b, d, false);
+    }
+    private static void outline(Outline out, float l, float t, float r, float b, float radius, boolean video) {
+        if (r <= l || b <= t) { out.setEmpty(); return; }
+        if (Build.VERSION.SDK_INT < 33) {
+            out.setRoundRect(Math.round(l), Math.round(t), Math.round(r), Math.round(b), radius);
+            return;
+        }
+        Path path = buffer.get();
+        path.rewind();
+        if (video) cardPath(path, l, t, r, b, CardGeometry.videoExtent(radius));
+        else add(path, l, t, r, b, radius);
+        out.setPath(path);
     }
     static void outline(Outline out,Rect b,float d){outline(out,b.left,b.top,b.right,b.bottom,d);}
     static void draw(Canvas canvas,RectF box,float radius,Paint paint){

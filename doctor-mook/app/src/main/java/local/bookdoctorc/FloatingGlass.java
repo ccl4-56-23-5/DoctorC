@@ -41,7 +41,7 @@ final class FloatingGlass extends Drawable implements View.OnAttachStateChangeLi
     void color(int color,boolean strip){
         optics.surface(color);
         // The optical layer already applies its 20% tint. Only the text strip needs a second wash.
-        tint.setColor(strip ? (color & 0xffffff) | 0x99000000 : Color.TRANSPARENT);
+        tint.setColor(strip ? (color & 0xffffff) | 0xc4000000 : Color.TRANSPARENT);
         invalidateSelf();
     }
     @Override public void draw(Canvas c){

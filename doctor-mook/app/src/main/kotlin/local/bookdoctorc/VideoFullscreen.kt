@@ -128,10 +128,20 @@ internal class VideoFullscreen(
     private var closing = false
     private val start = IntArray(2)
     private val origin = IntArray(2)
-    private val radius = ui.dp(18f)
+    private val radius = ui.dp(CardGeometry.VIDEO_RADIUS_DP.toFloat())
     private val outline = object : android.view.ViewOutlineProvider() {
         override fun getOutline(view: View, out: android.graphics.Outline) {
-            ContinuousShape.outline(out, 0, 0, view.width, view.height, minOf(minOf(view.width, view.height) / 2f, radius * (1 - fraction) / stage.scaleX.coerceAtLeast(.01f)))
+            // The transition texture excludes letterboxing. Project the OUTER frame
+            // into its coordinates so the last returning frame matches the inline one.
+            val factor = (1f - fraction) / stage.scaleX.coerceAtLeast(.01f)
+            val left = inline.left * factor
+            val top = inline.top * factor
+            val right = (destination.width - inline.right) * factor
+            val bottom = (destination.height - inline.bottom) * factor
+            val extent = CardGeometry.videoExtent(radius * factor)
+            if (minOf(left, right) >= extent || minOf(top, bottom) >= extent)
+                out.setRect(0, 0, view.width, view.height)
+            else ContinuousShape.videoOutline(out, -left, -top, view.width + right, view.height + bottom, radius * factor)
         }
     }
     private val slider = SeekBar(activity)

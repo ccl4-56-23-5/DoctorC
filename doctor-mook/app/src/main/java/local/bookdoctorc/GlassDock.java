@@ -102,7 +102,7 @@ final class GlassDock extends LinearLayout {
         }
 
         // Only protect the glyphs. Keep the optical edges and inter-item gaps clear.
-        void shield(Canvas canvas, int surface, float amount) {
+        void shield(Canvas canvas, int surface) {
             float radius = groupHeight() * .76f;
             if (radius <= 0) return;
             if (shieldSurface != surface || shieldSize != radius) {
@@ -110,14 +110,13 @@ final class GlassDock extends LinearLayout {
                 shieldSurface = surface;
                 int rgb = surface & 0xffffff;
                 contrast.setShader(new RadialGradient(0, 0, radius,
-                        new int[]{0xc0000000 | rgb, 0x89000000 | rgb, rgb},
-                        new float[]{0, .54f, 1}, Shader.TileMode.CLAMP));
+                        new int[]{0xec000000 | rgb, 0xdf000000 | rgb, 0xb8000000 | rgb, rgb},
+                        new float[]{0, .52f, .71f, 1}, Shader.TileMode.CLAMP));
                 label.setShadowLayer(ui.dp(2), 0, 0, surface);
             }
             int save = canvas.save();
             canvas.translate((getLeft() + getRight()) * .5f, getTop() + (icon.getTop() + label.getBottom()) * .5f);
             canvas.scale(.83f, 1);
-            contrast.setAlpha(Math.round(255 * amount));
             canvas.drawCircle(0, 0, radius, contrast);
             canvas.restoreToCount(save);
         }
@@ -228,7 +227,7 @@ final class GlassDock extends LinearLayout {
     }
 
     private void colorLabels() {
-        int inactive = colors == null ? ui.secondary : colors.muted();
+        int inactive = colors == null ? ui.secondary : ShelfUi.mix(colors.muted(), colors.ink(), .18f);
         int accent = colors == null ? ui.accent : colors.accent();
         for (int i : visible) {
             float fill = Math.max(0, 1 - Math.abs(selection - indexOf(i)));
@@ -347,18 +346,16 @@ final class GlassDock extends LinearLayout {
                 indicator.height() * .5f);
         // Like the tray, the travelling capsule samples the page directly, never the tray or its labels.
         drawGlass(canvas, lens, indicator, dirty, radius);
-        paint.setColor(((colors == null ? ui.accent : colors.accent()) & 0xffffff) | (ui.dark ? 0x38000000 : 0x29000000));
-        canvas.drawRoundRect(indicator, radius, radius, paint);
         int under = canvas.save();
         // Shield is clipped to the actual stadium. Avoid a foreground halo beyond the glass.
         shieldPath.rewind();
         shieldPath.addRoundRect(tray, tray.height() / 2, tray.height() / 2, Path.Direction.CW);
         canvas.clipPath(shieldPath);
-        for (int i : visible) {
-            float distance = Math.min(1f, Math.abs(selection - indexOf(i)));
-            tabs[i].shield(canvas, dockSurface, .55f + distance * .45f);
-        }
+        for (int i : visible) tabs[i].shield(canvas, dockSurface);
         canvas.restoreToCount(under);
+        // Preserve the travelling capsule's hue without admitting text through the selected label.
+        paint.setColor(((colors == null ? ui.accent : colors.accent()) & 0xffffff) | (ui.dark ? 0x38000000 : 0x29000000));
+        canvas.drawRoundRect(indicator, radius, radius, paint);
         dirty = false;
     }
 

@@ -71,7 +71,7 @@ final class DanmakuOptions {
             });
             slider.setProgress(prefs.getInt(keys[i],defaults[i]));
             label.setText(a.getString(R.string.comment_value,slider.getProgress(),units[i]));
-            panel.addView(slider,new LinearLayout.LayoutParams(-1,ui.dp(44)));
+            panel.addView(slider,new LinearLayout.LayoutParams(-1,ui.dp(48)));
         }
         TextView hint=ui.text("",13,colors.muted(),false);
         hint.setText(a.getString(R.string.comment_status,ClmPlayback.get(a).getCommentStatus()));

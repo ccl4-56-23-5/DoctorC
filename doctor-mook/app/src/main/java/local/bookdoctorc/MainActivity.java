@@ -123,18 +123,25 @@ public final class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 29) bookNavigationContrast = getWindow().isNavigationBarContrastEnforced();
         library = Library.get(this);
         playback = ClmPlayback.get(this);
-        boolean fromMedia = state == null && AudioMediaService.OPEN_PLAYER.equals(getIntent().getAction());
+        boolean fromMedia = AudioMediaService.OPEN_PLAYER.equals(getIntent().getAction())
+                && (state == null || !state.getBoolean("mediaIntentConsumed"));
         files = new SourceFiles(this);
         preferences = getSharedPreferences("reader", MODE_PRIVATE);
         moduleTabs = new ModuleTabs(preferences);
         music = MusicPlayback.get(this);
         pageIndex = moduleTabs.startup();
         recordModule = pageIndex;
-        if (fromMedia) pageIndex = moduleTabs.preferred(music.isActive() ? ModuleTabs.MUSIC : ModuleTabs.PODCAST);
         coverAtlas = BitmapFactory.decodeResource(getResources(), R.drawable.mook_cover_atlas);
         coverAtlas.prepareToDraw();
         root = new FrameLayout(this) {
             @Override protected boolean drawChild(android.graphics.Canvas c, View child, long time) {
+                // A landed player is opaque. In particular, a cold notification must
+                // not render the library or compile its glass shaders before its first
+                // frame. PanelFlight invalidates this parent on every reverse frame.
+                Panel player = musicPlayerPanel != null ? musicPlayerPanel : audioPlayerPanel;
+                if (player != null && player.gesture.progress() >= 1f &&
+                        (child == stage || child == dock || child == locatorButton ||
+                                (nowPlayingMini != null && child == nowPlayingMini.getView()))) return false;
                 float depth=0;
                 if(child==stage || child instanceof PanelFlight){
                     for(int i=indexOfChild(child)+1;i<getChildCount();i++)
@@ -199,31 +206,52 @@ public final class MainActivity extends Activity {
                     state.getBoolean("listeningRecords") ? ModuleTabs.PODCAST : ModuleTabs.BOOKS));
             restoredBookInfo = state.getBundle("bookInfo");
         }
+        if (fromMedia) {
+            pageIndex = moduleTabs.preferred(music.isActive() ? ModuleTabs.MUSIC : ModuleTabs.PODCAST);
+            restoreFullscreen = false;
+        }
         style();
         renderBase();
         playback.addObserver(audioObserver);
         music.addObserver(audioObserver);
         music.refresh(false);
-        if (fromMedia) root.post(() -> showNowPlaying(null));
+        // Install the player before the first draw. Library restoration is asynchronous.
+        if (fromMedia) openMediaPlayer();
         restoreFlow.reconnect();
         if (state == null && isTransferIntent(getIntent())) root.post(() -> confirmTransfer(getIntent().getData()));
-        if (state != null) {
+        if (!fromMedia && state != null) {
             long box = state.getLong("box"), book = state.getLong("book");
-            if (box > 0 && book <= 0 && pageIndex == ModuleTabs.BOOKS) root.post(() -> redraw(box));
+            boolean restorePlayer = state.getBoolean("audioPlayer");
+            if (!restorePlayer && box > 0 && book <= 0 && pageIndex == ModuleTabs.BOOKS) root.post(() -> redraw(box));
             if (book > 0) root.post(() -> {
                 Library.Book saved = library.book(book);
                 if (saved != null) openReader(saved);
                 else restoreBookInfo();
             });
             else if (restoredBookInfo != null) root.post(this::restoreBookInfo);
-            else if (state.getBoolean("audioPlayer")) root.post(() -> showNowPlaying(null));
+            else if (restorePlayer) showNowPlaying(null);
         }
     }
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        if (AudioMediaService.OPEN_PLAYER.equals(intent.getAction())) showNowPlaying(null);
+        if (AudioMediaService.OPEN_PLAYER.equals(intent.getAction())) openMediaPlayer();
         else if (isTransferIntent(intent)) confirmTransfer(intent.getData());
+    }
+
+    private void openMediaPlayer() {
+        Panel player = music.isActive() ? musicPlayerPanel : audioPlayerPanel;
+        if (player != null) {
+            // Reuse the live player even when the user left its queue or speed sheet open.
+            while (panels.peekLast() != player && panels.contains(player)) closePanelNow();
+            if (closingPanel == player) closingPanel = null;
+            player.stop.run();
+            player.gesture.set(1f);
+            if (player.shown != null) player.shown.run();
+            return;
+        }
+        if (closingPanel != null && closingPanel == panels.peekLast()) closePanelNow();
+        showNowPlaying(null);
     }
 
     private void style() {
@@ -500,8 +528,7 @@ public final class MainActivity extends Activity {
 
     private int locateAfterSlide=-1;
     int playingModule(){
-        if(music.isActive() && music.getCurrent()!=null)return ModuleTabs.MUSIC;
-        return playback.currentItem()!=null || playback.getOpeningTitle()!=null?ModuleTabs.PODCAST:-1;
+        return PlaybackPresentation.module(music.isActive(), music.getCurrent() != null, playback.getDisplayItem() != null);
     }
     void locateNowPlaying(){
         int target=playingModule();
@@ -1185,7 +1212,7 @@ public final class MainActivity extends Activity {
 
     void showNowPlaying(View anchor) {
         if (musicPlayerPanel != null || audioPlayerPanel != null || closingPanel != null) return;
-        if (music.isActive() && music.getCurrent() != null) {
+        if (playingModule() == ModuleTabs.MUSIC || (anchor == null && music.getRestoringSong())) {
             MusicPlayerView player = new MusicPlayerView(this, ui, music);
             lastPlayerBarColor = homePaper();
             present("正在播放", player.getView(), anchor, true, () -> {
@@ -1194,7 +1221,7 @@ public final class MainActivity extends Activity {
                 applyPagePalette(usesAudioPalette());
             }, null, MusicPage.colors(ui), player.getBackdrop(), ui.dp(nowPlayingMini != null && anchor == nowPlayingMini.getView() ? GlassDock.stripSize(ui) / 2f : 16), () -> {}, null);
             musicPlayerPanel = panels.peekLast();
-        } else if (playback.currentItem() != null || playback.getOpeningTitle() != null) {
+        } else if (playingModule() == ModuleTabs.PODCAST) {
             showAudioPlayer(anchor);
         }
     }
@@ -1246,8 +1273,9 @@ public final class MainActivity extends Activity {
         // Load during the panel transition so video can go straight to its first frame.
         player.playSelection(selection);
         lastPlayerBarColor = homePaper();
-        present("播放", player.view, anchor, true, () -> {
+        present("播客", player.view, anchor, true, () -> {
             audioPlayerPanel = null;
+            if (nowPlayingMini != null) nowPlayingMini.getView().setTranslationY(0);
             player.settled(false);
             player.prepare(null, null);
             applyPagePalette(usesAudioPalette());
@@ -1920,13 +1948,15 @@ public final class MainActivity extends Activity {
         LinearLayout header=ui.row();
         boolean musicPlayer = background instanceof MusicPlayerBackdrop;
 
-        if (musicPlayer) {
+        boolean podcastPlayer = body.getTag(R.id.podcast_screen) != null;
+        if (musicPlayer || podcastPlayer) {
             android.widget.ImageButton back = MusicPage.iconButton(ui, audio.ink());
             back.setImageResource(R.drawable.player_back_glyph);
             back.setContentDescription("返回");
             back.setOnClickListener(v -> panelBack());
             header.addView(back, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
             TextView name = ui.text(title, 15, audio.muted(), true);
+            if (musicPlayer) MusicPlayerView.bindHeading(name, music);
             name.setGravity(Gravity.CENTER);
             name.setLetterSpacing(.045f);
             header.addView(name, new LinearLayout.LayoutParams(0, ui.dp(48), 1));
@@ -1948,7 +1978,7 @@ public final class MainActivity extends Activity {
         }
         if (body.getTag(R.id.motion_heading) != null) shell.setTag(R.id.motion_heading, body.getTag(R.id.motion_heading));
         shell.addView(header);
-        if (!musicPlayer) {
+        if (!musicPlayer && !podcastPlayer) {
             View divider = ui.divider();
             if (audio != null) divider.setBackgroundColor(audio.border());
             shell.addView(divider);
@@ -2005,9 +2035,9 @@ public final class MainActivity extends Activity {
             enclosure.setTag(R.id.podcast_screen, body.getTag(R.id.podcast_screen));
             enclosure.addView(background, full());
             enclosure.addView(shell, full());
-            // Never flash a second copy of a just-tapped song below its expanding row.
-            java.util.function.Consumer<Float> frame = playerReady == null ? null : this::applyPlayerPalette;
-            if (musicPlayer && nowPlayingMini != null && anchor != nowPlayingMini.getView()) {
+            // Keep the mini title offstage during both poster and track entrances.
+            java.util.function.Consumer<Float> frame = playerReady == null ? null : p -> applyPlayerPalette(p, audio.paper());
+            if ((musicPlayer || podcastPlayer) && nowPlayingMini != null && anchor != nowPlayingMini.getView()) {
                 View mini = nowPlayingMini.getView();
                 int travel = GlassDock.stripBottomPx(ui) + GlassDock.stripSizePx(ui) + root.getPaddingBottom() + ui.dp(12);
                 mini.setTranslationY(travel);
@@ -2015,7 +2045,7 @@ public final class MainActivity extends Activity {
                     private boolean returning;
                     private float peak;
                     public void accept(Float p) {
-                        applyPlayerPalette(p);
+                        applyPlayerPalette(p, audio.paper());
                         if (p < peak) returning = true;
                         peak = Math.max(peak, p);
                         if (returning && peak > 0) mini.setTranslationY(travel * p / peak);
@@ -2025,6 +2055,8 @@ public final class MainActivity extends Activity {
             PanelFlight flight = new PanelFlight(ui, enclosure, full(), null, anchor,
                     anchored ? () -> panelOrigin(anchor) : null, sourceRadius, 0, audio.paper(), Transitions.PANEL_MS,
                     frame, playerDeck);
+            // System media taps already have a window transition. No in-app list or zoom frame.
+            if (anchor == null && (musicPlayer || podcastPlayer)) flight.motion.set(1f);
             openFlight(flight, shell, release, playerReady);
             return;
         }
@@ -2057,9 +2089,9 @@ public final class MainActivity extends Activity {
         openPanel(panel, focus);
     }
 
-    private void applyPlayerPalette(float fraction) {
+    private void applyPlayerPalette(float fraction, int paper) {
         int home = homePaper();
-        int color = (int) playerBars.evaluate(fraction, home, audioPaper());
+        int color = (int) playerBars.evaluate(fraction, home, paper);
         if (lastPlayerBarColor == color) return;
         lastPlayerBarColor = color;
         root.setBackgroundColor(color);
@@ -2462,6 +2494,7 @@ public final class MainActivity extends Activity {
         state.putInt("recordModule", recordModule);
         state.putBoolean("videoFullscreen", audioPage != null && audioPage.isFullscreen());
         state.putBoolean("audioPlayer", audioPlayerPanel != null || musicPlayerPanel != null);
+        state.putBoolean("mediaIntentConsumed", AudioMediaService.OPEN_PLAYER.equals(getIntent().getAction()));
         delivery.save(state);
         if (exportDraft != null) state.putString("draft", exportDraft.getName());
         super.onSaveInstanceState(state);

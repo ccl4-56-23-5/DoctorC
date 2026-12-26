@@ -11,7 +11,6 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.*;
 import com.example.clmplayer.LibraryItem;
-import java.util.List;
 import java.util.Locale;
 
 final class AudiobookPage {
@@ -28,11 +27,13 @@ final class AudiobookPage {
     final LinearLayout view;
     final View background;
     private final LinearLayout transport, tools;
+    private final boolean compact;
     private boolean settled;
     private final TextView album, track, elapsed, length;
     private final View chapters;
     private final ImageButton play, previous, next;
-    private final SeekBar seek;
+    private final MusicTimeline seek;
+    private final ProgressBar loading;
     final TurntableDeck deck;
     private final android.view.TextureView video;
     private final FrameLayout screenFrame;
@@ -50,7 +51,7 @@ final class AudiobookPage {
         if(settled && ratio>0 && warmed==null && !isFullscreen()) view.postOnAnimation(warmFullscreen);
     }
     private float ratio;
-    private final TextView expand;
+    private final ImageButton expand;
     private VideoFullscreen fullscreen;
 
     boolean isFullscreen() { return fullscreen != null && fullscreen.isShowing(); }
@@ -78,24 +79,48 @@ final class AudiobookPage {
     AudiobookPage(MainActivity activity, ShelfUi ui, ClmPlayback playback) {
         this.ui = ui;
         this.playback = playback;
-        view = ui.column();
         background = new View(ui.context);
         colors = Colors.forMode(ui.dark);
         background.setBackgroundColor(colors.paper());
         var screen = activity.getResources().getConfiguration();
         boolean landscape = screen.screenWidthDp >= 600 && screen.screenWidthDp > screen.screenHeightDp;
+        compact = screen.screenHeightDp < 740 || screen.fontScale > 1.2f;
         LinearLayout console = landscape ? ui.row() : ui.column();
+        LinearLayout controls = ui.column();
         console.setGravity(landscape ? Gravity.TOP : Gravity.CENTER_HORIZONTAL);
-        console.setPadding(0, ui.dp(5), 0, ui.dp(14));
-        view.addView(console);
+        console.setPadding(0, ui.dp(5), 0, ui.dp(compact ? 6 : 14));
 
         int deckHeight = ui.dp(Math.max(170, Math.min(TabletLayout.wide(ui) ? 420 : 340, screen.screenHeightDp * (TabletLayout.wide(ui) ? .55f : .405f))));
         deck = new TurntableDeck(ui);
         FrameLayout slot = new FrameLayout(activity);
+        view = new LinearLayout(activity) {
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                // ScrollView supplies the usable height even for its unbounded child.
+                // Spend spare space on the turntable after measuring the actual text
+                // and controls. Video keeps its fixed aspect; tall content can scroll.
+                int available = MeasureSpec.getSize(heightSpec);
+                int slotHeight = ShelfUi.WRAP;
+                if (!landscape && available > 0 && deck.getVisibility() == View.VISIBLE) {
+                    controls.measure(widthSpec, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+                    int room = available - console.getPaddingTop() - console.getPaddingBottom()
+                            - controls.getMeasuredHeight();
+                    slotHeight = Math.min(deckHeight, Math.max(ui.dp(150), room));
+                }
+                if (slot.getLayoutParams().height != slotHeight) {
+                    slot.getLayoutParams().height = slotHeight;
+                    console.forceLayout();
+                }
+                super.onMeasure(widthSpec, heightSpec);
+            }
+        };
+        view.setOrientation(LinearLayout.VERTICAL);
+        view.addView(console);
         screenFrame = new FrameLayout(activity) {
             @Override protected void onMeasure(int widthSpec, int heightSpec) {
                 int w = MeasureSpec.getSize(widthSpec);
-                int height = deck.getVisibility() == View.VISIBLE ? deckHeight : (int)Math.round(w / Math.sqrt(2));
+                int height = deck.getVisibility() == View.VISIBLE
+                        ? (slot.getLayoutParams().height > 0 ? slot.getLayoutParams().height : deckHeight)
+                        : (int)Math.round(w / Math.sqrt(2));
                 heightSpec = MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY);
                 super.onMeasure(widthSpec, heightSpec);
             }
@@ -103,7 +128,7 @@ final class AudiobookPage {
         android.view.ViewOutlineProvider roundedVideo = new android.view.ViewOutlineProvider() {
             @Override public void getOutline(View target, Outline outline) {
                 int w = target.getWidth(), h = target.getHeight();
-                ContinuousShape.outline(outline, 0, 0, w, h, Math.min(ui.dp(18), Math.min(w, h) / 2f));
+                ContinuousShape.videoOutline(outline, 0, 0, w, h, ui.dp(CardGeometry.VIDEO_RADIUS_DP));
             }
         };
         view.setTag(R.id.podcast_screen,screenFrame);
@@ -119,8 +144,8 @@ final class AudiobookPage {
             }
         };
         VideoTaps.bind(video, playback);
-        video.setOutlineProvider(roundedVideo);
-        video.setClipToOutline(true);
+        // Only the frame clips the picture. Letterboxed edges stay square.
+        video.setOutlineProvider(null);
         // Keep a live texture under the deck, even while waiting for the first format.
         screenFrame.addView(video, 0, new FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH, Gravity.CENTER));
         screenFrame.addView(new DanmakuLayer(activity,playback),1,
@@ -131,100 +156,103 @@ final class AudiobookPage {
         waitingCover.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
         waitingCover.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         screenFrame.addView(waitingCover,2,new FrameLayout.LayoutParams(-1,-1));
-        expand = ui.text("全屏", 14, Color.WHITE, true);
-        expand.setGravity(Gravity.CENTER);
-        expand.setBackground(ui.rounded(0xb81a2130, 16));
-        expand.setOnClickListener(v -> enterFullscreen());
-        FrameLayout.LayoutParams expandSize = new FrameLayout.LayoutParams(ui.dp(66), ui.dp(42), Gravity.BOTTOM | Gravity.END);
+        loading = new ProgressBar(activity, null, android.R.attr.progressBarStyleSmall);
+        loading.setIndeterminateTintList(ColorStateList.valueOf(colors.accent()));
+        loading.setContentDescription("正在读取章节");
+        loading.setVisibility(View.INVISIBLE);
+        screenFrame.addView(loading, new FrameLayout.LayoutParams(ui.dp(32), ui.dp(32), Gravity.CENTER));
+        expand = PlayerControls.button(ui, R.drawable.podcast_expand, "全屏", Color.WHITE,
+                0x99111923, 48, 24, this::enterFullscreen);
+        FrameLayout.LayoutParams expandSize = new FrameLayout.LayoutParams(ui.dp(48), ui.dp(48), Gravity.BOTTOM | Gravity.END);
         expandSize.setMargins(0, 0, ui.dp(8), ui.dp(8));
         screenFrame.addView(expand, expandSize);
         slot.addView(screenFrame, new FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP, Gravity.CENTER));
         console.addView(slot, new LinearLayout.LayoutParams(landscape ? 0 : ShelfUi.MATCH,
                 ShelfUi.WRAP, landscape ? 1 : 0));
 
-        LinearLayout controls = ui.column();
         controls.setPadding(ui.dp(5), ui.dp(4), ui.dp(5), 0);
         LinearLayout.LayoutParams controlsSize = new LinearLayout.LayoutParams(landscape ? 0 : ShelfUi.MATCH,
                 ShelfUi.WRAP, landscape ? 1 : 0);
         if (landscape) controlsSize.setMarginStart(ui.dp(12));
         console.addView(controls, controlsSize);
         LinearLayout metadata = ui.column();
-        metadata.setPadding(ui.dp(12), ui.dp(18), ui.dp(12), ui.dp(6));
-        TextView eyebrow=ui.text("播客   /   正在播放",11,colors.accent(),true);
-        eyebrow.setLetterSpacing(.12f);
-        eyebrow.setGravity(Gravity.CENTER);
-        metadata.addView(eyebrow,new LinearLayout.LayoutParams(-1,-2));
-        ui.spacer(metadata,6);
+        metadata.setPadding(ui.dp(8), ui.dp(landscape ? 4 : compact ? 10 : 20), ui.dp(8), 0);
         controls.addView(metadata);
-        album = metadataText(24, colors.ink(), true);
+        album = metadataText(compact ? 21 : 24, colors.ink(), true);
+        if (compact) album.setIncludeFontPadding(false);
         album.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         album.setLetterSpacing(-.018f);
         if (Build.VERSION.SDK_INT >= 28) album.setAccessibilityHeading(true);
         view.setTag(R.id.motion_heading, album);
         metadata.addView(album);
-        track = metadataText(15, colors.muted(), false);
-        track.setPadding(0, ui.dp(6), 0, 0);
+        track = metadataText(compact ? 14 : 15, colors.muted(), false);
+        track.setPadding(0, ui.dp(4), 0, 0);
+        track.setMinLines(2);
+        track.setIncludeFontPadding(false);
         metadata.addView(track);
-        ui.spacer(metadata, 4);
+        if (!compact) ui.spacer(metadata, 4);
 
-        seek = new SeekBar(activity);
+        seek = new MusicTimeline(ui, true);
         seek.setContentDescription("播放进度");
-        seek.setMax(1000);
-        seek.setPaddingRelative(ui.dp(10), 0, ui.dp(10), 0);
-        seek.setThumbTintList(ColorStateList.valueOf(colors.accent()));
-        seek.setProgressTintList(ColorStateList.valueOf(colors.accent()));
-        seek.setProgressBackgroundTintList(ColorStateList.valueOf(colors.border()));
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar control, int value, boolean fromUser) {
                 if (!fromUser) return;
-                long position = playback.getDuration() * value / 1000;
+                seek.stopFollowing();
+                long position = playback.getDuration() * value / control.getMax();
                 if (dragging) showTime(position, playback.getDuration());
                 else playback.seekTo(position);
             }
-            @Override public void onStartTrackingTouch(SeekBar control) { dragging = true; }
+            @Override public void onStartTrackingTouch(SeekBar control) { dragging = true; seek.dragging(true); }
             @Override public void onStopTrackingTouch(SeekBar control) {
                 dragging = false;
-                playback.seekTo(playback.getDuration() * control.getProgress() / 1000);
+                seek.dragging(false);
+                playback.seekTo(playback.getDuration() * control.getProgress() / control.getMax());
             }
         });
-        metadata.addView(seek, new LinearLayout.LayoutParams(ShelfUi.MATCH, ui.dp(38)));
+        metadata.addView(seek, new LinearLayout.LayoutParams(ShelfUi.MATCH, ui.dp(48)));
         LinearLayout times = ui.row();
-        times.setPadding(ui.dp(10), 0, ui.dp(10), ui.dp(2));
+        times.setPadding(seek.getPaddingLeft(), 0, seek.getPaddingRight(), ui.dp(2));
         elapsed = timeLabel();
+        elapsed.setTextColor(colors.accent());
         length = timeLabel();
         length.setGravity(Gravity.END);
         times.addView(elapsed, new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
         times.addView(length, new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
         metadata.addView(times);
-        ui.spacer(controls, 11);
+        ui.spacer(controls, compact ? 6 : 14);
 
         transport = ui.row();
         transport.setGravity(Gravity.CENTER);
         transport.setClipChildren(false);
-        transport.setPadding(ui.dp(8), ui.dp(5), ui.dp(8), ui.dp(5));
-        previous = transportButton("上一集", Symbol.PREVIOUS, false, playback::previous);
-        play = transportButton("播放", Symbol.PLAY, true, playback::toggle);
-        next = transportButton("下一集", Symbol.NEXT, false, playback::next);
-        transport.addView(previous, new LinearLayout.LayoutParams(ui.dp(49), ui.dp(49)));
-        LinearLayout.LayoutParams primary = new LinearLayout.LayoutParams(ui.dp(60), ui.dp(60));
-        primary.setMargins(ui.dp(23), 0, ui.dp(23), 0);
+        int verticalInset = ui.dp(compact ? 2 : 5);
+        transport.setPadding(ui.dp(8), verticalInset, ui.dp(8), verticalInset);
+        previous = PlayerControls.button(ui, R.drawable.previous_glyph, "上一集", colors.ink(), colors.control(),
+                52, 26, playback::previous);
+        play = PlayerControls.button(ui, R.drawable.play_glyph, "播放", ui.dark ? colors.paper() : Color.WHITE,
+                colors.accent(), 66, 32, playback::toggle);
+        next = PlayerControls.button(ui, R.drawable.next_glyph, "下一集", colors.ink(), colors.control(),
+                52, 26, playback::next);
+        transport.addView(previous, new LinearLayout.LayoutParams(ui.dp(52), ui.dp(52)));
+        LinearLayout.LayoutParams primary = new LinearLayout.LayoutParams(ui.dp(66), ui.dp(66));
+        int gap = ui.dp(Math.min(34, Math.max(16, (screen.screenWidthDp - 260) / 4)));
+        primary.setMargins(gap, 0, gap, 0);
         transport.addView(play, primary);
-        transport.addView(next, new LinearLayout.LayoutParams(ui.dp(49), ui.dp(49)));
+        transport.addView(next, new LinearLayout.LayoutParams(ui.dp(52), ui.dp(52)));
         controls.addView(transport);
 
-        ui.spacer(controls, 12);
+        ui.spacer(controls, compact ? 10 : 22);
         tools = ui.row();
         tools.setGravity(Gravity.CENTER_VERTICAL);
-        tools.setPadding(ui.dp(5), ui.dp(3), ui.dp(5), ui.dp(3));
-        tools.setBackground(ui.cardShape(colors.control()));
-        chapters = utility("章节目录", Symbol.LIST, activity::showAudioChapters);
+        tools.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4));
+        tools.setBackground(surface(ui, colors));
+        chapters = utility("章节目录", R.drawable.podcast_chapters, activity::showAudioChapters);
         tools.addView(chapters, new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
         addDivider();
-        View comments = utility("弹幕", Symbol.COMMENTS, v -> DanmakuOptions.show(activity, ui));
+        View comments = utility("弹幕", R.drawable.podcast_comments, v -> DanmakuOptions.show(activity, ui));
         comments.setContentDescription("内嵌弹幕设置");
-        tools.addView(comments, new LinearLayout.LayoutParams(0, ShelfUi.WRAP, .78f));
+        tools.addView(comments, new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
         addDivider();
-        tools.addView(utility("播放设置", Symbol.SETTINGS, activity::showAudioSettings),
+        tools.addView(utility("播放设置", R.drawable.podcast_settings, activity::showAudioSettings),
                 new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
         controls.addView(tools);
 
@@ -232,6 +260,7 @@ final class AudiobookPage {
             @Override public void onViewAttachedToWindow(View view) { attach(); }
             @Override public void onViewDetachedFromWindow(View view) {
                 view.removeCallbacks(warmFullscreen);
+                setLoading(false);
                 warmed=null;
                 waitingCover.animate().cancel();
                 clearPoster();
@@ -278,7 +307,7 @@ final class AudiobookPage {
 
     private void updatePoster(Bitmap preview,String openingTitle,boolean ready,boolean audioOnly) {
         boolean waiting=!isFullscreen() && !audioOnly && playback.getError()==null &&
-                (openingTitle!=null || (ready && ratio>0 && !playback.getVideoFrameReady()));
+                (openingTitle!=null || (ready && !playback.getVideoFrameReady()));
         if(waiting) {
             if(preview==null && ready)preview=playback.getCover();
             if(preview!=waitingBitmap){
@@ -316,14 +345,14 @@ final class AudiobookPage {
         }
         String title = playback.getAlbumTitle();
         boolean ready = openingTitle == null && title != null;
-        List<String> names = playback.getTrackNames();
         int index = playback.getSelected();
         updateText(album, openingTitle != null ? openingTitle : ready ? title : "暂无章节");
-        String message = openingTitle == null ? playback.getError() : "正在读取章节…";
-        if (message == null && playback.getBusy()) message = "正在读取章节…";
-        if (message == null && ready && index < names.size()) message = names.get(index);
+        // Loading is a separate status. Never replace an available title while a
+        // decoder buffers, and do not borrow the previous archive's chapter.
+        String message = revealingSelection ? null : playback.getDisplayChapter();
+        if (openingTitle == null && playback.getError() != null) message = playback.getError();
         updateText(track, message == null ? "" : message);
-        track.setVisibility(message == null ? View.GONE : View.VISIBLE);
+        setLoading(view.isAttachedToWindow() && playback.getBusy() && playback.getError() == null);
         Bitmap preview = entranceCover != null ? entranceCover
                 : selectionPreview == null ? null : selectionPreview.getCover();
         float nextRatio = playback.getVideoRatio();
@@ -346,20 +375,22 @@ final class AudiobookPage {
         video.setAlpha(ready && ratio > 0 ? 1f : 0f);
         video.setKeepScreenOn(ratio > 0 && playback.getPlaying());
         deck.update(audioOnly ? playback.getCover() : null, audioOnly && playback.getPlaying());
-        enabled(previous, ready && index > 0 && !playback.getBusy());
-        enabled(play, ready && (!playback.getBusy() || playback.getWantsPlayback()));
-        enabled(next, ready && !playback.getBusy());
-        enabled(chapters, ready && !playback.getBusy());
+        PlayerControls.available(previous, ready && index > 0 && !playback.getBusy());
+        PlayerControls.available(play, ready && (!playback.getBusy() || playback.getWantsPlayback()));
+        PlayerControls.available(next, ready && playback.getCanSkipNext() && !playback.getBusy());
+        PlayerControls.available(chapters, ready && !playback.getBusy());
         boolean pause = ready && playback.getWantsPlayback();
         if (showingPause != pause) {
             showingPause = pause;
-            play.setContentDescription(pause ? "暂停" : "播放");
-            play.setImageDrawable(glyph(pause ? Symbol.PAUSE : Symbol.PLAY, 24, primaryInk()));
+            PlayerControls.playing(play, pause);
         }
         seek.setEnabled(ready && playback.getCanSeek());
         if (!dragging) {
             long duration = ready ? playback.getDuration() : 0;
-            seek.setProgress(duration <= 0 ? 0 : (int) (1000 * playback.getPosition() / duration));
+            int step = duration <= 0 ? 0 : (int) (seek.getMax() * playback.getPosition() / duration);
+            if (step != seek.getProgress())
+                seek.follow(step, playback.getPlaying() && step > seek.getProgress()
+                        && (step - seek.getProgress()) * duration / seek.getMax() < 1500);
             showTime(ready ? playback.getPosition() : 0, duration);
         }
     }
@@ -368,9 +399,17 @@ final class AudiobookPage {
         if (!TextUtils.equals(view.getText(), text)) view.setText(text);
     }
 
-    private static void enabled(View action, boolean active) {
-        action.setEnabled(active);
-        action.setAlpha(active ? 1 : .44f);
+    private boolean waitingForMedia;
+    private final Runnable revealLoading = this::revealLoading;
+    private void revealLoading() {
+        if (waitingForMedia && view.isAttachedToWindow()) loading.setVisibility(View.VISIBLE);
+    }
+    private void setLoading(boolean busy) {
+        if (waitingForMedia == busy) return;
+        waitingForMedia = busy;
+        view.removeCallbacks(revealLoading);
+        if (busy) view.postDelayed(revealLoading, 450);
+        else loading.setVisibility(View.INVISIBLE);
     }
 
     private void showTime(long position, long lengthMs) {
@@ -393,7 +432,7 @@ final class AudiobookPage {
 
     private TextView timeLabel() {
         TextView label = ui.text("", 12, colors.muted(), false);
-        label.setTypeface(Typeface.MONOSPACE);
+        label.setFontFeatureSettings("tnum");
         label.setSingleLine(true);
         return label;
     }
@@ -406,55 +445,35 @@ final class AudiobookPage {
         return label;
     }
 
-    private GradientDrawable gradient(GradientDrawable.Orientation direction, int top, int bottom, int radius) {
-        GradientDrawable background = new ContinuousShape(direction, new int[]{top, bottom});
-        background.setCornerRadius(ui.dp(radius));
-        return background;
-    }
-
-    private int primaryInk() { return ui.dark ? 0xff19232a : Color.WHITE; }
-
-    private ImageButton transportButton(String label, Symbol symbol, boolean primary, Runnable click) {
-        ImageButton action = new ImageButton(ui.context);
-        action.setContentDescription(label);
-        action.setImageDrawable(glyph(symbol, primary ? 24 : 18, primary ? primaryInk() : colors.ink()));
-        action.setScaleType(ImageView.ScaleType.CENTER);
-        action.setPadding(0, 0, 0, 0);
-        action.setOnClickListener(v -> click.run());
-        action.setStateListAnimator(null);
-        GradientDrawable disk = new GradientDrawable();
-        disk.setShape(GradientDrawable.OVAL);
-        disk.setColor(primary ? colors.accent() : colors.control());
-        GradientDrawable mask = new GradientDrawable();
-        mask.setShape(GradientDrawable.OVAL);
-        mask.setColor(Color.WHITE);
-        action.setBackground(new RippleDrawable(ColorStateList.valueOf(0x30ffffff), disk, mask));
-        return action;
-    }
-
     private void addDivider() {
         View split = new View(ui.context);
         split.setBackgroundColor(colors.border());
-        tools.addView(split, new LinearLayout.LayoutParams(ui.dp(1), ui.dp(18)));
+        tools.addView(split, new LinearLayout.LayoutParams(ui.dp(1), ui.dp(26)));
     }
 
-    private View utility(String label, Symbol symbol, View.OnClickListener click) {
-        LinearLayout action = ui.row();
+    private View utility(String label, int resource, View.OnClickListener click) {
+        LinearLayout action = ui.column();
         action.setGravity(Gravity.CENTER);
-        action.setMinimumHeight(ui.dp(48));
+        action.setMinimumHeight(ui.dp(compact ? 60 : 70));
+        int inset = ui.dp(compact ? 5 : 8);
+        action.setPadding(0, inset, 0, inset);
         ImageView icon = new ImageView(ui.context);
-        icon.setImageDrawable(glyph(symbol, 18, colors.accent()));
-        action.addView(icon, new LinearLayout.LayoutParams(ui.dp(18), ui.dp(18)));
-        TextView text = ui.text(label, 13, colors.accent(), true);
+        icon.setImageResource(resource);
+        icon.setImageTintList(ColorStateList.valueOf(colors.accent()));
+        action.addView(icon, new LinearLayout.LayoutParams(ui.dp(24), ui.dp(24)));
+        TextView text = ui.text(label, 13, colors.ink(), true);
         text.setGravity(Gravity.CENTER);
         text.setMaxLines(2);
         text.setIncludeFontPadding(false);
-        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(ShelfUi.WRAP, ShelfUi.WRAP);
-        size.setMarginStart(ui.dp(4));
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP);
+        size.topMargin = ui.dp(compact ? 3 : 5);
         action.addView(text, size);
+        text.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         action.setContentDescription(label);
-        action.setBackground(press(ui, ui.rounded(Color.TRANSPARENT, 24), 24));
+        action.setFocusable(true);
+        action.setBackground(press(ui, ui.rounded(Color.TRANSPARENT, 14), 14));
         action.setOnClickListener(click);
+        Transitions.attachPress(action, .96f);
         return action;
     }
 
@@ -479,11 +498,7 @@ final class AudiobookPage {
                 background, ui.rounded(Color.WHITE, radius));
     }
 
-    private Drawable glyph(Symbol symbol, int size, int ink) {
-        return new PlayerGlyph(symbol, ui.dp(size), ink);
-    }
-
-    enum Symbol { PLAY, PAUSE, PREVIOUS, NEXT, SETTINGS, COMMENTS, LIST, COLLAPSE }
+    enum Symbol { PLAY, PAUSE, PREVIOUS, NEXT, COLLAPSE }
 
     static final class PlayerGlyph extends Drawable {
         private final Symbol symbol;
@@ -537,27 +552,6 @@ final class AudiobookPage {
                 case NEXT -> {
                     canvas.drawLine(19, 5, 19, 19, paint);
                     triangle(canvas, 5, 17, 5, 19);
-                }
-                case SETTINGS -> {
-                    paint.setStrokeWidth(2);
-                    canvas.drawCircle(12, 12, 7, paint);
-                    canvas.drawCircle(12, 12, 2.6f, paint);
-                    paint.setStrokeWidth(3);
-                    for (int i=0; i<8; i++) {
-                        canvas.drawLine(12, 4, 12, 2.6f, paint);
-                        canvas.rotate(45, 12, 12);
-                    }
-                }
-                case COMMENTS -> {
-                    canvas.drawRoundRect(2, 4, 22, 20, 4, 4, paint);
-                    canvas.drawLine(6, 10, 13, 10, paint);
-                    canvas.drawLine(11, 14, 18, 14, paint);
-                }
-                case LIST -> {
-                    for (int y = 6; y <= 18; y += 6) {
-                        canvas.drawPoint(4, y, paint);
-                        canvas.drawLine(8, y, 20, y, paint);
-                    }
                 }
             }
             canvas.restore();
