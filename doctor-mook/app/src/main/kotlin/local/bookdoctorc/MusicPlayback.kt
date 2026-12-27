@@ -97,6 +97,11 @@ internal class MusicPlayback private constructor(context: Context) {
     val tracks get() = catalog.songs
     val initialSongs get() = catalog.first
     val playlists get() = catalog.albums
+    val currentPlaylist get() = currentInLibrary()?.let { catalog.byFolder[it.folderId] }
+    var recentSong: MusicStore.Song? = null
+        private set
+    val recentPlaylist get() = recentSong?.let { catalog.byFolder[it.folderId] }
+    val currentIndex get() = catalog.queue.positions[current?.key]?.second ?: -1
     var history: List<MusicStore.Song> = emptyList()
         private set
     var current: MusicStore.Song? = null
@@ -153,7 +158,7 @@ internal class MusicPlayback private constructor(context: Context) {
     val album: String get() = current?.folder?.substringAfterLast('/').orEmpty()
     val canSkipNext: Boolean get() = chooseNext(false) != null
     private fun previousKey() = previousTrack(previous.asReversed().asSequence(), current?.key) { find(it) != null }
-    val canSkipPrevious: Boolean get() = listPosition() > 0 || previousKey() != null
+    val canSkipPrevious: Boolean get() = currentIndex > 0 || previousKey() != null
 
     fun addObserver(observer: Runnable) { observers.add(observer) }
     fun removeObserver(observer: Runnable) { observers.remove(observer) }
@@ -212,10 +217,11 @@ internal class MusicPlayback private constructor(context: Context) {
                 val records = playedRecords(database)
                 val snapshot = MusicCatalog(old, added, reverse, browseSeed)
                 val groups = snapshot.albums
-                val recentFolder = records.maxByOrNull { it.lastPlayed }?.folderId
-                val featured = (groups.firstOrNull { it.id == recentFolder } ?: groups.lastOrNull())?.songs?.firstOrNull()
+                val recentKey = PlaybackPresentation.recentMusic(
+                    records.sortedByDescending { it.lastPlayed }.asSequence().map { it.key }, last, snapshot.byUri.keys)
+                val featured = snapshot.byUri[recentKey]
                 val firstCovers = (snapshot.first + groups.take(8).map { it.songs.first() } +
-                    listOfNotNull(featured, old.firstOrNull { it.key == last })).distinctBy { it.revision }
+                    listOfNotNull(featured, snapshot.byUri[last])).distinctBy { it.revision }
                 // Warm only saved images. Source extraction stays lazy, and rows mount with these images already set.
                 val warm = firstCovers.mapNotNull { song ->
                     if (signal.isCanceled) return@execute
@@ -262,6 +268,9 @@ internal class MusicPlayback private constructor(context: Context) {
         catalog = snapshot
         val played = stats.values.filter { it.lastPlayed > 0 }.sortedByDescending { it.lastPlayed }
         if (played != history) history = played
+        // Browsing, a pending selection or a podcast must never replace the last heard song.
+        recentSong = find(PlaybackPresentation.recentMusic(
+            history.asSequence().map { it.key }, prefs.getString("last", null), catalog.byUri.keys))
         if (!restoredInitial) {
             restoredInitial = true
             if (current == null) current = find(prefs.getString("last", null))
@@ -419,6 +428,7 @@ internal class MusicPlayback private constructor(context: Context) {
                     current?.let {
                         prefs.edit().putBoolean("active", true).putString("last", it.key)
                             .putString("last_title", title).apply()
+                        recentSong = find(it.key)
                         queue.mark(it.key)
                         listeningSong = it.key
                         listeningSince = SystemClock.elapsedRealtime()
@@ -569,13 +579,10 @@ internal class MusicPlayback private constructor(context: Context) {
             select(song, push = false)
             return
         }
-        val list = currentList()
-        val song = list.getOrNull(listPosition() - 1) ?: return
+        val song = currentPlaylist?.songs?.getOrNull(currentIndex - 1) ?: return
         select(song, push = false)
     }
 
-    fun currentList(): List<MusicStore.Song> = catalog.byFolder[current?.folderId]?.songs.orEmpty()
-    private fun listPosition(): Int = catalog.queue.positions[current?.key]?.second ?: -1
     fun currentInLibrary(): MusicStore.Song? = find(current?.key)
 
     private fun find(key: String?): MusicStore.Song? = catalog.byUri[key]

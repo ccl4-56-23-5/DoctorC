@@ -4,14 +4,16 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.RenderEffect
 import android.graphics.Shader
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.content.res.ColorStateList
 import android.os.Build
 import android.os.SystemClock
-import android.graphics.Typeface
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import kotlin.math.roundToInt
@@ -20,24 +22,38 @@ import local.bookdoctorc.MusicPage.Companion.colors
 import local.bookdoctorc.MusicPage.Companion.label
 import local.bookdoctorc.MusicPage.Companion.artwork
 import local.bookdoctorc.MusicPage.Companion.update
-import local.bookdoctorc.MusicPage.Companion.button
 import local.bookdoctorc.MusicPage.Companion.timestamp
 import local.bookdoctorc.MusicPage.Companion.observe
 import local.bookdoctorc.MusicPage.Companion.fallbackArt
 import local.bookdoctorc.MusicPage.Companion.MODE_ICONS
-import local.bookdoctorc.MusicPage.Row
 
 internal class MusicPlayerView(private val activity: MainActivity, private val ui: ShelfUi, private val music: MusicPlayback) {
     companion object {
-        @JvmStatic fun bindHeading(heading: TextView, music: MusicPlayback) {
-            observe(heading, music, Runnable {
-                update(heading, when {
+        @JvmStatic fun heading(ui: ShelfUi, music: MusicPlayback): View {
+            val colors = colors(ui)
+            val compact = ui.context.resources.configuration.fontScale > 1.18f
+            val header = ui.column().apply { gravity = Gravity.CENTER }
+            val album = label(ui, "", if (compact) 13 else 15, colors.ink(), true)
+            val state = label(ui, "", if (compact) 10 else 11, colors.muted(), false)
+            state.fontFeatureSettings = "tnum"
+            for (line in listOf(album, state)) {
+                line.gravity = Gravity.CENTER
+                line.includeFontPadding = false
+                header.addView(line)
+            }
+            observe(header, music, Runnable {
+                val group = music.currentPlaylist
+                val status = when {
                     music.current == null -> "音乐"
                     music.problem != null -> "播放中断"
                     music.wantsPlayback -> "正在播放"
                     else -> "已暂停"
-                })
+                }
+                update(album, group?.title?.ifBlank { "音乐" } ?: "音乐")
+                update(state, if (group != null && music.currentIndex >= 0)
+                    "$status  ·  ${music.currentIndex + 1} / ${group.songs.size}" else status)
             })
+            return header
         }
     }
 
@@ -45,17 +61,27 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
     val backdrop = MusicPlayerBackdrop(ui)
     private val cover = MusicPage.cardImage(ui)
     private val colors = colors(ui)
-    private val title = label(ui, "", 26, colors.ink(), true).apply {
-        letterSpacing = -.026f
+    private val title = label(ui, "", if (activity.resources.configuration.screenWidthDp < 352) 22 else 26, colors.ink(), true).apply {
+        letterSpacing = -.018f
         PlayerControls.wrapMetadata(this)
     }
     private val sub = label(ui, "", 14, colors.muted(), false)
     private val position = ui.text("", 11, colors.muted(), false)
     private val duration = ui.text("", 11, colors.muted(), false)
     private val seek = MusicTimeline(ui)
-    private val primarySize = if (activity.resources.configuration.screenWidthDp < 352) 60 else 68
+    private val primarySize = if (activity.resources.configuration.screenWidthDp < 352) 62 else 72
     private val action = PlayerControls.button(ui, R.drawable.play_glyph, "播放",
-        if (ui.dark) colors.paper() else Color.WHITE, colors.accent(), primarySize, 34, music::toggle)
+        if (ui.dark) colors.paper() else Color.WHITE, colors.accent(), primarySize, 35, music::toggle).apply {
+        val shades = if (ui.dark) intArrayOf(0xffd8e8ff.toInt(), colors.accent(), 0xff8dafe5.toInt())
+            else intArrayOf(0xff5678a8.toInt(), colors.accent(), 0xff243c60.toInt())
+        val disk = GradientDrawable(GradientDrawable.Orientation.TL_BR, shades).apply {
+            shape = GradientDrawable.OVAL
+            setStroke(1, 0x40ffffff)
+        }
+        background = RippleDrawable(ColorStateList.valueOf(0x38ffffff), disk, null)
+        elevation = ui.dp(5f).toFloat()
+        if (Build.VERSION.SDK_INT >= 28) outlineSpotShadowColor = colors.accent()
+    }
     private val previous = PlayerControls.button(ui, R.drawable.previous_glyph, "上一首",
         colors.ink(), Color.TRANSPARENT, 56, 32, music::previous)
     private val next = PlayerControls.button(ui, R.drawable.next_glyph, "下一首",
@@ -78,7 +104,7 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
         modeHint.text = music.currentModeName()
         modeHint.postDelayed(hideMode, 1600L)
     }
-    private val queue = PlayerControls.button(ui, R.drawable.queue_glyph, "播放队列",
+    private val queue = PlayerControls.button(ui, R.drawable.queue_glyph, "当前合集",
         colors.accent(), Color.TRANSPARENT, 48, 24, ::openQueue)
     private val artStage = DissolveLayout(activity)
     private val coverFace = FrameLayout(activity)
@@ -91,14 +117,14 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
     private val rateButton = ui.action("1×") {}.apply {
         gravity = Gravity.CENTER
         background = android.graphics.drawable.InsetDrawable(
-            PaperMenu.press(ui, colors.control(), 18), 0, ui.px(6), 0, ui.px(6))
+            PaperMenu.press(ui, if (ui.dark) 0x263e649a else 0x85ffffff.toInt(), 16), 0, ui.px(8), 0, ui.px(8))
         setPadding(ui.px(10), 0, ui.px(9), 0)
         val chevron = activity.getDrawable(R.drawable.rate_chevron)!!.mutate()
         chevron.setTint(colors.accent())
         setCompoundDrawablesWithIntrinsicBounds(null, null, chevron, null)
         compoundDrawablePadding = ui.px(3)
         setSingleLine()
-        setAutoSizeTextTypeUniformWithConfiguration(11, 15, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+        setAutoSizeTextTypeUniformWithConfiguration(11, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
         setTextColor(colors.accent())
         setOnClickListener { SpeedSheet.open(activity, ui, music, it) }
     }
@@ -135,6 +161,20 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
         val side = ui.px(if (wide) minOf(414, (config.screenWidthDp - 148) / 2,
             (config.screenHeightDp * .65f).roundToInt()) else
             minOf(346, config.screenWidthDp - 64, (config.screenHeightDp * (if (compact) .39f else .45f)).roundToInt()).coerceAtLeast(132))
+        view.clipChildren = false
+        view.clipToPadding = false
+        // Keep the two dissolve layers at the same Z. Only their common stage casts a shadow.
+        artStage.outlineProvider = object : android.view.ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: android.graphics.Outline) {
+                cover.background.setBounds(0, 0, view.width, view.height)
+                cover.background.getOutline(outline)
+                outline.alpha = if (ui.dark) .6f else .42f
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 28) {
+            artStage.outlineAmbientShadowColor = if (ui.dark) Color.BLACK else 0xff314d75.toInt()
+            artStage.outlineSpotShadowColor = artStage.outlineAmbientShadowColor
+        }
         coverFace.addView(cover, FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH))
         artStage.addView(coverFace, FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH))
         // Keep both masked children at Z=0 so the renderer cannot reorder them outside the clip.
@@ -151,7 +191,7 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
         }
         artStage.addView(lyrics, FrameLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH))
         val stageSize = LinearLayout.LayoutParams(side, side).apply { gravity = Gravity.CENTER_HORIZONTAL }
-        val controls = ui.column()
+        val controls = ui.column().apply { clipChildren = false }
         if (wide) {
             val console = ui.row()
             console.gravity = Gravity.CENTER_VERTICAL
@@ -162,7 +202,7 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
             view.addView(console)
         } else {
             view.addView(artStage, stageSize)
-            val controlWidth = ui.px(minOf(346, config.screenWidthDp - 48).coerceAtLeast(252))
+            val controlWidth = ui.px(minOf(346, config.screenWidthDp - 56).coerceAtLeast(252))
             view.addView(controls, LinearLayout.LayoutParams(controlWidth, ShelfUi.WRAP, 1f).apply {
                 gravity = Gravity.CENTER_HORIZONTAL
                 topMargin = ui.px(if (compact) 14 else 24)
@@ -173,12 +213,13 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
         controls.addView(title)
         PlayerControls.wrapMetadata(sub)
         track.addView(sub, LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1f))
-        track.addView(rateButton, LinearLayout.LayoutParams(ui.px(90), ui.px(48)).apply { marginStart = ui.px(8) })
+        track.addView(rateButton, LinearLayout.LayoutParams(ui.px(78), ui.px(48)).apply { marginStart = ui.px(8) })
         controls.addView(track)
-        controls.addView(View(activity), LinearLayout.LayoutParams(1, ui.px(if (compact) 4 else 12), if (wide) 0f else .45f))
+        controls.addView(View(activity), LinearLayout.LayoutParams(1, ui.px(if (compact) 4 else 12), if (wide) 0f else .36f))
         listOf(position, duration).forEach {
             it.fontFeatureSettings = "tnum"
             it.textSize = 12f
+            it.letterSpacing = .025f
         }
         position.setTextColor(colors.accent())
         seek.contentDescription = "播放进度"
@@ -207,7 +248,7 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
         duration.gravity = Gravity.END
         ruler.addView(duration, LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1f))
         controls.addView(ruler)
-        controls.addView(View(activity), LinearLayout.LayoutParams(1, ui.px(if (compact) 16 else 30), if (wide) 0f else .55f))
+        controls.addView(View(activity), LinearLayout.LayoutParams(1, ui.px(if (compact) 16 else 30), if (wide) 0f else .64f))
         val buttons = ui.row().apply { gravity = Gravity.CENTER_VERTICAL }
         val primary = ui.px(primarySize)
         for (item in listOf(mode, previous, action, next, queue)) {
@@ -253,6 +294,7 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
     }
 
     private fun lyricFrame(fraction: Float) {
+        artStage.elevation = ui.px(12) * (1f - fraction)
         artStage.pair(coverFace, lyrics, fraction)
         backdrop.reveal(fraction)
     }
@@ -368,49 +410,7 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
         } else if (reveal) scroll.post { blurLyricEdges() }
     }
 
-    private fun showQueue(anchor: View) {
-        val shell = ui.column()
-        shell.setPadding(ui.px(13), ui.px(8), ui.px(13), ui.px(12))
-        shell.background = ContinuousShape.card(colors.card(), ui.dp(24f).toFloat())
-        val header = ui.row()
-        header.gravity = Gravity.CENTER_VERTICAL
-        header.setPadding(ui.px(5), 0, 0, ui.px(4))
-        header.addView(ui.text("播放队列", 19, colors.ink(), true), LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1f))
-        shell.addView(header)
-        // Size the sheet on its first measure. Resizing the host from a child's
-        // layout callback can be lost while the menu is being positioned.
-        val cap = ui.px(minOf(activity.resources.configuration.screenHeightDp / 2, 368))
-        val queueScroll = object : TrackViewport(activity) {
-            override fun onMeasure(widthSpec: Int, heightSpec: Int) {
-                val available = if (MeasureSpec.getMode(heightSpec) == MeasureSpec.UNSPECIFIED) cap
-                    else minOf(cap, MeasureSpec.getSize(heightSpec))
-                super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(available, MeasureSpec.AT_MOST))
-            }
-        }
-        val body = ui.column()
-        queueScroll.addView(body)
-        val queueHost = TrackLocator.wrap(ui, music, queueScroll, body)
-        shell.addView(queueHost, LinearLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP))
-        val close = activity.showSettingsMenu(shell, anchor, Runnable {})
-        header.addView(button(ui, colors, "关闭", { close.accept(null) }).apply {
-            minimumWidth = ui.px(48)
-            minimumHeight = ui.px(48)
-            gravity = Gravity.CENTER
-        })
-        var rows = emptyList<Row>()
-        var members = emptyList<MusicStore.Song>()
-        observe(shell, music, Runnable {
-            val current = music.currentList()
-            if (current !== members) {
-                members = current
-                body.removeAllViews()
-                rows = members.map { song ->
-                    Row(ui, colors, song) { item, _ -> if (music.open(item.key)) close.accept(null) }.also { body.addView(it.view) }
-                }
-            }
-            rows.forEach { it.refresh(music) }
-        })
-    }
+    private fun showQueue(anchor: View) = MusicCollectionSheet(activity, ui, music).show(anchor)
 
     private fun sync() {
         val selected = music.current

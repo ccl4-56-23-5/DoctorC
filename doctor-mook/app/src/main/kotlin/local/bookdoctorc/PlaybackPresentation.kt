@@ -18,6 +18,10 @@ internal fun chapterTitle(name: String): String {
 
 /** Music and CLM restore independently. A faster library must not become the active one. */
 internal object PlaybackPresentation {
+    // Only actually heard music can enter this shortcut, independently of the active module.
+    fun recentMusic(historyNewestFirst: Sequence<String>, last: String?, available: Set<String>): String? =
+        historyNewestFirst.firstOrNull { it in available } ?: last?.takeIf { it in available }
+
     private val numberedTitle = Regex("""^([0-9]+)(?:[ \t　]+|[.．、](?![0-9])[ \t　]*)(\S.*)$""")
 
     /** The directory already has a number column. A decimal or a different number belongs to the title. */

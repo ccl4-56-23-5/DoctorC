@@ -25,9 +25,9 @@ internal class MusicPlayerBackdrop(private val ui: ShelfUi) : FrameLayout(ui.con
         background = MusicPage.wall(ui)
         addView(artwork, LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH))
         val wash = View(context)
-        wash.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, if (ui.dark)
-            intArrayOf(0x68101c2c, 0xad121e2e.toInt(), 0xf0142030.toInt())
-        else intArrayOf(0x64f8faff, 0x9aebf1fa.toInt(), 0xe4e0eaf4.toInt()))
+        wash.background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, if (ui.dark)
+            intArrayOf(0xba101b2d.toInt(), 0x59121c2c, 0xe5131e31.toInt(), 0xff101929.toInt())
+        else intArrayOf(0xbff5f8ff.toInt(), 0x48e1eafa, 0xe1edf3fc.toInt(), 0xfff6f8fd.toInt()))
         addView(wash, LayoutParams(ShelfUi.MATCH, ShelfUi.MATCH))
         if (Build.VERSION.SDK_INT >= 31) {
             val radius = ui.dp(34f).toFloat()
@@ -49,7 +49,7 @@ internal class MusicPlayerBackdrop(private val ui: ShelfUi) : FrameLayout(ui.con
     }
 
     fun reveal(progress: Float) {
-        artwork.alpha = if (ui.dark) .22f + .54f * progress else .27f + .45f * progress
+        artwork.alpha = if (ui.dark) .48f + .12f * progress else .55f + .08f * progress
     }
 }
 

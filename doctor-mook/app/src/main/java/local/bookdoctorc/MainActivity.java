@@ -1955,11 +1955,14 @@ public final class MainActivity extends Activity {
             back.setContentDescription("返回");
             back.setOnClickListener(v -> panelBack());
             header.addView(back, new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
-            TextView name = ui.text(title, 15, audio.muted(), true);
-            if (musicPlayer) MusicPlayerView.bindHeading(name, music);
-            name.setGravity(Gravity.CENTER);
-            name.setLetterSpacing(.045f);
-            header.addView(name, new LinearLayout.LayoutParams(0, ui.dp(48), 1));
+            if (musicPlayer) {
+                header.addView(MusicPlayerView.heading(ui, music), new LinearLayout.LayoutParams(0, ui.dp(48), 1));
+            } else {
+                TextView name = ui.text(title, 15, audio.muted(), true);
+                name.setGravity(Gravity.CENTER);
+                name.setLetterSpacing(.045f);
+                header.addView(name, new LinearLayout.LayoutParams(0, ui.dp(48), 1));
+            }
             header.addView(new View(this), new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
         } else {
             TextView back = ui.back(this::panelBack);

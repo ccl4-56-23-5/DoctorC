@@ -4,6 +4,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PlaybackPresentationTest {
+    @Test fun recentMusicIsIndependentOfTheMiniPlayer() {
+        val library = setOf("old", "heard", "pending")
+        assertEquals("heard", PlaybackPresentation.recentMusic(sequenceOf("heard", "old"), "old", library))
+        assertEquals(ModuleTabs.PODCAST, PlaybackPresentation.module(false, true, true))
+        assertEquals("heard", PlaybackPresentation.recentMusic(sequenceOf("removed", "heard"), null, library))
+    }
+
+    @Test fun musicShortcutWorksWithOnlyAnOldPreferenceButNeverInventsAListen() {
+        val library = setOf("first", "last")
+        assertNull(PlaybackPresentation.recentMusic(emptySequence(), null, library))
+        assertNull(PlaybackPresentation.recentMusic(sequenceOf("missing"), "missing", library))
+        assertEquals("last", PlaybackPresentation.recentMusic(emptySequence(), "last", library))
+    }
+
     @Test fun musicCatalogCannotStealTheRestoredPodcast() {
         for (songReady in listOf(false, true)) {
             assertEquals(-1, PlaybackPresentation.module(false, songReady, false))
