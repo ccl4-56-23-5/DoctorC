@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.CancellationSignal
 import com.example.clmplayer.LibraryItem
 import com.example.clmplayer.LibraryScanner
+import com.example.clmplayer.StorageVisibility
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedOutputStream
@@ -31,7 +32,7 @@ internal class ModuleTransfer(private val context: Context, private val library:
     fun pack(mask: Int, podcastTree: Uri?, musicTree: Uri?, openPodcasts: List<LibraryItem>): File {
         require(mask and ALL == mask && mask != 0) { "请选择要迁移的模块" }
         val database = library.writableDatabase
-        if (mask and MUSIC != 0 && musicTree != null)
+        if (mask and MUSIC != 0)
             MusicStore.scan(context, database, musicTree, CancellationSignal())
         val records = JSONObject().put("format", "BookDoctorC").put("schema", 2).put("id", UUID.randomUUID().toString())
             .put("modules", mask)
@@ -40,10 +41,15 @@ internal class ModuleTransfer(private val context: Context, private val library:
         val bookCovers = mutableListOf<Pair<Long, File>>()
 
         if (mask and BOOKS != 0) {
+            BookAvailability.refresh(context, database, CancellationSignal())
             val layout = JSONObject()
             database.beginTransactionNonExclusive()
             try {
-                for (table in bookTables) layout.put(table, LocalBackup.rows(database, table))
+                for (table in bookTables) layout.put(table, when (table) {
+                    "books" -> LocalBackup.rows(database, "available_books")
+                    "bookmarks" -> LocalBackup.rows(database, table, "book IN (SELECT id FROM available_books)")
+                    else -> LocalBackup.rows(database, table)
+                })
                 for (book in library.allBooks()) {
                     val cover = library.cover(book)
                     if (cover.isFile) bookCovers += book.id() to cover
@@ -63,9 +69,11 @@ internal class ModuleTransfer(private val context: Context, private val library:
 
         if (mask and PODCAST != 0) {
             val rows = JSONArray()
-            val candidates = (podcasts(database) + (podcastTree?.let {
+            val candidates = (availablePodcasts(context, database, CancellationSignal()) + (podcastTree?.let {
                 LibraryScanner.scan(context, it, CancellationSignal())
-            } ?: emptyList()) + openPodcasts.filter { it.name.endsWith(".clm", true) && MusicStore.readable(context, it.uri) }).distinctBy { LibraryStorage.identity(context, it.uri) }
+            } ?: emptyList()) + openPodcasts.filter { it.name.endsWith(".clm", true) &&
+                StorageVisibility.available(context.contentResolver, it.uri, null) != false &&
+                MusicStore.readable(context, it.uri) }).distinctBy { LibraryStorage.identity(context, it.uri) }
             for (item in candidates) {
                 val path = allocate("podcast", item.folder, item.name, used)
                 sources += Source(item.uri, path, item.name)
@@ -214,6 +222,12 @@ internal class ModuleTransfer(private val context: Context, private val library:
             db.execSQL("CREATE TABLE migration_clm_resume(album TEXT PRIMARY KEY,progress TEXT NOT NULL)")
             db.execSQL("""CREATE TABLE imported_podcasts(uri TEXT PRIMARY KEY,name TEXT NOT NULL,
                 folder TEXT NOT NULL,folder_id TEXT NOT NULL,bytes INTEGER NOT NULL,modified INTEGER NOT NULL)""")
+        }
+
+        fun availablePodcasts(context: Context, db: SQLiteDatabase, signal: CancellationSignal): List<LibraryItem> {
+            val imported = podcasts(db)
+            val status = StorageVisibility.inspect(context.contentResolver, imported.map { it.uri }, signal)
+            return imported.filter { status[it.uri] != false && !StorageVisibility.discarded(it.folder, it.name) }
         }
 
         @JvmStatic fun podcasts(db: SQLiteDatabase): List<LibraryItem> = buildList {

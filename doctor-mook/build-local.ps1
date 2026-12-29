@@ -9,7 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'
 if (!$WorkspaceRoot) { $WorkspaceRoot = Join-Path $PSScriptRoot '../../..' }
 $workspace = (Resolve-Path -LiteralPath $WorkspaceRoot).Path
-if (!$BuildDirectory) { $BuildDirectory = Join-Path $workspace '.cache/MookDoctorC-build-1.2.16+67' }
+if (!$BuildDirectory) { $BuildDirectory = Join-Path $workspace '.cache/MookDoctorC-build-1.2.17+68' }
 $BuildDirectory = [IO.Path]::GetFullPath($BuildDirectory)
 if ($SignedApk) { $SignedApk = [IO.Path]::GetFullPath($SignedApk) }
 $gradleOverride = $env:GRADLE_USER_HOME
@@ -59,7 +59,10 @@ if ($playbackKey) {
 
 Push-Location -LiteralPath $PSScriptRoot
 try {
-    & .\gradlew.bat @gradleArgs
+    # Reuse the exact workspace distribution offline without downloading a second copy.
+    $gradle = Join-Path $workspace 'tool/Android/gradle-9.8.2/bin/gradle.bat'
+    if (!$Offline -or !(Test-Path -LiteralPath $gradle)) { $gradle = '.\gradlew.bat' }
+    & $gradle @gradleArgs
     if ($LASTEXITCODE -ne 0) { throw 'Android build failed' }
 } finally {
     Pop-Location

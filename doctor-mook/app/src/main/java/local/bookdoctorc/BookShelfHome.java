@@ -39,8 +39,6 @@ final class BookShelfHome {
         selected = boxes.stream().filter(box -> box.id() == category).findFirst()
                 .orElse(boxes.isEmpty() ? null : boxes.get(0));
         list = activity.settings().getBoolean("home_book_list", false);
-        DesignHome.header(activity, ui, colors, root, "书架", true, "搜索图书", activity::searchHomeBooks);
-
         boolean wide = TabletLayout.wide(ui);
         FrameLayout hero = DesignHome.hero(ui, R.drawable.mook_books_hero, wide ? 156 : 168, .68f, 0xe219332e);
         LinearLayout copy = DesignHome.heroText(ui, hero, wide ? 34 : 20);

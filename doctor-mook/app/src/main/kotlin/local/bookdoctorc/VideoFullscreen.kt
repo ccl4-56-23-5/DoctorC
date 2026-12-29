@@ -23,6 +23,17 @@ import androidx.core.view.WindowInsetsControllerCompat
 import kotlin.math.roundToInt
 
 internal object FullscreenMotion {
+    // Project the measured inline gaps back into the moving stage's coordinates.
+    // After the stage transform each gap is exactly (1 - progress) of its final size.
+    fun insetScale(progress: Float, scale: Float) = (1f - progress) / scale.coerceAtLeast(.0001f)
+
+    fun translation(start: Int, stageStart: Int, stageSize: Int, pictureStart: Int,
+                    pictureSize: Int, targetSize: Int, progress: Float): Float {
+        val pivot = stageSize * .5f
+        val offset = (pictureStart + pictureSize * .5f - pivot) * targetSize / pictureSize
+        return (start + targetSize * .5f - stageStart - pivot - offset) * (1f - progress)
+    }
+
     // Normalized critically damped step. Velocity is in progress units per segment.
     fun position(from: Float, to: Float, t: Float, velocity: Float): Float {
         if (t <= 0f) return from
@@ -95,7 +106,33 @@ internal class VideoFullscreen(
             animateTo(0f)
         }
     }
-    private val stage = FrameLayout(activity)
+    // This one path owns the bars, corners and the live texture. A portrait clip can
+    // have side bars wider than the fullscreen stage once projected into local space.
+    private val stage = object : FrameLayout(activity) {
+        private val frame = android.graphics.Path()
+        private val black = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+        }
+        override fun drawChild(canvas: android.graphics.Canvas, child: View, drawingTime: Long): Boolean {
+            // Floating controls own their fade and may sit outside the video bounds.
+            if (child === controlLayer || fraction >= 1f || video.width == 0 || inline.width == 0)
+                return super.drawChild(canvas, child, drawingTime)
+            val sx = FullscreenMotion.insetScale(fraction, scaleX)
+            val sy = FullscreenMotion.insetScale(fraction, scaleY)
+            frame.rewind()
+            ContinuousShape.cardPath(frame,
+                video.left - inline.left * sx, video.top - inline.top * sy,
+                video.right + (destination.width - inline.right) * sx,
+                video.bottom + (destination.height - inline.bottom) * sy,
+                CardGeometry.videoExtent(radius * minOf(sx, sy)))
+            if (child === video) canvas.drawPath(frame, black)
+            val saved = canvas.save()
+            canvas.clipPath(frame)
+            val more = super.drawChild(canvas, child, drawingTime)
+            canvas.restoreToCount(saved)
+            return more
+        }
+    }
     // Keep the target measured and its texture attached, but hide the entire old frame.
     private val destination = inline.parent as FrameLayout
     private val video = TextureView(activity)
@@ -129,21 +166,6 @@ internal class VideoFullscreen(
     private val start = IntArray(2)
     private val origin = IntArray(2)
     private val radius = ui.dp(CardGeometry.VIDEO_RADIUS_DP.toFloat())
-    private val outline = object : android.view.ViewOutlineProvider() {
-        override fun getOutline(view: View, out: android.graphics.Outline) {
-            // The transition texture excludes letterboxing. Project the OUTER frame
-            // into its coordinates so the last returning frame matches the inline one.
-            val factor = (1f - fraction) / stage.scaleX.coerceAtLeast(.01f)
-            val left = inline.left * factor
-            val top = inline.top * factor
-            val right = (destination.width - inline.right) * factor
-            val bottom = (destination.height - inline.bottom) * factor
-            val extent = CardGeometry.videoExtent(radius * factor)
-            if (minOf(left, right) >= extent || minOf(top, bottom) >= extent)
-                out.setRect(0, 0, view.width, view.height)
-            else ContinuousShape.videoOutline(out, -left, -top, view.width + right, view.height + bottom, radius * factor)
-        }
-    }
     private val slider = SeekBar(activity)
     private val clock = ui.text("", 13, Color.WHITE, false)
     private val observer = Runnable { refresh() }
@@ -228,12 +250,11 @@ internal class VideoFullscreen(
         Transitions.attachPress(rate, .94f)
         shade.setBackgroundColor(Color.BLACK)
         root.addView(shade, FrameLayout.LayoutParams(-1, -1))
-        video.outlineProvider = outline
-        video.clipToOutline = true
+        root.clipChildren = false
+        stage.clipChildren = false
+        video.outlineProvider = null
         root.addView(stage, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
         stage.addView(video, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
-        still.outlineProvider = outline
-        still.clipToOutline = true
         stage.addView(still, FrameLayout.LayoutParams(-1,-1,Gravity.CENTER))
         stage.addView(comments, FrameLayout.LayoutParams(-1,-1,Gravity.CENTER))
         stage.setOnClickListener { reveal(!shown) }
@@ -550,24 +571,26 @@ internal class VideoFullscreen(
     }
 
     private fun transform() {
-        if (root.width == 0 || video.layoutParams.width <= 0) return
+        if (root.width == 0 || video.width <= 0 || video.height <= 0 || inline.width <= 0 || inline.height <= 0) return
+        if (closing || trackingBack) inline.getLocationOnScreen(start)
         val remaining = 1f - fraction
         val rotate = (ratio > 1) != (root.width > root.height)
         val diagonal = if (rotate) kotlin.math.sin(Math.PI * fraction).toFloat() else 0f
         // Pull back through the diagonal without distorting the video.
-        val scale = (fraction + remaining * inline.width / video.layoutParams.width) *
-            (1f - .32f * diagonal * diagonal)
+        val pull = 1f - .32f * diagonal * diagonal
         stage.rotation = if (rotate) 90f * fraction else 0f
-        stage.scaleX = scale
-        stage.scaleY = scale
-        stage.translationX = remaining * (start[0] - origin[0] + (inline.width - root.width) / 2f)
-        stage.translationY = remaining * (start[1] - origin[1] + (inline.height - root.height) / 2f)
+        // Both views fit the same aspect. Account for integer rounding on both axes.
+        stage.scaleX = (fraction + remaining * inline.width / video.width) * pull
+        stage.scaleY = (fraction + remaining * inline.height / video.height) * pull
+        stage.translationX = FullscreenMotion.translation(start[0] - origin[0], stage.left,
+            stage.width, video.left, video.width, inline.width, fraction)
+        stage.translationY = FullscreenMotion.translation(start[1] - origin[1], stage.top,
+            stage.height, video.top, video.height, inline.height, fraction)
         val live = handedOff && (playback.videoFrameReady || still.visibility == View.VISIBLE)
         stage.alpha = if (live || closing || fraction > .45f) 1f else .01f
         if (stage.alpha == 1f && (fraction > 0f || closing || trackingBack)) destination.alpha = 0f
         controlLayer.visibility = if (controlLayer.alpha > .01f) View.VISIBLE else View.INVISIBLE
-        video.invalidateOutline()
-        if (still.visibility == View.VISIBLE) still.invalidateOutline()
+        stage.invalidate()
     }
 
     private fun sample(next: Float) {
@@ -640,17 +663,28 @@ internal class VideoFullscreen(
         }
     }
 
+    private var awaitingInline = false
+    private val endReturn = Runnable {
+        if (awaitingInline && isShowing) closeImmediately()
+    }
+
     private fun finishReturn() {
         if (!inline.isAttachedToWindow || !isShowing) return closeImmediately()
         // Hand off at the exact destination. The dialog holds the final frame
         // above it while the inline texture receives the decoder output.
+        awaitingInline = true
         playback.attachVideo(inline)
-        root.postOnAnimation {
-            if (isShowing) root.postOnAnimation { if (isShowing) closeImmediately() }
-        }
+        // The dialog still covers the destination. Let the inline texture draw under it
+        // before the window goes away. Paused decoders need not emit a new frame.
+        destination.alpha = 1f
+        root.postDelayed(endReturn, if (playback.playing) 250L else 100L)
+        if (playback.videoFrameReady) inline.postOnAnimation(endReturn)
     }
 
     private fun restoreInline() {
+        awaitingInline = false
+        root.removeCallbacks(endReturn)
+        inline.removeCallbacks(endReturn)
         if (inline.isAttachedToWindow) playback.attachVideo(inline)
         else playback.detachVideo(video)
         destination.alpha = 1f
@@ -669,6 +703,10 @@ internal class VideoFullscreen(
     }
 
     private fun refresh() {
+        if (awaitingInline && playback.videoFrameReady) {
+            inline.removeCallbacks(endReturn)
+            inline.postOnAnimation(endReturn)
+        }
         if (ratio != playback.videoRatio && playback.videoRatio > 0) {
             ratio = playback.videoRatio
             root.requestLayout()

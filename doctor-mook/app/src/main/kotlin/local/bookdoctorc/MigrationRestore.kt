@@ -74,7 +74,7 @@ internal class MigrationRestore(private val context: Context) {
             if (covers.isNotEmpty()) runCatching { ZipFile(plan.file).use { images ->
               for ((original, target) in mappedBooks) runCatching image@{
                 val entry = covers[original] ?: return@image
-                val book = library.book(target) ?: return@image
+                val book = library.storedBook(target) ?: return@image
                 val to = library.cover(book)
                 if (!to.exists()) {
                     val bitmap = images.getInputStream(images.getEntry(entry)).use { SourceFiles.bitmap(SourceFiles.bytes(it, 3 * 1024 * 1024), 1024) }

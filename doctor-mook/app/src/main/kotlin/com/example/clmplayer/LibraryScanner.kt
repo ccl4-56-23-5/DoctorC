@@ -21,28 +21,37 @@ internal object LibraryScanner {
         uri.authority + ":" + document
     }.getOrDefault(uri.toString())
 
-    fun scan(context: Context, tree: Uri, cancellation: CancellationSignal,
+    fun scan(context: Context, tree: Uri, cancellation: CancellationSignal, naturalOrder: Boolean = true,
              accept: (String) -> Boolean = { it.endsWith(".clm", ignoreCase = true) }): List<LibraryItem> {
+        val root = DocumentsContract.getTreeDocumentId(tree)
+        // A provider may trash the selected directory as a unit. Its children can
+        // keep their original names, or querying them may now return a null cursor.
+        val document = DocumentsContract.buildDocumentUriUsingTree(tree, root)
+        if (StorageVisibility.available(context.contentResolver, document, cancellation) == false)
+            return emptyList()
         val result = mutableListOf<LibraryItem>()
         val visited = mutableSetOf<String>()
         fun visit(id: String, path: String, depth: Int) {
             cancellation.throwIfCanceled()
             require(depth <= 128 && visited.size < 50000) { "目录层级过深或数量过多" }
-            if (!visited.add(id)) return
+            if (StorageVisibility.discarded(id, null) || !visited.add(id)) return
             val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id)
             val columns = arrayOf(
                 DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
                 DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_SIZE,
                 DocumentsContract.Document.COLUMN_LAST_MODIFIED
             )
-            val cursor = context.contentResolver.query(children, columns, null, null, null, cancellation)
+            val cursor = StorageVisibility.documents(context.contentResolver, children, columns, cancellation)
                 ?: error("无法扫描目录，请重新选择文件夹")
             cursor.use { c ->
+                check(!c.extras.getBoolean(DocumentsContract.EXTRA_LOADING) &&
+                    !c.extras.containsKey(DocumentsContract.EXTRA_ERROR)) { "目录尚未完成读取" }
                 val modifiedColumn = c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
                 while (c.moveToNext()) {
                     cancellation.throwIfCanceled()
-                    val childId = c.getString(0)
+                    val childId = c.getString(0) ?: continue
                     val name = c.getString(1) ?: continue
+                    if (StorageVisibility.excluded(c, childId, name)) continue
                     val mime = c.getString(2)
                     if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
                         visit(childId, if (path.isEmpty()) name else "$path/$name", depth + 1)
@@ -57,8 +66,10 @@ internal object LibraryScanner {
                 }
             }
         }
-        visit(DocumentsContract.getTreeDocumentId(tree), "", 0)
+        visit(root, "", 0)
         cancellation.throwIfCanceled()
+        // Music performs its own stable SQL and locale-aware playlist ordering.
+        if (!naturalOrder) return result
         return result.sortedWith(compareBy<LibraryItem> { naturalKey(it.folder) }
             .thenBy { it.folder }
             .thenBy { it.folderId }

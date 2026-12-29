@@ -119,7 +119,8 @@ internal class MusicCollectionSheet(
         if (position != index || recenter) {
             position = index
             recenter = true
-            update(name, group?.title?.ifBlank { "当前合集" } ?: "曲目已移出音乐目录")
+            update(name, group?.title?.ifBlank { "当前合集" }
+                ?: if (music.preparingLibrary) music.libraryProblem ?: "正在读取完整合集…" else "曲目已移出音乐目录")
             update(progress, if (index in songs.indices) "当前合集  ·  ${index + 1} / ${songs.size}" else "")
             list.requestLayout()
         }

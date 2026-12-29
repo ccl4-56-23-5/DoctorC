@@ -36,13 +36,24 @@ internal class MusicPage(
 ) {
     internal val colors = colors(ui)
     private val picksHeader = ui.text("猜你想听", 17, colors.ink(), true)
-    private val rail = HorizontalScrollView(activity)
+    private val rail = object : HorizontalScrollView(activity) {
+        private var measuredFor = 0
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val available = MeasureSpec.getSize(widthMeasureSpec)
+            if (available > 0 && available != measuredFor) {
+                measuredFor = available
+                sizePosters(available)
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
+    }
     private val posters = ui.row()
     private val picks = ArrayList<Pick>()
     private val featured = FrameLayout(activity)
     private val playlists = ui.row()
     private val songs = ui.column()
     private val cue = ui.text("", 12, colors.muted(), false)
+    private val shelf: DesignHome.ShelfContent
     private val more = button(ui, colors, "继续浏览曲目 ↓", ::append)
     private val visibleRows = ArrayList<Row>()
     private var highlighted: View? = null
@@ -76,22 +87,21 @@ internal class MusicPage(
     init {
         DesignHome.header(activity, ui, DesignHome.music(ui.dark), content, "音乐", false, "搜索曲目") { search(it) }
         val wide = TabletLayout.wide(ui)
-        val library = if (wide) ui.column() else content
-        val tracks = if (wide) ui.column() else content
+        shelf = DesignHome.ShelfContent(activity, ui, content, DesignHome.music(ui.dark), "正在读取音乐目录…")
+        val body = shelf.body
+        val library = if (wide) ui.column() else body
+        val tracks = if (wide) ui.column() else body
         if (wide) {
             val columns = ui.row()
             columns.gravity = Gravity.TOP
             columns.addView(library, LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1f).apply { marginEnd = ui.px(28) })
             columns.addView(tracks, LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1.05f))
-            content.addView(columns)
+            body.addView(columns)
         }
         library.addView(picksHeader)
         rail.isHorizontalScrollBarEnabled = false
         rail.addView(posters, FrameLayout.LayoutParams(ShelfUi.WRAP, ShelfUi.WRAP))
         library.addView(rail, LinearLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP).apply { topMargin = ui.px(9) })
-        rail.addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
-            if (right - left != oldRight - oldLeft) sizePosters(right - left)
-        }
         buildFeature()
         library.addView(featured, LinearLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP).apply { topMargin = ui.px(10) })
         ui.spacer(library, 13)
@@ -114,7 +124,7 @@ internal class MusicPage(
     fun scrolled() {
         refreshArtwork()
         if (visibleRows.size > 240) scheduleTrim()
-        if (locator.busy || pendingAppend || viewport.scrollY <= 0 || music.tracks.size < 2) return
+        if (music.preparingLibrary || locator.busy || pendingAppend || viewport.scrollY <= 0 || music.tracks.size < 2) return
         val remaining = content.height + viewport.paddingBottom - viewport.height - viewport.scrollY
         if (remaining < maxOf(ui.px(320), viewport.height * 2 / 3)) {
             pendingAppend = true
@@ -126,6 +136,7 @@ internal class MusicPage(
     }
 
     private fun render() {
+        if (!shelf.showWhenReady(music.libraryReady || !music.scanning || music.tracks.isNotEmpty())) return
         if (generation != music.revision) {
             generation = music.revision
             populatePicks()
@@ -143,7 +154,8 @@ internal class MusicPage(
                 tile.setTag(R.id.motion_heading, title)
                 tile.setTag(R.id.motion_art, cover)
                 tile.addView(title)
-                tile.addView(ui.text(playlist.songs.size.toString() + " 首", 11, colors.muted(), false))
+                tile.addView(ui.text(if (music.preparingLibrary) "" else playlist.songs.size.toString() + " 首",
+                    11, colors.muted(), false))
                 Transitions.attachPress(tile, 0.96f)
                 tile.setOnClickListener { openPlaylist(playlist.id, it) }
                 playlists.addView(tile, LinearLayout.LayoutParams(width, ShelfUi.WRAP).apply { marginEnd = ui.px(9) })
@@ -170,7 +182,7 @@ internal class MusicPage(
         }
         update(cue, status.orEmpty())
         cue.visibility = if (status == null) View.GONE else View.VISIBLE
-        more.visibility = if (music.tracks.size > 1) View.VISIBLE else View.GONE
+        more.visibility = if (!music.preparingLibrary && music.tracks.size > 1) View.VISIBLE else View.GONE
         refreshArtwork()
     }
 
@@ -248,24 +260,16 @@ internal class MusicPage(
     }
 
     private fun populatePicks() {
-        val heard = music.history.take(30)
-        val skipped = heard.mapTo(HashSet()) { it.key }
-        val current = music.current?.key
-        if (current != null) skipped.add(current)
-        val affinity = heard.groupingBy { it.folderId }.eachCount()
-        val day = System.currentTimeMillis() / 86400000L
-        val order = compareBy<MusicStore.Song>({ it.key !in skipped }, { it.key != current },
-            { affinity[it.folderId] ?: 0 }, { kotlin.random.Random(it.key.hashCode().toLong() xor day).nextInt() })
-        val best = java.util.PriorityQueue(12, order)
-        for (song in music.tracks) {
-            if (best.size == 12 && order.compare(song, best.peek()) <= 0) continue
-            if (best.size == 12) best.poll()
-            best.add(song)
+        val songs = music.recommendations
+        var kept = 0
+        while (kept < minOf(picks.size, songs.size) && picks[kept].song.revision == songs[kept].revision &&
+            picks[kept].song.folderId == songs[kept].folderId) kept++
+        if (kept < picks.size) {
+            posters.removeViews(kept, picks.size - kept)
+            picks.subList(kept, picks.size).clear()
         }
-        posters.removeAllViews()
-        picks.clear()
-        for (song in best.sortedWith(order.reversed())) {
-            val pick = Pick(song, "pick-" + (picks.size % FALLBACK.size))
+        for (i in kept until songs.size) {
+            val pick = Pick(songs[i], "pick-" + (i % FALLBACK.size))
             picks.add(pick)
             posters.addView(pick.card)
         }
@@ -317,7 +321,7 @@ internal class MusicPage(
         val name = recentBinding?.tags?.title ?: heard.displayName
         update(recentCaption, "最近播放 · " + playlist.title)
         update(recentTitle, name)
-        update(recentCount, "${playlist.songs.size}首")
+        update(recentCount, if (music.preparingLibrary) "" else "${playlist.songs.size}首")
         val description = "最近播放的音乐，$name，打开歌单 " + playlist.title
         if (featured.contentDescription != description) featured.contentDescription = description
         featured.visibility = View.VISIBLE
@@ -409,7 +413,7 @@ internal class MusicPage(
         val id = list.id
         val body = ui.column()
         val cover = cardImage(ui)
-        val art = ArtBinding(list.songs.first(), cover, large = true)
+        var art: ArtBinding? = null
         body.addView(cover, LinearLayout.LayoutParams(ShelfUi.MATCH, ui.px(177)))
         val heading = label(ui, list.title, 22, colors.ink(), true)
         heading.setPadding(0, ui.px(10), 0, 0)
@@ -418,7 +422,8 @@ internal class MusicPage(
         body.setTag(R.id.motion_art, cover)
         val controls = ui.row()
         controls.gravity = Gravity.CENTER_VERTICAL
-        controls.addView(ui.text("${list.songs.size} 首", 12, colors.muted(), false),
+        val count = ui.text("", 12, colors.muted(), false)
+        controls.addView(count,
             LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1f))
         val sort = ui.action("", null).apply { setTextColor(colors.accent()) }
         val order = ui.action("", null).apply { setTextColor(colors.accent()) }
@@ -432,8 +437,15 @@ internal class MusicPage(
         var entries: List<Row> = emptyList()
         fun redraw() {
             val current = music.playlists.firstOrNull { it.id == id }?.songs.orEmpty()
+            update(count, if (music.preparingLibrary) music.libraryProblem ?: "正在读取完整歌单…" else "${current.size} 首")
             if (current != ordering) {
                 ordering = current
+                val first = current.firstOrNull()
+                if (first == null || art?.matches(first) != true) {
+                    cover.setImageDrawable(null)
+                    art = first?.let { ArtBinding(it, cover, large = true) }
+                    cover.visibility = if (first == null) View.GONE else View.VISIBLE
+                }
                 rows.removeAllViews()
                 entries = ordering.map { song ->
                     Row(ui, colors, song) { item, origin -> playSong(activity, music, item, origin) }.also { rows.addView(it.view) }
@@ -441,7 +453,7 @@ internal class MusicPage(
             }
             sort.text = if (music.byAdded) "添加时间" else "文件名"
             order.text = if (music.descending) "降序 ↓" else "升序 ↑"
-            art.refresh(music)
+            art?.refresh(music)
             entries.forEach { it.refresh(music) }
         }
         sort.setOnClickListener {
@@ -475,7 +487,8 @@ internal class MusicPage(
                 term.isEmpty() || sequenceOf(song.name, song.folder, tags?.title.orEmpty(), tags?.artist.orEmpty())
                     .any { it.contains(term, true) }
             }.withCurrent(150, music.current?.key)
-            if (matching.isEmpty()) rows.addView(ui.text("没有找到曲目", 13, colors.muted(), false))
+            if (matching.isEmpty()) rows.addView(ui.text(if (music.scanning) "正在读取音乐目录…" else "没有找到曲目",
+                13, colors.muted(), false))
             for (song in matching) {
                 val row = Row(ui, colors, song) { selected, origin ->
                     (activity.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(field.windowToken, 0)
@@ -574,6 +587,23 @@ internal class MusicPage(
             listened = null
         }
         fun refresh(model: MusicPlayback, chosen: Boolean = true) {
+            // Unlinked history is a record only. Never reopen its cached preview as a live track.
+            if (!model.available(song.key)) {
+                view.isEnabled = false
+                view.isClickable = false
+                view.isSelected = false
+                view.isActivated = false
+                view.background = idleRow
+                cover.setImageDrawable(null)
+                update(artist, "仅有收听记录")
+                update(length, listened?.let(::timestamp).orEmpty())
+                return
+            }
+            if (!view.isEnabled) {
+                view.isEnabled = true
+                view.isClickable = true
+                artwork = ArtBinding(song, cover)
+            }
             artwork.refresh(model)
             val tags = artwork.tags
             update(title, tags?.title ?: song.displayName)

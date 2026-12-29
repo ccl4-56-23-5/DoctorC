@@ -35,6 +35,7 @@ class AudiobookCatalog(context: Context) {
     }
     private val failed = LruCache<Request, Long>(256)
     private val pending = LinkedHashMap<Request, LibraryItem>()
+    private val nearby = LinkedHashMap<Request, LibraryItem>()
     private val observers = LinkedHashSet<Runnable>()
     private var active: Request? = null
     private var deliveryQueued = false
@@ -57,9 +58,62 @@ class AudiobookCatalog(context: Context) {
     fun requestPreview(item: LibraryItem) = request(item, displaySide)
     fun requestSmallPreview(item: LibraryItem) = request(item, SUMMARY_SIDE)
 
+    fun missingSmallPreview(item: LibraryItem): Boolean =
+        (failed.get(Request(revision(item), SUMMARY_SIDE)) ?: 0) > SystemClock.elapsedRealtime()
+
+    fun missingPreview(item: LibraryItem): Boolean =
+        (failed.get(Request(revision(item), displaySide)) ?: 0) > SystemClock.elapsedRealtime()
+
+    /** The current wall always goes first. Don't speculatively open a cloud document. */
+    fun prepareNeighbors(items: List<LibraryItem>) {
+        nearby.clear()
+        for (item in items) {
+            if (item.uri.authority != "com.android.externalstorage.documents") continue
+            val key = Request(revision(item), SUMMARY_SIDE)
+            if (key != active && key !in pending && !isAvailable(key)) nearby[key] = item
+        }
+        takeNext()
+    }
+
+    /** Before publishing, only decode what's needed by the actual startup page and strip. */
+    internal fun warmShelf(sources: List<LibraryItem>, featured: LibraryItem?, signal: CancellationSignal) {
+        val settings = app.getSharedPreferences("reader", Context.MODE_PRIVATE)
+        val selectedId = settings.getString("home_podcast_series", null)
+        val series = sources.firstOrNull { it.folderId == selectedId }?.folderId ?: sources.firstOrNull()?.folderId
+        val tiles = linkedSetOf<LibraryItem>()
+        sources.asSequence().distinctBy { it.folderId }.take(6).forEach(tiles::add)
+        sources.asSequence().filter { it.folderId == series }.take(9).forEach(tiles::add)
+        if (featured != null) {
+            warm(listOf(featured), displaySide, signal)
+            tiles.remove(featured)
+        }
+        if (ModuleTabs(settings).startup() == ModuleTabs.PODCAST) {
+            warm(tiles, SUMMARY_SIDE, signal)
+        } else if (tiles.isNotEmpty()) {
+            io.execute {
+                runCatching { warm(tiles, SUMMARY_SIDE, signal) }
+                if (!signal.isCanceled) main.post { notifySoon() }
+            }
+        }
+    }
+
+    private fun warm(items: Collection<LibraryItem>, side: Int, signal: CancellationSignal) {
+        for (item in items) {
+            signal.throwIfCanceled()
+            val key = Request(revision(item), side)
+            if (covers.get(key) != null) continue
+            val saved = disk.read(item) ?: continue
+            val bitmap = CoverDecoder.decode(saved.image, key.side) ?: continue
+            bitmap.prepareToDraw()
+            if (saved.title.isNotBlank()) titles.put(key.revision, saved.title)
+            covers.put(key, bitmap)
+        }
+    }
+
     private fun request(item: LibraryItem, side: Int) {
         val key = Request(revision(item), side)
         if (key == active || pending.containsKey(key) || isAvailable(key) || pending.size >= 96) return
+        nearby.remove(key)
         pending[key] = item
         takeNext()
     }
@@ -87,9 +141,10 @@ class AudiobookCatalog(context: Context) {
 
     private fun takeNext() {
         if (active != null) return
-        while (pending.isNotEmpty()) {
-            val (key, item) = pending.entries.first()
-            pending.remove(key)
+        while (pending.isNotEmpty() || nearby.isNotEmpty()) {
+            val queue = if (pending.isNotEmpty()) pending else nearby
+            val (key, item) = queue.entries.first()
+            queue.remove(key)
             if (isAvailable(key)) continue
             active = key
             io.execute {

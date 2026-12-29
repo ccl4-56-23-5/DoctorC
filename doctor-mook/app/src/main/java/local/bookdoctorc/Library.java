@@ -74,6 +74,8 @@ final class Library extends SQLiteOpenHelper {
 
     @Override public void onOpen(SQLiteDatabase db) {
         super.onOpen(db);
+        db.execSQL("CREATE TABLE IF NOT EXISTS unavailable_books(uri TEXT PRIMARY KEY)");
+        db.execSQL("CREATE VIEW IF NOT EXISTS available_books AS SELECT * FROM books WHERE uri NOT IN (SELECT uri FROM unavailable_books)");
         db.execSQL("CREATE TABLE IF NOT EXISTS record_authors(uri TEXT PRIMARY KEY,author TEXT NOT NULL)");
         db.execSQL("CREATE TABLE IF NOT EXISTS record_progress(uri TEXT PRIMARY KEY,chapter INTEGER,position REAL,text_offset INTEGER,read_at INTEGER)");
         db.execSQL("CREATE TRIGGER IF NOT EXISTS retain_progress BEFORE DELETE ON books BEGIN INSERT OR REPLACE INTO record_progress VALUES(OLD.uri,OLD.chapter,OLD.position,OLD.text_offset,OLD.read_at); UPDATE reading_time SET title=OLD.title WHERE uri=OLD.uri; END");
@@ -128,7 +130,7 @@ final class Library extends SQLiteOpenHelper {
 
     List<Bookmark> bookmarks() {
         List<Bookmark> result = new ArrayList<>();
-        try (Cursor c = getReadableDatabase().rawQuery("SELECT id,book,label,chapter,position,text_offset FROM bookmarks ORDER BY id DESC", null)) {
+        try (Cursor c = getReadableDatabase().rawQuery("SELECT id,book,label,chapter,position,text_offset FROM bookmarks WHERE book IN (SELECT id FROM available_books) ORDER BY id DESC", null)) {
             while (c.moveToNext()) result.add(new Bookmark(c.getLong(0), c.getLong(1), c.getString(2), c.getInt(3), c.getDouble(4), c.getInt(5)));
         }
         return result;
@@ -218,7 +220,7 @@ final class Library extends SQLiteOpenHelper {
                 + " SELECT COALESCE(b.id,0), COALESCE(b.title,r.title), COALESCE(b.author,(SELECT author FROM record_authors WHERE uri=a.uri),''),"
                 + " a.duration, (SELECT SUM(duration) FROM totals), COALESCE(b.cover_name, '')"
                 + " FROM totals a JOIN reading_time r ON r.uri=a.uri AND r.day=a.last_day"
-                + " LEFT JOIN books b ON b.id=(SELECT id FROM books WHERE uri=a.uri ORDER BY read_at DESC,id DESC LIMIT 1)"
+                + " LEFT JOIN available_books b ON b.id=(SELECT id FROM available_books WHERE uri=a.uri ORDER BY read_at DESC,id DESC LIMIT 1)"
                 + " ORDER BY " + order + ", a.uri";
         try (Cursor c = getReadableDatabase().rawQuery(sql, day == null ? null : new String[]{day})) {
             while (c.moveToNext()) result.add(new Reading(c.getLong(0), c.getString(1), c.getString(2), c.getLong(3), c.getLong(4), c.getString(5)));
@@ -257,6 +259,8 @@ final class Library extends SQLiteOpenHelper {
                 while(paths.moveToNext())existing.add(SourceFiles.key(Uri.parse(paths.getString(0))));
             }
             for (Import item : items) {
+                // A valid re-import can be the first sight of a restored book.
+                db.delete("unavailable_books", "uri=?", new String[]{item.uri.toString()});
                 if(!existing.add(SourceFiles.key(item.uri))){ids.add(-1L);continue;}
                 ContentValues v = new ContentValues();
                 v.put("box", box);
@@ -307,7 +311,7 @@ final class Library extends SQLiteOpenHelper {
     }
 
     long bookCount() {
-        return android.database.DatabaseUtils.queryNumEntries(getReadableDatabase(), "books");
+        return android.database.DatabaseUtils.queryNumEntries(getReadableDatabase(), "available_books");
     }
 
     List<Book> recent() {
@@ -320,9 +324,18 @@ final class Library extends SQLiteOpenHelper {
     }
 
     private List<Book> query(String clause, String[] args) {
+        return queryFrom("available_books", clause, args);
+    }
+
+    Book storedBook(long id) {
+        List<Book> records = queryFrom("books", "WHERE id=?", args(id));
+        return records.isEmpty() ? null : records.get(0);
+    }
+
+    private List<Book> queryFrom(String table, String clause, String[] args) {
         List<Book> result = new ArrayList<>();
         try (Cursor c = getReadableDatabase().rawQuery(
-                "SELECT id,box,uri,name,title,author,epub,chapter,position,read_at,text_offset,description,cover_name FROM books " + clause, args)) {
+                "SELECT id,box,uri,name,title,author,epub,chapter,position,read_at,text_offset,description,cover_name FROM " + table + " " + clause, args)) {
             while (c.moveToNext()) result.add(new Book(c.getLong(0), c.getLong(1), Uri.parse(c.getString(2)),
                     c.getString(3), c.getString(4), c.getString(5), c.getInt(6) != 0,
                     c.getInt(7), c.getDouble(8), c.getLong(9), c.getInt(10), c.getString(11), c.getString(12)));
@@ -380,7 +393,7 @@ final class Library extends SQLiteOpenHelper {
     }
 
     void removeBox(long box) {
-        List<Book> members = books(box);
+        List<Book> members = queryFrom("books", "WHERE box=? ORDER BY id", args(box));
         getWritableDatabase().delete("boxes", "id=?", args(box));
         for (Book book : members) cover(book).delete();
     }

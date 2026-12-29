@@ -37,10 +37,10 @@ internal class TrackLocator(
     private var pulse: MotionProgress? = null
     private var pulsing: View? = null
     private var podcast: ClmPlayback? = null
-    private var podcastRows: ViewGroup? = null
+    private var podcastRows: (() -> ViewGroup)? = null
     private var preparePodcast: Runnable? = null
     private var podcastEnabled: java.util.function.BooleanSupplier? = null
-    fun podcasts(player: ClmPlayback, list: ViewGroup, enabled: java.util.function.BooleanSupplier, prepare: Runnable) {
+    fun podcasts(player: ClmPlayback, list: () -> ViewGroup, enabled: java.util.function.BooleanSupplier, prepare: Runnable) {
         color = DesignHome.podcast(ui.dark)
         podcast=player; podcastRows=list; preparePodcast=prepare; podcastEnabled=enabled
         val observer = Runnable { refresh() }
@@ -105,9 +105,9 @@ internal class TrackLocator(
             val key=podcast?.currentItem()?.uri?.toString() ?: return
             viewport.fling(0)
             preparePodcast?.run()
-            val list=podcastRows ?: return
+            val list=podcastRows?.invoke() ?: return
             val task=Runnable {
-                if (podcast?.currentItem()?.uri?.toString()==key && list.isAttachedToWindow)
+                if (podcast?.currentItem()?.uri?.toString()==key && podcastRows?.invoke() === list && list.isAttachedToWindow)
                     center(key,list,R.id.motion_key)
             }
             if(list.isLayoutRequested) {

@@ -85,6 +85,10 @@ class ClmPlayback private constructor(context: Context) {
         private set
     var scanning = false
         private set
+    var libraryReady = false
+        private set
+    private var resumeKey = prefs.getString("last_clm_uri", null)?.let { LibraryScanner.sourceId(Uri.parse(it)) }
+    val restoringPodcast get() = !libraryReady && resumeKey != null
     var scanError: String? = null
         private set
     var error: String? = null
@@ -166,12 +170,8 @@ class ClmPlayback private constructor(context: Context) {
         controller.onLoading = { loading -> preparing = loading; notifyChanged() }
         controller.onCompleted = { next() }
         controller.onError = { message -> error = message; notifyChanged() }
-        rebuildRecents()
-        if (heard.size < RECENT_LIMIT) loadHistoricalRecents()
-        prefs.getString("last_clm_uri", null)?.let { last ->
-            open(LibraryItem(Uri.parse(last), prefs.getString("last_clm_name", "CLM") ?: "CLM",
-                prefs.getString("last_clm_folder", "打开的文件") ?: "打开的文件", 0), auto = false)
-        }
+        // A persisted URI and a decodable cached poster do not establish that a file is still live.
+        refresh()
     }
 
     // A restored, paused book has no live decoder. Zero is a confirmed audio track,
@@ -201,10 +201,6 @@ class ClmPlayback private constructor(context: Context) {
 
     fun setTree(uri: Uri) {
         prefs.edit().putString("library_tree", uri.toString()).apply()
-        entries = emptyList()
-        scanned = emptyMap()
-        following = emptyMap()
-        rebuildRecents()
         refresh()
     }
 
@@ -218,21 +214,33 @@ class ClmPlayback private constructor(context: Context) {
         main.removeCallbacks(nextScan)
         scanning = true
         scanError = null
+        val cold = !libraryReady
+        val last = resumeKey
+        val recent = heard
         notifyChanged()
         scanIo.execute {
+            val past = if (cold && recent.size < RECENT_LIMIT) historicalRecents() else null
             val result = runCatching {
-                val imported = ModuleTransfer.podcasts(library.readableDatabase)
+                val imported = ModuleTransfer.availablePodcasts(app, library.readableDatabase, cancellation)
                 (imported + if (uri == null) emptyList() else LibraryScanner.scan(app, uri, cancellation))
                     .distinctBy { LibraryStorage.identity(app, it.uri) }
             }
+            if (cold) result.getOrNull()?.let { sources ->
+                val available = sources.associateBy(::sourceId)
+                val featured = available[last] ?: (recent + past.orEmpty()).firstNotNullOfOrNull { available[sourceId(it.item)] }
+                runCatching { catalog.warmShelf(sources, featured, cancellation) }
+            }
+            if (cancellation.isCanceled) return@execute
             main.post {
                 if (scanRequest !== cancellation) return@post
                 scanRequest = null
                 scanningTree = null
                 scanning = false
+                libraryReady = true
+                if (past != null) historical = past
                 result.fold(
                     onSuccess = { sources ->
-                        if (entries != sources) {
+                        if (cold || entries != sources) {
                             entries = sources
                             scanned = sources.associateBy { sourceId(it) }
                             following = buildMap {
@@ -243,12 +251,17 @@ class ClmPlayback private constructor(context: Context) {
                                 }
                             }
                             rebuildRecents()
+                            discardMissing()
                             val book = archive
                             val item = current
                             if (book != null && item != null) {
                                 val refreshed = scanned[sourceId(item)] ?: item
                                 if (sameRevision(refreshed, item)) catalog.remember(refreshed, book.title, book.cover)
                             }
+                        }
+                        if (displayItem == null) scanned[resumeKey]?.let {
+                            resumeKey = null
+                            open(it, auto = false)
                         }
                     },
                     onFailure = { scanError = it.localizedMessage ?: "无法扫描目录" }
@@ -260,13 +273,42 @@ class ClmPlayback private constructor(context: Context) {
     }
 
     fun open(item: LibraryItem) {
-        val source = scanned[sourceId(item)] ?: item
+        val source = scanned[sourceId(item)] ?: return
+        resumeKey = null
         val loaded = current
         val sameArchive = loaded != null && sourceId(source) == sourceId(loaded) && sameRevision(source, loaded)
         if (!opening && sameArchive) {
             MusicPlayback.claimPodcast(app)
             if (!wantsPlayback && !busy) toggle()
         } else open(source, auto = true)
+    }
+
+    private fun discardMissing() {
+        val pending = openingItem
+        if (pending != null && sourceId(pending) !in scanned) {
+            archiveRequest?.cancel()
+            archiveRequest = null
+            clearOpening()
+        }
+        val item = current ?: return
+        if (sourceId(item) in scanned) return
+        saveCurrent()
+        controller.stop()
+        archive?.close()
+        archive = null
+        current = null
+        requestId++
+        comments = emptyList()
+        cover = null
+        notificationArtwork = null
+        trackNames = emptyList()
+        error = null
+        duration = 0L
+        position = 0L
+        selected = 0
+        hasResume = false
+        // A restore may reconnect the record, but never autoplay it.
+        if (pending == null) resumeKey = sourceId(item)
     }
 
     private fun open(item: LibraryItem, auto: Boolean, fresh: Boolean = false) {
@@ -521,8 +563,10 @@ class ClmPlayback private constructor(context: Context) {
     fun currentItem(): LibraryItem? = current
 
     fun lastListened(): LastListened? {
-        val record = heard.firstOrNull() ?: historical.firstOrNull() ?: return null
-        val item = scanned[sourceId(record.item)] ?: record.item
+        val item = recentEntries.firstOrNull() ?: return null
+        val key = sourceId(item)
+        val record = heard.firstOrNull { sourceId(it.item) == key }
+            ?: historical.firstOrNull { sourceId(it.item) == key } ?: return null
         val legacyTrack = prefs.getString("resume:" + record.id, null)
             ?.substringBefore('|')?.toIntOrNull() ?: 0
         val index = prefs.getInt("heard_track:" + record.id, legacyTrack).coerceAtLeast(0)
@@ -590,22 +634,13 @@ class ClmPlayback private constructor(context: Context) {
         }
     }
 
-    private fun loadHistoricalRecents() {
-        scanIo.execute {
-            val past = runCatching {
-                library.listeningDurations(null).mapNotNull { row ->
-                    val uri = Uri.parse(row.uri())
-                    if (uri.scheme != "content" || row.millis() <= 0) null
-                    else HeardAlbum(row.id(), row.title(), LibraryItem(uri, row.title(), "打开的文件", 0))
-                }
-            }.getOrDefault(emptyList())
-            main.post {
-                historical = past
-                rebuildRecents()
-                notifyChanged()
-            }
+    private fun historicalRecents() = runCatching {
+        library.listeningDurations(null).mapNotNull { row ->
+            val uri = Uri.parse(row.uri())
+            if (uri.scheme != "content" || row.millis() <= 0) null
+            else HeardAlbum(row.id(), row.title(), LibraryItem(uri, row.title(), "打开的文件", 0))
         }
-    }
+    }.getOrDefault(emptyList())
 
     private fun rebuildRecents() {
         val ids = HashSet<String>()
@@ -614,7 +649,7 @@ class ClmPlayback private constructor(context: Context) {
         for (album in heard + historical) {
             val key = sourceId(album.item)
             if (album.id in ids || key in sources) continue
-            val item = scanned[key] ?: album.item
+            val item = scanned[key] ?: continue
             ids.add(album.id)
             sources.add(key)
             if (sameRevision(item, album.item)) catalog.seedTitle(item, album.title)
@@ -624,12 +659,7 @@ class ClmPlayback private constructor(context: Context) {
         if (recentEntries != recent) recentEntries = recent
     }
 
-    fun historyItem(uriText: String, title: String): LibraryItem {
-        val uri = Uri.parse(uriText)
-        val source = LibraryScanner.sourceId(uri)
-        return scanned[source] ?: recentEntries.firstOrNull { sourceId(it) == source }
-            ?: LibraryItem(uri, title, "打开的文件", 0)
-    }
+    fun historyItem(uriText: String): LibraryItem? = scanned[LibraryScanner.sourceId(Uri.parse(uriText))]
 
     private fun sameRevision(first: LibraryItem, second: LibraryItem): Boolean =
         (first.bytes == 0L || second.bytes == 0L || first.bytes == second.bytes) &&

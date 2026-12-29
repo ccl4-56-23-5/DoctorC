@@ -60,6 +60,35 @@ final class DesignHome {
             0xffb6c3d9, 0xff334159, 0xff304360, 0xffb7cff8);
     static Palette music(boolean night) { return night ? MUSIC_NIGHT : MUSIC_DAY; }
     static Palette podcast(boolean night) { return night ? RADIO_NIGHT : RADIO; }
+
+    /** Keep the header in place. Never paint a stale list or an empty hero during the first scan. */
+    static final class ShelfContent {
+        final LinearLayout body;
+        private final TextView reading;
+        private final MainActivity activity;
+
+        ShelfContent(MainActivity activity, ShelfUi ui, LinearLayout root, Palette colors, String message) {
+            this.activity = activity;
+            reading = ui.text(message, 12, colors.muted(), false);
+            body = ui.column();
+            root.addView(reading);
+            root.addView(body, new LinearLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP));
+        }
+
+        boolean showWhenReady(boolean ready) {
+            // A layout can complete behind the splash. Only fade if the message was on screen.
+            boolean reveal = ready && body.getVisibility() == View.GONE && !activity.waitingForFirstDraw()
+                    && reading.isShown() && reading.isLaidOut();
+            reading.setVisibility(ready ? View.GONE : View.VISIBLE);
+            body.setVisibility(ready ? View.VISIBLE : View.GONE);
+            if (reveal && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                body.setAlpha(0f);
+                body.animate().alpha(1f).setDuration(150).start();
+            }
+            return ready;
+        }
+    }
+
     static AudiobookPage.Colors audio(Palette p) {
         return new AudiobookPage.Colors(p.canvas(), p.paper(), p.ink(), p.muted(), p.accent(), p.rule(), p.selected());
     }

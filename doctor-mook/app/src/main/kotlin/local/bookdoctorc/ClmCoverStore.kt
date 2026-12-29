@@ -20,7 +20,7 @@ internal class ClmCoverStore(private val directory: File) {
     private var bytes = -1L
     private var count = 0
 
-    fun read(item: LibraryItem): Artwork? {
+    @Synchronized fun read(item: LibraryItem): Artwork? {
         val path = file(item)
         val artwork = readEntry(path) { input, header ->
             if (!header.matches(item)) return@readEntry null
@@ -31,7 +31,7 @@ internal class ClmCoverStore(private val directory: File) {
         return artwork
     }
 
-    fun write(item: LibraryItem, artwork: Artwork, replace: Boolean = false) {
+    @Synchronized fun write(item: LibraryItem, artwork: Artwork, replace: Boolean = false) {
         if (artwork.image.size !in 1..MAX_IMAGE || !directory.isDirectory && !directory.mkdirs()) return
         val path = file(item)
         if (!replace && path.isFile && readEntry(path) { _, header -> header.matches(item) } == true) return

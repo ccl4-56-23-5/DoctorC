@@ -17,6 +17,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.datasource.DefaultDataSource
+import com.example.clmplayer.StorageVisibility
 import java.io.File
 import java.util.concurrent.Executors
 import java.time.Instant
@@ -94,14 +95,20 @@ internal class MusicPlayback private constructor(context: Context) {
     private val tick = Runnable { pulse() }
     private var engine: ExoPlayer? = null
     private var catalog = MusicCatalog(emptyList(), false, false, browseSeed)
+    private var earlyOrder: List<MusicStore.Song>? = null
+    val preparingLibrary get() = earlyOrder != null
     val tracks get() = catalog.songs
-    val initialSongs get() = catalog.first
+    val initialSongs get() = earlyOrder ?: catalog.first
     val playlists get() = catalog.albums
-    val currentPlaylist get() = currentInLibrary()?.let { catalog.byFolder[it.folderId] }
+    val libraryReady get() = restoredInitial
+    var recommendations = emptyList<MusicStore.Song>()
+        private set
+    fun available(key: String) = key in catalog.byUri
+    val currentPlaylist get() = if (preparingLibrary) null else currentInLibrary()?.let { catalog.byFolder[it.folderId] }
     var recentSong: MusicStore.Song? = null
         private set
     val recentPlaylist get() = recentSong?.let { catalog.byFolder[it.folderId] }
-    val currentIndex get() = catalog.queue.positions[current?.key]?.second ?: -1
+    val currentIndex get() = if (preparingLibrary) -1 else catalog.queue.positions[current?.key]?.second ?: -1
     var history: List<MusicStore.Song> = emptyList()
         private set
     var current: MusicStore.Song? = null
@@ -127,7 +134,6 @@ internal class MusicPlayback private constructor(context: Context) {
     var isActive = prefs.getBoolean("active", false)
         private set
     val restoringSong get() = isActive && current == null && !restoredInitial && prefs.contains("last")
-    val lastTitle: String get() = prefs.getString("last_title", null).orEmpty()
     val playing: Boolean get() = engine?.isPlaying == true
     val wantsPlayback: Boolean get() = engine?.let { it.playWhenReady && it.playbackState != Player.STATE_ENDED && it.playbackState != Player.STATE_IDLE } == true
     val busy: Boolean get() = engine?.playbackState == Player.STATE_BUFFERING
@@ -191,6 +197,7 @@ internal class MusicPlayback private constructor(context: Context) {
         moving = false
         previous.clear()
         stats.clear()
+        earlyOrder = null
         restoredInitial = false
         restoreIndexedSongs = true
         refresh(true)
@@ -205,57 +212,94 @@ internal class MusicPlayback private constructor(context: Context) {
         scan = signal
         scanning = true
         libraryProblem = null
-        val restore = !restoredInitial && restoreIndexedSongs
+        val warmFirstPage = !restoredInitial
+        val keepIndexOnError = restoreIndexedSongs
         val added = byAdded
         val reverse = descending
         val last = prefs.getString("last", null)
         changed()
         scanWork.execute {
             val database = db.writableDatabase
-            val old = runCatching { MusicStore.songs(database) }.getOrDefault(emptyList())
-            if (restore && old.isNotEmpty() && !signal.isCanceled) {
-                val records = playedRecords(database)
-                val snapshot = MusicCatalog(old, added, reverse, browseSeed)
-                val groups = snapshot.albums
-                val recentKey = PlaybackPresentation.recentMusic(
-                    records.sortedByDescending { it.lastPlayed }.asSequence().map { it.key }, last, snapshot.byUri.keys)
-                val featured = snapshot.byUri[recentKey]
-                val firstCovers = (snapshot.first + groups.take(8).map { it.songs.first() } +
-                    listOfNotNull(featured, snapshot.byUri[last])).distinctBy { it.revision }
-                // Warm only saved images. Source extraction stays lazy, and rows mount with these images already set.
-                val warm = firstCovers.mapNotNull { song ->
-                    if (signal.isCanceled) return@execute
-                    runCatching { metadataDisk.readPreview(song) }.getOrNull()?.let { song.revision to it }
+            // A provider can spend seconds enumerating large folders. Check just the
+            // previous first screen before starting the recursive scan. Never expose
+            // the unverified index to a view, queue, search, or playback control.
+            if (warmFirstPage && keepIndexOnError && directory?.authority == "com.android.externalstorage.documents") {
+                runCatching {
+                    val candidates = MusicStore.startupCandidates(database, last)
+                    fun verified(song: MusicStore.Song): Boolean {
+                        signal.throwIfCanceled()
+                        return StorageVisibility.matchesLocal(app.contentResolver, directory, song.uri,
+                            song.bytes, song.modified, signal)
+                    }
+                    // The last track affects both the recent playlist and recommendation weights.
+                    // Check it before ranking, including after restore from the system trash.
+                    val cached = if (last == null) candidates else candidates.filter { it.key != last || verified(it) }
+                    if (cached.isEmpty()) return@runCatching
+                    val index = MusicCatalog(cached, added, reverse, browseSeed)
+                    val heard = cached.filter { it.lastPlayed > 0 }.sortedByDescending { it.lastPlayed }
+                    val suggested = index.recommendations(heard, last).take(5)
+                    val checked = coverOrder(index, heard, last, suggested).filter { it.key == last || verified(it) }
+                    if (checked.isEmpty()) return@runCatching
+                    val ready = MusicCatalog(checked, added, reverse, browseSeed)
+                    val first = index.first.filter { it.key in ready.byUri }
+                    val picks = suggested.filter { it.key in ready.byUri }
+                    val images = readCovers(checked, signal)
+                    val data = ready.byUri[last]?.let { metadataDisk.read(it) }
+                    main.post {
+                        if (scan !== signal || restoredInitial || added != byAdded || reverse != descending) return@post
+                        bindCovers(images, ready.byUri[last], data)
+                        publishSongs(ready, heard, picks, first)
+                    }
                 }
-                val featuredCover = featured?.let { runCatching { metadataDisk.readArtwork(it) }.getOrNull() }
-                main.post {
-                    if (scan !== signal) return@post
-                    warm.forEach { (key, preview) -> previews.put(key, preview) }
-                    if (featured != null && featuredCover != null) artwork.put(featured.revision, featuredCover)
-                    if (directory == null) { scan = null; scanning = false }
-                    publishSongs(snapshot, records)
-                }
-                if (directory == null) return@execute
+                if (signal.isCanceled) return@execute
             }
+            val result = runCatching { MusicStore.scan(app, database, directory, signal) }
             if (signal.isCanceled) return@execute
-            val result = if (directory == null) Result.success(old) else
-                runCatching { MusicStore.scan(app, database, directory, signal) }
-            val records = playedRecords(database)
-            val snapshot = MusicCatalog(result.getOrDefault(old), added, reverse, browseSeed)
+            val songs = result.getOrElse { if (keepIndexOnError) MusicStore.songs(database) else emptyList() }
+            val records = playedRecords(database).sortedByDescending { it.lastPlayed }
+            val snapshot = MusicCatalog(songs, added, reverse, browseSeed)
+            val picks = snapshot.recommendations(records, last)
+            val warm = if (warmFirstPage)
+                readCovers(coverOrder(snapshot, records, last, picks), signal) else emptyList()
+            if (signal.isCanceled) return@execute
+            val currentData = if (warmFirstPage) snapshot.byUri[last]?.let { metadataDisk.read(it) } else null
             main.post {
                 if (scan !== signal) return@post
                 scan = null
                 scanning = false
+                bindCovers(warm, snapshot.byUri[last], currentData)
                 if (result.isFailure) libraryProblem = "无法扫描音乐目录，请在「我的」重新授权"
-                publishSongs(snapshot, records)
+                else restoreIndexedSongs = true
+                if (result.isFailure && preparingLibrary) changed() else publishSongs(snapshot, records, picks)
             }
         }
     }
 
-    private fun playedRecords(database: android.database.sqlite.SQLiteDatabase): List<MusicStore.Song> =
-        runCatching { MusicStore.songs(database, false).filter { it.lastPlayed > 0 } }.getOrDefault(emptyList())
+    private fun coverOrder(snapshot: MusicCatalog, records: List<MusicStore.Song>, last: String?,
+                           picks: List<MusicStore.Song>): List<MusicStore.Song> {
+        val recent = PlaybackPresentation.recentMusic(records.asSequence().map { it.key }, last, snapshot.byUri.keys)
+        return (listOfNotNull(snapshot.byUri[last], snapshot.byUri[recent]) + picks.take(5) +
+            snapshot.albums.take(6).map { it.songs.first() } + snapshot.first).distinctBy { it.key }
+    }
 
-    private fun publishSongs(snapshot: MusicCatalog, records: List<MusicStore.Song>) {
+    private fun readCovers(songs: List<MusicStore.Song>, signal: CancellationSignal) = songs.mapNotNull { song ->
+        if (signal.isCanceled || previews.get(song.revision) != null) null
+        else metadataDisk.readPreview(song)?.let { song.revision to it }
+    }
+
+    private fun bindCovers(images: List<Pair<MusicStore.Revision, MusicMetadata.Preview>>,
+                           song: MusicStore.Song?, data: MusicMetadata.Info?) {
+        images.forEach { (key, preview) -> if (previews.get(key) == null) previews.put(key, preview) }
+        if (song == null || data == null) return
+        if (data.lyricsComplete) rememberInfo(song.revision, data)
+        else data.art?.let { artwork.put(song.revision, it) }
+    }
+
+    private fun playedRecords(database: android.database.sqlite.SQLiteDatabase): List<MusicStore.Song> =
+        runCatching { MusicStore.history(database) }.getOrDefault(emptyList())
+
+    private fun publishSongs(snapshot: MusicCatalog, records: List<MusicStore.Song>,
+                             picks: List<MusicStore.Song>, first: List<MusicStore.Song>? = null) {
         if (snapshot.added != byAdded || snapshot.descending != descending) {
             refresh(true)
             return
@@ -264,19 +308,38 @@ internal class MusicPlayback private constructor(context: Context) {
             val session = stats[item.key]
             if (session == null || session.lastPlayed <= item.lastPlayed) stats[item.key] = item
         }
-        if (!catalog.sameOrder(snapshot)) revision++
+        if ((first != null) != preparingLibrary || !catalog.sameOrder(snapshot)) {
+            revision++
+            recommendations = if (preparingLibrary && first == null) {
+                MusicCatalog.finishRecommendations(recommendations.map { it.key }, picks.map { it.key },
+                    snapshot.byUri.keys).map(snapshot.byUri::getValue)
+            } else picks
+        }
+        earlyOrder = first
         catalog = snapshot
         val played = stats.values.filter { it.lastPlayed > 0 }.sortedByDescending { it.lastPlayed }
         if (played != history) history = played
         // Browsing, a pending selection or a podcast must never replace the last heard song.
         recentSong = find(PlaybackPresentation.recentMusic(
             history.asSequence().map { it.key }, prefs.getString("last", null), catalog.byUri.keys))
-        if (!restoredInitial) {
-            restoredInitial = true
-            if (current == null) current = find(prefs.getString("last", null))
-        } else {
-            current?.let { selected -> find(selected.key)?.let { current = it } }
+        restoredInitial = true
+        val selected = current
+        if (selected != null && !available(selected.key)) {
+            // A decoder may still own a readable descriptor after a move to the trash.
+            save()
+            main.removeCallbacks(tick)
+            listeningSong = null
+            current = null
+            val old = engine
+            engine = null
+            old?.release()
+            selectedInfo = null
+            selectedKey = null
+            counted = false
+            problem = null
         }
+        current = find(current?.key ?: prefs.getString("last", null))
+        previous.removeAll { !available(it) }
         current?.let(::request)
         changed()
     }
@@ -285,12 +348,16 @@ internal class MusicPlayback private constructor(context: Context) {
         byAdded = added
         this.descending = descending
         prefs.edit().putBoolean("sort_added", added).putBoolean("descending", descending).apply()
+        if (preparingLibrary) return refresh(true)
         val before = catalog
+        val heard = history
+        val key = current?.key
         scanWork.execute {
             val sorted = MusicCatalog(before.songs, added, descending, browseSeed)
+            val picks = sorted.recommendations(heard, key)
             main.post {
                 if (before === catalog && byAdded == added && this.descending == descending)
-                    publishSongs(sorted, emptyList())
+                    publishSongs(sorted, emptyList(), picks)
             }
         }
         changed()
@@ -422,7 +489,7 @@ internal class MusicPlayback private constructor(context: Context) {
         setWakeMode(C.WAKE_MODE_LOCAL)
         addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (engine !== player) return
+                if (this@MusicPlayback.engine !== player) return
                 if (isPlaying) {
                     if (!isActive || !isSelectedMedia(player)) return
                     current?.let {
@@ -587,6 +654,7 @@ internal class MusicPlayback private constructor(context: Context) {
 
     private fun find(key: String?): MusicStore.Song? = catalog.byUri[key]
     private fun chooseNext(commit: Boolean): MusicStore.Song? {
+        if (preparingLibrary) return null
         val id = current?.key ?: return null
         val choice = queue.next(catalog.queue, id, mode, { key -> stats[key]?.plays ?: find(key)?.plays ?: 0 }, commit)
         return find(choice)

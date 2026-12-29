@@ -279,7 +279,6 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
 
     private fun toggleLyrics() {
         lyricsShown = !lyricsShown
-        cover.isClickable = !lyricsShown
         lyrics.importantForAccessibility = if (lyricsShown) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
             else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         cover.contentDescription = if (lyricsShown) null else "显示歌词"
@@ -289,14 +288,16 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
             touching = false
             manualUntil = 0
         }
-        lyricMotion.move(if (lyricsShown) 1f else 0f, null)
         if (lyricsShown) bindLyrics(true)
+        lyricMotion.move(if (lyricsShown) 1f else 0f, null)
     }
 
     private fun lyricFrame(fraction: Float) {
-        artStage.elevation = ui.px(12) * (1f - fraction)
-        artStage.pair(coverFace, lyrics, fraction)
-        backdrop.reveal(fraction)
+        val mask = ArtworkMotion.dissolve(fraction)
+        artStage.pair(coverFace, lyrics, mask)
+        cover.isClickable = !lyricsShown || mask == 0f
+        artStage.elevation = ui.px(12) * ArtworkMotion.shadow(fraction)
+        backdrop.reveal(mask)
     }
 
     private fun seekLyric(at: Long) {
@@ -307,7 +308,7 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
     }
 
     private fun tapLyric(x: Float, y: Float) {
-        if (!lyricsShown) return
+        if (!lyricsShown) return toggleLyrics()
         val offset = y + scroll.scrollY - words.top
         for (line in lyricRows) {
             val row = line.text
@@ -425,7 +426,7 @@ internal class MusicPlayerView(private val activity: MainActivity, private val u
             artwork(cover, bitmap, key)
             backdrop.show(bitmap, key?.let(::fallbackArt) ?: 0)
         }
-        update(title, if (selected != null) music.title else music.lastTitle.ifBlank { "音乐" })
+        update(title, if (selected != null) music.title else "音乐")
         update(sub, if (selected != null) music.problem ?: music.artist
             else if (music.scanning) "正在恢复曲目…" else "曲目不可用，请检查音乐文件夹")
         PlayerControls.available(action, selected != null)

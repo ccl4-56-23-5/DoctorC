@@ -38,6 +38,16 @@ class AudioMediaService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private val idle = Runnable { stopPlayback() }
     private val observer = Runnable { sync() }
+    private val libraryChange = object : Runnable {
+        override fun run() {
+            // Keep the last change even if a scan was already in flight while the
+            // system files app was showing. The decoder may still own the file.
+            main.removeCallbacks(this)
+            if (if (isMusic) music.scanning else playback.scanning) {
+                main.postDelayed(this, 400L)
+            } else if (isMusic) music.refresh(false) else playback.refresh()
+        }
+    }
     private var track: Track? = null
     private var controls: Controls? = null
     private var position: Position? = null
@@ -49,6 +59,7 @@ class AudioMediaService : Service() {
         started = true
         playback = ClmPlayback.get(this)
         music = MusicPlayback.get(this)
+        LibraryChanges.listen(this, libraryChange)
         notifications = getSystemService(NotificationManager::class.java)
         notifications.createNotificationChannel(NotificationChannel(CHANNEL, "音频播放", NotificationManager.IMPORTANCE_LOW))
         // An identical, payload-free intent can be treated as a task resume on repeat
@@ -111,6 +122,20 @@ class AudioMediaService : Service() {
 
     private fun sync(forcePosition: Boolean = false) {
         val musicActive = isMusic
+        if (showing && (if (musicActive) music.libraryReady && music.current == null
+                else playback.libraryReady && playback.displayItem == null)) {
+            // A hand-off between players can be transiently empty in the same main-loop turn.
+            main.post {
+                if (showing && isMusic == musicActive &&
+                    (if (musicActive) music.current == null else playback.displayItem == null)) {
+                    showing = false
+                    session.isActive = false
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            }
+            return
+        }
         val opening = if (musicActive) null else playback.openingTitle
         val album = if (musicActive) music.artist else playback.displayAlbum.orEmpty()
         val title = when {
@@ -225,6 +250,7 @@ class AudioMediaService : Service() {
 
     override fun onDestroy() {
         started = false
+        LibraryChanges.stop(this, libraryChange)
         main.removeCallbacksAndMessages(null)
         playback.removeObserver(observer)
         music.removeObserver(observer)

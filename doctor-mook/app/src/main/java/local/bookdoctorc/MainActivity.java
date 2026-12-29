@@ -19,6 +19,7 @@ import java.io.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.function.Supplier;
@@ -39,6 +40,30 @@ public final class MainActivity extends Activity {
     private TransferDelivery delivery;
     private RestoreFlow restoreFlow;
     private final Runnable audioObserver = this::syncNowPlaying;
+    private CancellationSignal bookCheck;
+    private boolean bookIndexReady;
+    private boolean delayedStrip;
+    private boolean waitingForFirstDraw;
+    boolean waitingForFirstDraw() { return waitingForFirstDraw; }
+    private Runnable refreshBookSearch;
+    // A slow recursive music scan must not postpone closing a removed book or podcast.
+    private final List<Runnable> libraryChecks = List.of(
+            checkWhenIdle(() -> bookCheck != null, this::refreshBookSources),
+            checkWhenIdle(() -> music.getScanning(), () -> music.refresh(false)),
+            checkWhenIdle(() -> playback.getScanning(), () -> playback.refresh()));
+    private final Runnable libraryChange = () -> libraryChecks.forEach(Runnable::run);
+
+    private Runnable checkWhenIdle(BooleanSupplier busy, Runnable check) {
+        return new Runnable() {
+            @Override public void run() {
+                if (!resumed) return;
+                root.removeCallbacks(this);
+                if (busy.getAsBoolean()) root.postDelayed(this, 400);
+                else check.run();
+            }
+        };
+    }
+
     private boolean bookNavigationContrast;
     private AudiobookPage audioPage;
     private boolean restoreFullscreen;
@@ -71,6 +96,8 @@ public final class MainActivity extends Activity {
     private final ArgbEvaluator playerBars = new ArgbEvaluator();
     private SourceFiles files;
     private SharedPreferences preferences;
+    private android.content.res.Configuration windowConfig;
+    private String appliedTheme;
     private ShelfUi ui;
     private Bitmap coverAtlas;
     private FrameLayout root, base, overlay;
@@ -119,6 +146,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        windowConfig = new android.content.res.Configuration(getResources().getConfiguration());
         if (state != null) movingBatch = state.getString("movingBatch");
         if (Build.VERSION.SDK_INT >= 29) bookNavigationContrast = getWindow().isNavigationBarContrastEnforced();
         library = Library.get(this);
@@ -129,6 +157,8 @@ public final class MainActivity extends Activity {
         preferences = getSharedPreferences("reader", MODE_PRIVATE);
         moduleTabs = new ModuleTabs(preferences);
         music = MusicPlayback.get(this);
+        music.refresh(false);
+        refreshBookSources();
         pageIndex = moduleTabs.startup();
         recordModule = pageIndex;
         coverAtlas = BitmapFactory.decodeResource(getResources(), R.drawable.mook_cover_atlas);
@@ -214,9 +244,9 @@ public final class MainActivity extends Activity {
         renderBase();
         playback.addObserver(audioObserver);
         music.addObserver(audioObserver);
-        music.refresh(false);
         // Install the player before the first draw. Library restoration is asynchronous.
         if (fromMedia) openMediaPlayer();
+        if (state == null && !isTransferIntent(getIntent())) prepareFirstDraw(fromMedia);
         restoreFlow.reconnect();
         if (state == null && isTransferIntent(getIntent())) root.post(() -> confirmTransfer(getIntent().getData()));
         if (!fromMedia && state != null) {
@@ -231,6 +261,72 @@ public final class MainActivity extends Activity {
             else if (restoredBookInfo != null) root.post(this::restoreBookInfo);
             else if (restorePlayer) showNowPlaying(null);
         }
+    }
+
+    // Give the visible module and the active strip a single first frame. Never block the
+    // UI thread on storage, wait on another tab, or extend the deadline on repeated scans.
+    private void prepareFirstDraw(boolean fromMedia) {
+        waitingForFirstDraw = true;
+        root.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+            private long deadline;
+            @Override public boolean onPreDraw() {
+                long now = SystemClock.uptimeMillis();
+                if (deadline == 0) deadline = now + 260;
+                boolean missingPage = !fromMedia && switch (pageIndex) {
+                    case ModuleTabs.BOOKS -> !bookIndexReady || BookCoverCache.pending();
+                    case ModuleTabs.MUSIC -> !music.getLibraryReady();
+                    case ModuleTabs.PODCAST -> !playback.getLibraryReady();
+                    default -> false;
+                };
+                boolean missingSession = music.isActive() ? music.getRestoringSong() : playback.getRestoringPodcast();
+                if (now < deadline && (missingPage || missingSession)) return false;
+                delayedStrip = !fromMedia && missingSession;
+                waitingForFirstDraw = false;
+                root.getViewTreeObserver().removeOnPreDrawListener(this);
+                return true;
+            }
+        });
+    }
+
+    private void refreshBookSources() {
+        if (bookCheck != null) return;
+        CancellationSignal signal = new CancellationSignal();
+        bookCheck = signal;
+        submit(() -> BookAvailability.refresh(getApplicationContext(), library.getWritableDatabase(), signal),
+                this::publishBookIndex, error -> publishBookIndex(false));
+    }
+
+    private void publishBookIndex(boolean changed) {
+        bookCheck = null;
+        boolean first = !bookIndexReady;
+        bookIndexReady = true;
+        if (first && bookShelfPage != null && bookShelfPage.getTag() instanceof DesignHome.ShelfContent shelf) {
+            // Keep predecoded covers, but rebuild a changed shelf before exposing it to the user.
+            if (changed) {
+                shelf.body.removeAllViews();
+                new BookShelfHome(this, ui, library, shelf.body);
+            }
+            shelf.showWhenReady(true);
+        } else if (changed) {
+            bookShelfPage = null;
+            shelfNeedsRefresh = true;
+        }
+        if ((first || changed) && refreshBookSearch != null) refreshBookSearch.run();
+        if (!changed) return;
+        if (readerFlight != null && library.book(readerFlight.bookId) == null) {
+            // Persist the last position before releasing an already open document.
+            // Leave an editor or reader options panel alone until the user dismisses it.
+            if (panels.peekLast() == readerSourcePanel) closeReader(this::refreshVisibleShelf);
+        } else refreshVisibleShelf();
+        if (historyPage != null && historyPage.getTag() instanceof HistoryPage history) history.refresh();
+    }
+
+    private void refreshVisibleShelf() {
+        if (!shelfNeedsRefresh || pageIndex != ModuleTabs.BOOKS || readerFlight != null
+                || !panels.isEmpty() || tabsMoving() || folding) return;
+        long expanded = openBox;
+        renderBase();
+        if (expanded > 0) showBox(expanded, false, null);
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -255,7 +351,18 @@ public final class MainActivity extends Activity {
     }
 
     private void style() {
-        boolean dark = ShelfUi.nightMode(this, preferences.getString("mode", "system")) != 0;
+        String theme = preferences.getString("mode", "system");
+        // Persist the same app-local choice for Android's next starting window.
+        // AUTO clears a prior override when the user goes back to following the system.
+        if (!theme.equals(appliedTheme)) {
+            appliedTheme = theme;
+            getSystemService(UiModeManager.class).setApplicationNightMode(switch (theme) {
+                case "dark" -> UiModeManager.MODE_NIGHT_YES;
+                case "light" -> UiModeManager.MODE_NIGHT_NO;
+                default -> UiModeManager.MODE_NIGHT_AUTO;
+            });
+        }
+        boolean dark = ShelfUi.nightMode(this, theme) != 0;
         if (ui == null || ui.dark != dark) {
             audioShelfPage = null;
             bookShelfPage = null;
@@ -263,6 +370,7 @@ public final class MainActivity extends Activity {
             historyPage = null;
             audioPage = null;
             ui = new ShelfUi(this, dark, coverAtlas);
+            getWindow().setBackgroundDrawable(new ColorDrawable(DesignHome.module(pageIndex, dark).canvas()));
             ui.warmRoom(ShelfUi.Room.PLAYER);
             prepareDeckArtwork();
             root.removeCallbacks(warmPlayer);
@@ -399,7 +507,7 @@ public final class MainActivity extends Activity {
             audioShelfPage = surface;
         } else {
             shelfScroll = scroller;
-            renderShelf(content);
+            surface.setTag(renderShelf(content));
             bookShelfPage = surface;
             if (scroll > 0) scroller.post(() -> scroller.scrollTo(0, scroll));
         }
@@ -579,12 +687,18 @@ public final class MainActivity extends Activity {
                 if (base == current && !tabsMoving() && panels.isEmpty()) history.refresh();
             }, 120);
         }
+        refreshVisibleShelf();
     }
 
-    private void renderShelf(LinearLayout content) {
+    private DesignHome.ShelfContent renderShelf(LinearLayout content) {
         cabinetAnchors.clear();
         shelfNeedsRefresh = false;
-        new BookShelfHome(this, ui, library, content);
+        var colors = DesignHome.books(ui.dark);
+        DesignHome.header(this, ui, colors, content, "书架", true, "搜索图书", this::searchHomeBooks);
+        var shelf = new DesignHome.ShelfContent(this, ui, content, colors, "正在核对书架…");
+        new BookShelfHome(this, ui, library, shelf.body);
+        shelf.showWhenReady(bookIndexReady);
+        return shelf;
     }
 
     void toggleHomeTheme(View anchor) {
@@ -594,7 +708,7 @@ public final class MainActivity extends Activity {
     }
 
     void searchHomeBooks(View anchor) {
-        searchBooks("搜索图书", library.allBooks(), anchor);
+        searchBooks("搜索图书", library::allBooks, anchor);
     }
 
     void readHomeBook(Library.Book book, View anchor) {
@@ -770,7 +884,7 @@ public final class MainActivity extends Activity {
         center.addView(title, plate);
         header.addView(center, new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
         header.addView(PaperMenu.searchButton(ui, "搜索匣内图书", view ->
-                searchBooks("搜索 · " + box.name(), library.books(box), view)),
+                searchBooks("搜索 · " + box.name(), () -> library.books(box), view)),
                 new LinearLayout.LayoutParams(ui.dp(48), ui.dp(48)));
         TextView close = ui.action("×", () -> animateBox(0));
         close.setTextSize(22);
@@ -791,7 +905,8 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void searchBooks(String title, List<Library.Book> books, View anchor) {
+    private void searchBooks(String title, Supplier<List<Library.Book>> source, View anchor) {
+        List<Library.Book> books = bookIndexReady ? new ArrayList<>(source.get()) : new ArrayList<>();
         LinearLayout page = ui.column();
         EditText field = paperInput("输入书名或作者", "");
         page.addView(field);
@@ -801,6 +916,10 @@ public final class MainActivity extends Activity {
             results.removeAllViews();
             String needle = query.trim().toLowerCase(Locale.ROOT);
             if (needle.isEmpty()) return;
+            if (!bookIndexReady) {
+                results.addView(ui.text("正在核对书架…", 14, ui.secondary, false));
+                return;
+            }
             for (Library.Book book : books) {
                 if (!book.title().toLowerCase(Locale.ROOT).contains(needle)
                         && !book.author().toLowerCase(Locale.ROOT).contains(needle)) continue;
@@ -823,7 +942,12 @@ public final class MainActivity extends Activity {
             }
             @Override public void afterTextChanged(android.text.Editable text) {}
         });
-        present(title, page, anchor, true, () -> {});
+        refreshBookSearch = () -> {
+            books.clear();
+            books.addAll(source.get());
+            filter.accept(field.getText().toString());
+        };
+        present(title, page, anchor, true, () -> refreshBookSearch = null);
         focusSearch(field);
     }
 
@@ -1208,6 +1332,32 @@ public final class MainActivity extends Activity {
         nowPlayingMini.sync();
         if (reader != null || overlay != null) nowPlayingMini.getView().setVisibility(View.GONE);
         alignPlayingStrip();
+        if (delayedStrip && !(music.isActive() ? music.getRestoringSong() : playback.getRestoringPodcast())) {
+            delayedStrip = false;
+            // A slow provider may miss the first-draw budget. Bring the whole strip
+            // and locator in together, without ever showing a stale cached source.
+            if (locatorButton.getVisibility() == View.VISIBLE && panels.isEmpty()) {
+                for (View item : new View[]{nowPlayingMini.getView(), locatorButton}) {
+                    item.setAlpha(0f);
+                    item.animate().alpha(1f).setDuration(160).start();
+                }
+            }
+        }
+        if (musicPlayerPanel != null || audioPlayerPanel != null) {
+            Panel gone = unavailablePlayer();
+            if (gone != null) root.post(() -> {
+                if (isDestroyed() || unavailablePlayer() != gone || !panels.contains(gone)) return;
+                while (panels.contains(gone)) closePanelNow();
+            });
+        }
+    }
+
+    private Panel unavailablePlayer() {
+        if (musicPlayerPanel != null && music.getLibraryReady() && !music.getScanning() && music.getCurrent() == null)
+            return musicPlayerPanel;
+        if (audioPlayerPanel != null && playback.getLibraryReady() && !playback.getScanning() &&
+                playback.getDisplayItem() == null && playback.getError() == null) return audioPlayerPanel;
+        return null;
     }
 
     void showNowPlaying(View anchor) {
@@ -1221,7 +1371,7 @@ public final class MainActivity extends Activity {
                 applyPagePalette(usesAudioPalette());
             }, null, MusicPage.colors(ui), player.getBackdrop(), ui.dp(nowPlayingMini != null && anchor == nowPlayingMini.getView() ? GlassDock.stripSize(ui) / 2f : 16), () -> {}, null);
             musicPlayerPanel = panels.peekLast();
-        } else if (playingModule() == ModuleTabs.PODCAST) {
+        } else if (playingModule() == ModuleTabs.PODCAST || (anchor == null && !music.isActive() && playback.getRestoringPodcast())) {
             showAudioPlayer(anchor);
         }
     }
@@ -1246,6 +1396,7 @@ public final class MainActivity extends Activity {
     }
 
     void openAudioItem(LibraryItem item, View anchor, float radius, Runnable sourceReleased) {
+        if (playback.historyItem(item.getUri().toString()) == null) { sourceReleased.run(); return; }
         hideKeyboard();
         if (audioPlayerPanel != null) {
             playback.open(item);
@@ -1475,6 +1626,8 @@ public final class MainActivity extends Activity {
             for (Uri uri : picks) {
                 String filename = uri.getLastPathSegment();
                 try {
+                    if (Boolean.FALSE.equals(com.example.clmplayer.StorageVisibility.available(
+                            getContentResolver(),uri,null))) throw new IOException("文件已移除");
                     filename = files.displayName(uri);
                     String lower = filename.toLowerCase(Locale.ROOT);
                     if (!lower.endsWith(".epub") && !lower.endsWith(".txt")) throw new IOException("格式不支持");
@@ -2201,8 +2354,11 @@ public final class MainActivity extends Activity {
         updateClock();
         syncNowPlaying();
         if (panels.isEmpty() && base != null && base.getTag() instanceof HistoryPage history) history.refresh();
-        if (!isFinishing() && !isChangingConfigurations() && panels.isEmpty() && readerFlight == null
-                && shelfNeedsRefresh && pageIndex == 0 && overlay == null) renderBase();
+        if (!isFinishing() && !isChangingConfigurations()) {
+            if (readerFlight != null && !readerClosing && panels.peekLast() == readerSourcePanel
+                    && library.book(readerFlight.bookId) == null) closeReader(this::refreshVisibleShelf);
+            else if (overlay == null) refreshVisibleShelf();
+        }
     }
 
     private void updateLayerAccessibility(){
@@ -2422,6 +2578,17 @@ public final class MainActivity extends Activity {
 
     @Override public void onConfigurationChanged(android.content.res.Configuration config) {
         super.onConfigurationChanged(config);
+        int changes = windowConfig.updateFrom(config);
+        if ((changes & ~android.content.pm.ActivityInfo.CONFIG_UI_MODE) == 0) {
+            // An app theme button already restyled this window. Don't recreate it for
+            // the corresponding framework callback or restart an in-flight transition.
+            if (ui == null || ui.dark == (ShelfUi.nightMode(this, appliedTheme) != 0)) return;
+            if (!folding && panels.isEmpty() && !tabsMoving()) {
+                style();
+                renderBase();
+                return;
+            }
+        }
         // Keep the decoder window attached during fullscreen rotations only.
         if (audioPage == null || !audioPage.isFullscreen()) recreate();
     }
@@ -2459,6 +2626,8 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        LibraryChanges.listen(this, libraryChange);
+        if (bookIndexReady) refreshBookSources();
         playback.setForeground(true);
         music.refresh(false);
         updateClock();
@@ -2476,6 +2645,8 @@ public final class MainActivity extends Activity {
     @Override protected void onPause() {
         stage.cancelDrag();
         resumed=false;
+        LibraryChanges.stop(this, libraryChange);
+        libraryChecks.forEach(root::removeCallbacks);
         playback.setForeground(false);
         music.save(false);
         if(reader!=null){reader.stopClock();reader.persist(false);}
@@ -2504,6 +2675,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (bookCheck != null) bookCheck.cancel();
         if (!isChangingConfigurations() && restoreFlow != null) restoreFlow.cancel();
         playback.removeObserver(audioObserver);
         music.removeObserver(audioObserver);

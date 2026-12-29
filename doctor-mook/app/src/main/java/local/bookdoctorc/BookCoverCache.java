@@ -18,9 +18,10 @@ final class BookCoverCache {
     private static final java.util.concurrent.Executor worker = Executors.newSingleThreadExecutor();
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static final Map<String,List<Consumer<Bitmap>>> pending = new HashMap<>();
+    static boolean pending() { return !pending.isEmpty(); }
 
     static void load(File file, Consumer<Bitmap> ready) {
-        if (file == null) return;
+        if (file == null || !file.isFile()) return;
         // The caller always uses a private local file, never SAF/network metadata.
         String key = file.getPath()+":"+file.lastModified()+":"+file.length();
         Bitmap cached = images.get(key);

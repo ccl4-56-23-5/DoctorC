@@ -64,8 +64,11 @@ final class SourceFiles {
         return false;
     }
 
-    private Uri authorizedUri(Uri uri,boolean write){
-        var grants=resolver.getPersistedUriPermissions();
+    Uri authorizedUri(Uri uri,boolean write){
+        return authorizedUri(uri,write,resolver.getPersistedUriPermissions());
+    }
+
+    Uri authorizedUri(Uri uri,boolean write,java.util.List<UriPermission> grants){
         for(UriPermission permission:grants){
             if((write?permission.isWritePermission():permission.isReadPermission()) && grants(permission.getUri(),uri))
                 return uri;

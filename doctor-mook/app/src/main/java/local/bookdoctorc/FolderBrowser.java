@@ -1,5 +1,7 @@
 package local.bookdoctorc;
 
+import com.example.clmplayer.StorageVisibility;
+
 import android.content.*;
 import android.database.Cursor;
 import android.net.Uri;
@@ -124,6 +126,8 @@ final class FolderBrowser {
     private Item rootItem(Uri root) throws IOException {
         String id=DocumentsContract.getTreeDocumentId(root);
         Uri document=DocumentsContract.buildDocumentUriUsingTree(root,id);
+        if (Boolean.FALSE.equals(StorageVisibility.available(resolver,document,null)))
+            throw new IOException("此目录不可用");
         return new Item(root,id,activity.sourceFiles().displayName(document),true,0);
     }
 
@@ -138,11 +142,11 @@ final class FolderBrowser {
         activity.io(()->{
             Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(root,parent.id);
             List<Item> items=new ArrayList<>();
-            try (Cursor rows=resolver.query(children,projection,null,null,null)) {
+            try (Cursor rows=StorageVisibility.documents(resolver,children,projection,null)) {
                 if (rows==null) throw new IOException("无法访问此目录");
                 while (rows.moveToNext()) {
                     String id=rows.getString(0), name=rows.getString(1), mime=rows.getString(2);
-                    if (name==null) continue;
+                    if (name==null || id==null || StorageVisibility.excluded(rows,id,name)) continue;
                     boolean directory=DocumentsContract.Document.MIME_TYPE_DIR.equals(mime);
                     if (!directory && !eligible(name,mime)) continue;
                     items.add(new Item(DocumentsContract.buildDocumentUriUsingTree(root,id),id,name,directory,rows.getLong(3)));

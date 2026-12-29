@@ -92,7 +92,7 @@ final class LocalBackup {
                 if(!"BookDoctorC".equals(data.optString("format")) || data.optInt("schema")!=1) throw new IOException("备份格式不受支持");
                 Map<Long,Long> books=merge(data);
                 for(var mapping:books.entrySet()){
-                    File cover=library.cover(library.book(mapping.getValue()));
+                    File cover=library.cover(library.storedBook(mapping.getValue()));
                     ZipEntry image=zip.getEntry("covers/"+mapping.getKey()+".jpg");
                     if(cover.exists() || image==null || image.getSize()>3*1024*1024) continue;
                     try(InputStream in=zip.getInputStream(image)){
@@ -226,8 +226,12 @@ final class LocalBackup {
     }
 
     static JSONArray rows(SQLiteDatabase db,String table) throws JSONException {
+        return rows(db, table, null);
+    }
+
+    static JSONArray rows(SQLiteDatabase db,String table,String filter) throws JSONException {
         JSONArray rows=new JSONArray();
-        try(Cursor c=db.query(table,null,null,null,null,null,switch (table) { case "reading_time" -> "day,uri"; case "listening_time" -> "day,album"; default -> "id"; })){
+        try(Cursor c=db.query(table,null,filter,null,null,null,switch (table) { case "reading_time" -> "day,uri"; case "listening_time" -> "day,album"; default -> "id"; })){
             while(c.moveToNext()){
                 JSONObject row=new JSONObject();
                 for(int i=0;i<c.getColumnCount();i++){

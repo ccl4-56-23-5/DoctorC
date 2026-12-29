@@ -17,6 +17,16 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.ScrollView
 
+/** A whole-card shadow is only valid while the artwork covers its entire outline. */
+internal object ArtworkMotion {
+    private const val SHADOW_END = .065f
+    fun dissolve(progress: Float) = ((progress - SHADOW_END) / (1f - SHADOW_END)).coerceIn(0f, 1f)
+    fun shadow(progress: Float): Float {
+        val weight = (1f - progress / SHADOW_END).coerceIn(0f, 1f)
+        return weight * weight * (3f - 2f * weight)
+    }
+}
+
 /** The cover tint spans the player surface, so the lyrics never sit inside a card. */
 internal class MusicPlayerBackdrop(private val ui: ShelfUi) : FrameLayout(ui.context) {
     private val artwork = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }

@@ -47,6 +47,8 @@ final class HistoryPage {
     private final java.util.function.IntConsumer selectedModule;
     private final Runnable coverObserver = this::refreshListeningCovers;
     private final Runnable musicObserver = this::refreshMusic;
+    private final Runnable podcastObserver = this::refreshPodcastLinks;
+    private List<LibraryItem> linkedPodcasts;
     private List<MusicStore.Song> renderedMusic;
     private Map<String, Long> renderedDay = Map.of();
     private String renderedDate;
@@ -114,11 +116,14 @@ final class HistoryPage {
         root.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             @Override public void onViewAttachedToWindow(View view) {
                 catalog.addObserver(coverObserver);
+                playback.addObserver(podcastObserver);
+                refreshPodcastLinks();
                 music.addObserver(musicObserver);
                 refresh();
             }
             @Override public void onViewDetachedFromWindow(View view) {
                 catalog.removeObserver(coverObserver);
+                playback.removeObserver(podcastObserver);
                 music.removeObserver(musicObserver);
                 finishChange();
             }
@@ -220,6 +225,17 @@ final class HistoryPage {
 
     private void refreshListeningCovers() {
         if (module == ModuleTabs.PODCAST) cdFace.refreshCovers();
+    }
+
+    private void refreshPodcastLinks() {
+        if (linkedPodcasts == playback.getEntries()) return;
+        linkedPodcasts = playback.getEntries();
+        cdFace.drawnRecords = null;
+        cdFace.drawnMonth = null;
+        if (module == ModuleTabs.PODCAST) {
+            refreshCalendar();
+            refreshRecords();
+        }
     }
 
     private LinearLayout card() {
@@ -505,8 +521,12 @@ final class HistoryPage {
                 copy.addView(title);
                 addShare(copy, entry.millis(), entry.total());
                 row.setTag(R.id.motion_key,entry.uri());
-                if (!entry.uri().startsWith("record:")) row.setOnClickListener(v -> openAudio.accept(playback.historyItem(entry.uri(), entry.title()), disc));
-                else row.setOnClickListener(v -> Toast.makeText(ui.context,"仅有同步记录，未关联本地文件",Toast.LENGTH_SHORT).show());
+                if (playback.historyItem(entry.uri()) != null) row.setOnClickListener(v -> {
+                    LibraryItem item = playback.historyItem(entry.uri());
+                    if (item != null) openAudio.accept(item, disc);
+                });
+                else if (entry.uri().startsWith("record:")) row.setOnClickListener(v -> Toast.makeText(ui.context,"仅有同步记录，未关联本地文件",Toast.LENGTH_SHORT).show());
+                else copy.addView(ui.text("仅有收听记录", 12, muted(), false));
                 books.addView(row);
             }
         }
@@ -543,7 +563,8 @@ final class HistoryPage {
             for (AlbumCover album : albums) {
                 Library.Listening entry = album.entry();
                 if (entry.uri().startsWith("record:")) continue;
-                LibraryItem item = playback.historyItem(entry.uri(), entry.title());
+                LibraryItem item = playback.historyItem(entry.uri());
+                if (item == null) continue;
                 var cover = catalog.smallPreview(item).getCover();
                 if (cover != null) album.face().setCover(cover);
                 else catalog.requestSmallPreview(item);
