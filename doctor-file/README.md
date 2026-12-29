@@ -1,6 +1,10 @@
 # FileDoctorC
 
-FileDoctorC是Android文件管理、压缩解压和设备互传工具。当前版本为**1.2.21+56**，维护和验收范围为Android 17及以上的ARM64设备。签名APK支持覆盖安装相同应用ID和签名的版本。
+FileDoctorC是Android文件管理、压缩解压和设备互传工具。当前版本为**1.3.0+57**，维护和验收范围为Android 17及以上的ARM64设备。签名APK支持覆盖安装相同应用ID和签名的版本。
+
+## 复制、移动与发送
+
+普通复制先在目标目录暂存，校验通过后才显示正式文件。中转站能在同一存储区直接移动时沿用原文件，跨存储复制后只清理已复核的源项目。发送给电脑前检查目录内的文件名称，遇到不兼容的名称会提示先改名。
 
 ## 从其他应用分享
 
@@ -37,7 +41,7 @@ FileDoctorC是Android文件管理、压缩解压和设备互传工具。当前�
 
 设备列表与收发进度沿用REDMI K Pad、Xiaomi 14 Ultra专属背面图案。17 Ultra系列中，只有能确认是徕卡版的设备显示黑银机身。其余设备使用通用图。请让两端应用保持在前台。
 
-两台Android设备可用USB直连。请解锁并按系统提示授权，必要时在USB选项里选文件传输。建议两端都更新至1.2.21+56。若传输中断，保持插线并重新打开两端应用，等待恢复或点「重新搜索」。恢复连接后请重新发起需要的批次，应用不会自动补发。USB直连、有线网络和Wi-Fi各有独立标识。
+两台Android设备可用USB直连。请解锁并按系统提示授权，必要时在USB选项里选文件传输。建议两端都更新至1.3.0+57。若传输中断，保持插线并重新打开两端应用，等待恢复或点「重新搜索」。恢复连接后请重新发起需要的批次，应用不会自动补发。USB直连、有线网络和Wi-Fi各有独立标识。
 
 收发任务在前台进行时会保持亮屏，结束或退到后台后恢复系统设置。收到成功回执后，会取消本批次原有的勾选。失败或取消时保留勾选，方便重试。
 
@@ -66,7 +70,7 @@ Android 11及更高版本先安装并启动[Shizuku](https://shizuku.rikka.app/g
 
 ## 安装、构建与许可
 
-签名ARM64 APK和SHA-256见[1.2.21+56的GitHub发布页](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/filedoctorc-v1.2.21%2B56)。源码使用Android SDK Platform 37、Build Tools 37.0.0、NDK 28.2.13676358、CMake 3.22.1、JDK 21和Gradle Wrapper。构建、签名与验证入口见维护文档。
+签名ARM64 APK和SHA-256见[1.3.0+57的GitHub发布页](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/filedoctorc-v1.3.0%2B57)。源码使用Android SDK Platform 37、Build Tools 37.0.0、NDK 28.2.13676358、CMake 3.22.1、JDK 21和Gradle Wrapper。构建、签名与验证入口见维护文档。
 
 FileDoctorC 是 ZipXtract 的非官方衍生项目，保留 GPL-3.0-or-later 和第三方声明。感谢 ZipXtract、Liquid-Glass-Android、Haze、7-Zip 及各第三方项目的贡献者。压缩组件的对应源码随仓库提供。
 

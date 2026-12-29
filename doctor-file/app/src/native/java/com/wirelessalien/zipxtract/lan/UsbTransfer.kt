@@ -158,7 +158,7 @@ internal class UsbTransfer(
         var started = false
         return try {
             progress(LanProgress("正在扫描所选项目…"))
-            val plan = LanTreePlan.scan(files) { checkSend(tx) }
+            val plan = LanTreePlan.scan(files, pipe is DesktopPipe || remote.shape == LanShape.PC) { checkSend(tx) }
             checkSend(tx)
             progress(LanProgress("等待 USB 接收端确认…"))
             sendControl(frame("offer", tx.id).put("tree", plan.offer.json()))

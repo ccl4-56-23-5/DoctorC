@@ -27,6 +27,32 @@ object FileManagerKernel {
         if(plan.roots.map{it.name}.distinct().size!=plan.roots.size)throw IOException("选择项存在同名，请分开操作")
         val targets=plan.roots.associateWith{AndroidFolderAccess.child(rootDirectory,it.name)}
         if(targets.values.any{it.exists()})throw IOException("目标存在同名项目，未覆盖任何文件")
+        val stage = AndroidFolderAccess.child(rootDirectory, ".FileDoctorC-copy-" + java.util.UUID.randomUUID())
+        if (!stage.mkdir()) throw IOException("无法创建复制临时目录")
+        val created = mutableListOf<File>()
+        try {
+            copyInto(plan, stage, check, { created.add(it); onCreated(it) }, progress)
+            check()
+            // Publish one verified root at a time. Never replace a late conflict.
+            for ((root, dst) in targets) {
+                check()
+                val ready = AndroidFolderAccess.child(stage, root.name)
+                AndroidFolderAccess.move(ready, dst, replace = false)
+            }
+        } finally {
+            // Only remove this job's known temporary entries, never a destination or an unknown subtree.
+            for (file in created.asReversed()) runCatching {
+                if (file.canonicalFile == file.absoluteFile && !ArchiveSafety.isLink(file)) file.delete()
+            }
+            runCatching { stage.delete() }
+        }
+        progress(100)
+        return if (move) plan.deleteVerifiedSources(check, retainingOnInterruption = true) else emptyList()
+    }
+
+    internal fun copyInto(plan: ArchiveSafety, rootDirectory: File, check: () -> Unit,
+                          onCreated: (File) -> Unit = {}, progress: (Int) -> Unit) {
+        val targets = plan.roots.associateWith { AndroidFolderAccess.child(rootDirectory, it.name) }
         for((index,entry) in plan.entries.withIndex()){
             check()
             val root=plan.roots.first{entry.file==it||entry.file.path.startsWith(it.path+File.separator)}
@@ -38,9 +64,12 @@ object FileManagerKernel {
             }
             else {
                 val privileged = AndroidFolderAccess.remote(target)
-                if (!privileged && !target.createNewFile()) throw IOException("目标文件冲突")
-                AndroidFolderAccess.input(entry.file).use{input->AndroidFolderAccess.output(target, exclusive = privileged).use{output->
+                if (!privileged) {
+                    if (!target.createNewFile()) throw IOException("目标文件冲突")
                     onCreated(target)
+                }
+                AndroidFolderAccess.input(entry.file).use{input->AndroidFolderAccess.output(target, exclusive = privileged).use{output->
+                    if (privileged) onCreated(target)
                     val buffer=ByteArray(65536)
                     var remaining = entry.size
                     while (true) {
@@ -52,14 +81,14 @@ object FileManagerKernel {
                         output.write(buffer, 0, n)
                     }
                     if (remaining != 0L) throw ArchiveSafety.SourceReadChanged(entry.file)
+                    output.fd.sync()
                 }}
                 if(AndroidFolderAccess.input(target).use{ArchiveSafety.digest(it,check)}!=entry.hash)throw IOException("复制校验失败，源文件已保留")
                 target.setLastModified(entry.modified)
             }
-            progress((index+1)*100/plan.entries.size)
+            progress(((index + 1L) * 95 / plan.entries.size).toInt())
         }
         plan.assertUnchanged(check)
-        return if(move)plan.deleteVerifiedSources(check, retainingOnInterruption = true) else emptyList()
     }
     fun delete(paths:List<String>,check:()->Unit={}):List<String> = ArchiveSafety.capture(paths,check).deleteVerifiedSources(check)
 }

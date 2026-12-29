@@ -203,7 +203,7 @@ internal class LanForeground(private val context: Context) {
     fun send(files: List<File>, peer: LanPeer, onRelease: (() -> Unit)?, onDelivered: (() -> Unit)?): Boolean =
         sendTask(peer.device, onRelease, onDelivered, channel = if (peer.route.link == LanLink.WIRED) "有线网络" else "Wi-Fi") {
             if (peer.route !in lanSubnets(context)) throw IOException("所选连接已断开，请重新选择设备")
-            val client = LanSender(peer.endpoint, peer.fingerprint, peer.route, peer.supportsTree, device?.shape ?: LanShape.PHONE)
+            val client = LanSender(peer.endpoint, peer.fingerprint, peer.route, peer.supportsTree, device?.shape ?: LanShape.PHONE, peer.device.shape == LanShape.PC)
             Sender({ progress -> client.send(files, LanDevice.localModel, progress) }, client::cancel)
         }
 

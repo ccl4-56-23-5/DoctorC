@@ -17,6 +17,21 @@ import java.io.File
 class StationConflictFileTest {
     @get:Rule val temp = TemporaryFolder(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir)
 
+    @Test fun sameVolumeMovePreservesLateChildEditsAndOpenHandle() {
+        val src=temp.newFolder("active")
+        val dst=temp.newFolder("out")
+        val child=file(src,"A.txt","old")
+        val request = StationFileMove.prepare(listOf(item(src)),dst)
+        java.io.RandomAccessFile(child,"rw").use { handle ->
+            val result=StationFileMove.execute(request, {}, { if(it==95) child.writeText("new") })
+            assertEquals(result.message(),setOf(src.path),result.moved)
+            handle.seek(3)
+            handle.writeBytes("+")
+        }
+        assertEquals("new+",File(dst,"active/A.txt").readText())
+        assertFalse(src.exists())
+    }
+
     @Test fun transientWriteRetriesButContinuousWritesRetainSource() {
         for (continuous in listOf(false, true)) {
             val source = temp.newFolder("source$continuous")

@@ -78,7 +78,9 @@ internal class LanTreePlan private constructor(val offer: LanTreeOffer, private 
     companion object {
         private data class Pending(val file: File, val end: LanSource? = null)
 
-        fun scan(roots: List<File>, check: () -> Unit): LanTreePlan {
+        fun scan(roots: List<File>, check: () -> Unit): LanTreePlan = scan(roots, false, check)
+
+        fun scan(roots: List<File>, desktop: Boolean, check: () -> Unit): LanTreePlan {
             require(roots.isNotEmpty()) { "请选择要发送的文件或文件夹" }
             val preview = mutableListOf<LanPreview>()
             val records = mutableListOf<Record>()
@@ -104,6 +106,9 @@ internal class LanTreePlan private constructor(val offer: LanTreeOffer, private 
                     }
                     val source = LanSource.inspect(file, allowDirectory = true)
                     val meta = source.meta
+                    if (desktop) require(desktopName(meta.name)) {
+                        "电脑不支持此名称，请重命名后再发送：" + meta.name
+                    }
                     if (file == root && preview.size < LAN_PREVIEW_SIZE) {
                         preview += LanPreview(meta.name, meta.size.takeUnless { source.directory })
                     }
@@ -123,6 +128,13 @@ internal class LanTreePlan private constructor(val offer: LanTreeOffer, private 
             val offer = LanTreeOffer(fileCount, folderCount, roots.size.toLong(), contentBytes, wireBytes, preview)
             return LanTreePlan(offer, records)
         }
+
+        private val reserved = Regex("""^(CON|NUL|PRN|AUX|CONIN\$|CONOUT\$|COM[0-9¹²³]|LPT[0-9¹²³]) *(?:\.|$)""", RegexOption.IGNORE_CASE)
+
+        internal fun desktopName(name: String): Boolean =
+            LanFile.validName(name) && !name.endsWith(' ') && !name.endsWith('.') &&
+                name.none { it in "<>:\"|?*" || it in '\u202A'..'\u202E' || it in '\u2066'..'\u2069' } &&
+                !reserved.containsMatchIn(name)
 
         private fun encodeHeader(source: LanSource, type: Int): ByteArray {
             if (type == END_DIRECTORY) return byteArrayOf(END_DIRECTORY.toByte())

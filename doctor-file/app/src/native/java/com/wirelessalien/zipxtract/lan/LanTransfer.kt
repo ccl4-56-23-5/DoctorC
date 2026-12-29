@@ -393,7 +393,7 @@ internal class LanReceiver(
 }
 
 internal class LanSender(private val endpoint: LanEndpoint, private val fingerprint: String, private val route: LanSubnet,
-                         private val supportsTree: Boolean, private val senderShape: LanShape = LanShape.PHONE) {
+                         private val supportsTree: Boolean, private val senderShape: LanShape = LanShape.PHONE, private val desktop: Boolean = false) {
     private val tls = LanTls.sender(fingerprint)
     private val client = OkHttpClient.Builder()
         .socketFactory(LanSocketFactory(route))
@@ -437,7 +437,7 @@ internal class LanSender(private val endpoint: LanEndpoint, private val fingerpr
             require(files.isNotEmpty()) { "请选择文件或文件夹" }
             progress(LanProgress("正在扫描所选项目…"))
             if (supportsTree) {
-                val plan = LanTreePlan.scan(files, ::check)
+                val plan = LanTreePlan.scan(files, desktop, ::check)
                 prepare(JSONObject().put("tree", plan.offer.json()))
                 progress(LanProgress("开始发送…", 0))
                 val reply = post("/upload-tree?sessionId=$session", plan.offer.wireBytes, 35_000) { output ->

@@ -21,5 +21,34 @@ class FileManagerKernelTest {
         assertEquals("keep",File(dst,"a.txt").readText());assertTrue(src.exists())
     }
     @Test fun destinationInsideSourceIsRejected(){val src=temp.newFolder("src");val dst=File(src,"nested").apply{mkdir()};assertThrows(java.io.IOException::class.java){FileManagerKernel.copyOrMove(listOf(src.path),dst,true)};assertTrue(src.exists())}
+    @Test fun cancelledCopyIsUnpublishedAndRetryWorks() {
+        val src=temp.newFile("movie.mp4").apply { writeBytes(ByteArray(1024*1024) { 7 }) }
+        val dst=temp.newFolder("out")
+        var part:File?=null
+        assertThrows(java.util.concurrent.CancellationException::class.java) {
+            FileManagerKernel.copyOrMove(listOf(src.path),dst,false,
+                check={ if((part?.length() ?: 0L)>=65536) throw java.util.concurrent.CancellationException() },
+                onCreated={part=it})
+        }
+        assertTrue(dst.list().orEmpty().isEmpty())
+        FileManagerKernel.copyOrMove(listOf(src.path),dst,false)
+        assertArrayEquals(src.readBytes(),File(dst,src.name).readBytes())
+    }
+    @Test fun nestedFailureDoesNotExposeRootOrReplaceLateConflict() {
+        val src=temp.newFolder("tree")
+        File(src,"item").writeText("data")
+        val dst=temp.newFolder("out")
+        val other=File(dst,"tree")
+        assertThrows(java.io.IOException::class.java) {
+            FileManagerKernel.copyOrMove(listOf(src.path),dst,false,progress={ if(!other.exists()) other.writeText("original") })
+        }
+        assertEquals("original",other.readText())
+        assertEquals(listOf("tree"),dst.list().orEmpty().toList())
+    }
+    @Test fun desktopNamesAreCheckedOnlyForDesktopTransfers() {
+        for (name in listOf("CON.txt","a:b","report.","a?b","Lpt1","bad*name"))
+            assertFalse(com.wirelessalien.zipxtract.lan.LanTreePlan.desktopName(name))
+        assertTrue(com.wirelessalien.zipxtract.lan.LanTreePlan.desktopName("我的文件 (2).txt"))
+    }
     @Test fun renameRejectsTraversal(){val f=temp.newFile("a");assertThrows(IllegalArgumentException::class.java){FileManagerKernel.rename(f,"../b")};assertTrue(f.exists())}
 }

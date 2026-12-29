@@ -8,7 +8,7 @@ import java.util.UUID
 import java.util.concurrent.CancellationException
 
 /** A station drop is independent per top-level source. The source and any replaced target survive
- * until a verified copy is ready, and a failed installation restores the previous destination. */
+ * until publication, and a failed installation restores the previous destination. */
 internal object StationFileMove {
     internal data class Entry(
         val device: Long, val inode: Long, val mode: Int, val size: Long, val modified: Long
@@ -137,71 +137,65 @@ internal object StationFileMove {
         val incoming = AndroidFolderAccess.child(workspace.file, "incoming")
         val prepared = AndroidFolderAccess.child(incoming, root.source.name)
         val previous = AndroidFolderAccess.child(workspace.file, "previous")
-        var sourceWorkspace: Workspace? = null
-        var sourceBackup: File? = null
-        var sourceSaved = false
+        val direct = sourceState.device == root.directory.device &&
+            AndroidFolderAccess.remote(root.source) == AndroidFolderAccess.remote(root.target)
         var previousSaved = false
-        var installed: Entry? = null
         var committed = false
-        var preserveSourceWorkspace = false
-        var preserveTargetWorkspace = false
+        var preserve = false
+        var retained = false
         try {
-            if (!incoming.mkdir()) throw IOException("无法创建移动临时目录")
-            FileManagerKernel.copyOrMove(listOf(root.source.path), incoming, false, check, progress = progress)
+            val plan = ArchiveSafety.capture(listOf(root.source.path), check)
+            if (direct) {
+                // Preserve open handles and late edits by moving the actual tree, not a copy.
+                plan.assertUnchanged(check)
+                progress(95)
+            } else {
+                if (!incoming.mkdir()) throw IOException("无法创建移动临时目录")
+                plan.assertOutputOutsideSources(incoming)
+                FileManagerKernel.copyInto(plan, incoming, check, progress = progress)
+            }
             check()
             val afterRead = entry(root.source)
             if (sourceState.owns(afterRead) && afterRead != sourceState)
                 throw ArchiveSafety.SourceReadChanged(root.source)
             checkSources(root, sourceState)
             checkTarget(root)
-            sourceWorkspace = workspace(root.source.parentFile!!)
-            sourceBackup = AndroidFolderAccess.child(sourceWorkspace.file, "original")
             if (root.existing != null) {
                 AndroidFolderAccess.move(root.target, previous, replace = true)
                 previousSaved = true
                 if (entry(previous) != root.existing) throw IOException("同名项目已变化，未覆盖")
             }
-            installed = publish(prepared, root.target)
-            checkSources(root, sourceState)
-            checkInstalledTarget(root, installed)
-            AndroidFolderAccess.move(root.source, sourceBackup, replace = true)
-            sourceSaved = true
-            if (entry(sourceBackup) != sourceState) throw IOException("原件在移动期间已变化")
-            checkInstalledTarget(root, installed)
+            val installed = publish(if (direct) root.source else prepared, root.target)
             committed = true
+            if (!direct) {
+                // Keep the source in place. Remove only inventoried, unchanged leaves.
+                retained = runCatching {
+                    checkSources(root, sourceState)
+                    checkInstalledTarget(root, installed)
+                    val saved = ArchiveSafety.capture(listOf(root.target.path), check)
+                    val expected = plan.entries.map { Triple(it.name, it.directory, it.hash) }
+                    if (saved.entries.map { Triple(it.name, it.directory, it.hash) } != expected)
+                        throw IOException("目标内容已变化")
+                    plan.deleteVerifiedSources({
+                        check()
+                        checkInstalledTarget(root, installed)
+                    }, retainingOnInterruption = true).isNotEmpty()
+                }.getOrDefault(true)
+            }
         } catch (error: Exception) {
-            val restoreSource = runCatching {
-                if (sourceSaved) publish(checkNotNull(sourceBackup), root.source)
-            }
-            val restoreTarget = runCatching {
-                installed?.let { output ->
-                    val current = entry(root.target)
-                    if (current != null) {
-                        if (current != output) throw IOException("目标已被其他操作改动")
-                        AndroidFolderAccess.move(root.target, prepared, replace = true)
-                    }
-                }
-                if (previousSaved) publish(previous, root.target)
-            }
-            preserveSourceWorkspace = restoreSource.isFailure
-            preserveTargetWorkspace = restoreTarget.isFailure
-            if (preserveSourceWorkspace || preserveTargetWorkspace) {
-                val recoveryPaths = listOfNotNull(
-                    sourceWorkspace?.file?.takeIf { preserveSourceWorkspace },
-                    workspace.file.takeIf { preserveTargetWorkspace }
-                )
-                throw RecoveryRequired(recoveryPaths, error)
+            if (previousSaved && !committed && runCatching { publish(previous, root.target) }.isFailure) {
+                preserve = true
+                throw RecoveryRequired(listOf(workspace.file), error)
             }
             throw error
         } finally {
-            if (!committed) {
-                if (!preserveTargetWorkspace) clean(workspace)
-                if (!preserveSourceWorkspace) sourceWorkspace?.let(::clean)
-            }
+            if (!committed && !preserve) clean(workspace)
         }
-        val leftovers = listOfNotNull(sourceWorkspace, workspace).filterNot(::clean)
-        return if (leftovers.isEmpty()) null else
-            "移动已完成，临时内容保留在 ${leftovers.joinToString("、") { it.file.path }}"
+        if (retained) {
+            if (previousSaved || !clean(workspace)) throw RecoveryRequired(listOf(workspace.file), IOException("源内容有变化"))
+            throw IOException("已复制到目标，未确认的源项目仍保留，请检查后再操作")
+        }
+        return if (clean(workspace)) null else "移动已完成，临时内容保留在 " + workspace.file.path
     }
 
     private fun checkSources(root: Root, sourceState: Entry) {
