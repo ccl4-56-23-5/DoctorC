@@ -254,9 +254,21 @@ bool supportedApproval(const std::optional<Value>& value) {
         value->bytes[1] == 0 && value->bytes[2] == 0 && value->bytes[3] == 0);
 }
 
-void readRun(std::vector<Entry>& result, Source source, HKEY hive, REGSAM view,
-             const wchar_t* keyName, const wchar_t* category) {
-    Key key(hive, keyName, KEY_QUERY_VALUE | view);
+struct RunLocation { HKEY hive; const wchar_t* path; REGSAM view; };
+
+RunLocation runLocation(Source source) {
+    if (source == Source::UserRun) return {HKEY_CURRENT_USER, runKey, KEY_WOW64_64KEY};
+#ifdef STARTRELAY_TEST
+    if (source == Source::MachineRun32) return {HKEY_CURRENT_USER, fixtureMachineRun32, KEY_WOW64_64KEY};
+#endif
+    return {HKEY_LOCAL_MACHINE, machineRunKey,
+        static_cast<REGSAM>(source == Source::MachineRun32 ? KEY_WOW64_32KEY : KEY_WOW64_64KEY)};
+}
+
+void readRun(std::vector<Entry>& result, Source source) {
+    const auto location = runLocation(source);
+    const auto approval = approvalLocation(source);
+    Key key(location.hive, location.path, KEY_QUERY_VALUE | location.view);
     if (!key.handle) return;
     std::vector<wchar_t> name(16384);
     for (DWORD index = 0;; ++index) {
@@ -267,7 +279,7 @@ void readRun(std::vector<Entry>& result, Source source, HKEY hive, REGSAM view,
         if (!size) continue;
         Entry item{source, std::wstring(name.data(), size)};
         item.command = stringValue(key.handle, item.name.c_str(), &item.type);
-        item.enabled = enabled(hive, category, item.name);
+        item.enabled = enabled(approval.hive, approval.category, item.name);
         item.targetMissing = missingRunTarget(item);
         item.eligible = source == Source::UserRun && !item.command.empty() && !item.targetMissing &&
             !sameText(item.name, L"StartupRelay");
@@ -465,15 +477,13 @@ bool savePreferences(const Preferences& value) {
 
 std::vector<Entry> discover() {
     std::vector<Entry> result;
-    readRun(result, Source::UserRun, HKEY_CURRENT_USER, KEY_WOW64_64KEY, runKey, L"Run");
+    readRun(result, Source::UserRun);
     readFolder(result, Source::UserFolder, false);
-#ifdef STARTRELAY_TEST
-    readRun(result, Source::MachineRun32, HKEY_CURRENT_USER, KEY_WOW64_64KEY, fixtureMachineRun32, L"Run32");
-#else
-    readRun(result, Source::MachineRun, HKEY_LOCAL_MACHINE, KEY_WOW64_64KEY, machineRunKey, L"Run");
-    readRun(result, Source::MachineRun32, HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY, machineRunKey, L"Run32");
+#ifndef STARTRELAY_TEST
+    readRun(result, Source::MachineRun);
     readFolder(result, Source::CommonFolder, true);
 #endif
+    readRun(result, Source::MachineRun32);
     std::sort(result.begin(), result.end(), [](const Entry& a, const Entry& b) {
         if (a.source != b.source) return a.source < b.source;
         return CompareStringOrdinal(a.name.c_str(), -1, b.name.c_str(), -1, TRUE) == CSTR_LESS_THAN;
@@ -676,8 +686,37 @@ static const Entry* findOriginal(const std::vector<Entry>& originals, const Entr
 
 bool originalConflict(const Managed& item, const std::vector<Entry>& originals) {
     const auto current=findOriginal(originals,item.entry);
-    return item.retainedOriginal ? !current || !sourceMatchesBackup(*current,item) :
-        current && current->enabled;
+    if (!current) return item.retainedOriginal;
+    return (!item.retainedOriginal && current->enabled) || !sourceMatchesBackup(*current,item);
+}
+
+bool canRetire(const Managed& item, const std::vector<Entry>& originals) {
+    if (item.entry.targetMissing) return true;
+    const auto current = findOriginal(originals,item.entry);
+    if (current) return !sourceMatchesBackup(*current,item);
+    return item.retainedOriginal;
+}
+
+bool retireStale(const Managed& item) {
+    const auto records = managedEntries();
+    const auto found = std::find_if(records.begin(),records.end(),[&](const Managed& saved) {
+        return saved.id == item.id && sameEntry(saved.entry,item.entry) &&
+            saved.entry.type == item.entry.type && saved.entry.command == item.entry.command &&
+            saved.blocked == item.blocked && saved.retainedOriginal == item.retainedOriginal;
+    });
+    if (found == records.end() || !canRetire(*found,discover())) return false;
+    // Mode 5 keeps the old backup without restoring it or excluding a new registration.
+    Key saved(HKEY_CURRENT_USER,itemKey(item.id),KEY_SET_VALUE);
+    const auto shortcut=folderSource(item.entry.source) ? backupPath(item.id) : std::wstring{};
+    const bool archiveShortcut=!shortcut.empty() && !missingFile(shortcut);
+    if (archiveShortcut) {
+        const auto bytes=shortcutBytes(shortcut);
+        if (!bytes || RegSetValueExW(saved.handle,L"Shortcut",0,REG_BINARY,bytes->data(),
+            static_cast<DWORD>(bytes->size()))!=ERROR_SUCCESS) return false;
+    }
+    if (!setNumber(saved.handle,L"Mode",5) || RegFlushKey(saved.handle)!=ERROR_SUCCESS) return false;
+    if (archiveShortcut) DeleteFileW(shortcut.c_str());
+    return true;
 }
 
 bool queueReady(const Managed& item, const std::vector<Entry>& originals) {
@@ -824,13 +863,19 @@ static std::vector<unsigned> versionParts(std::wstring part) {
     return values;
 }
 
-// Only one version directory may change in the registered command.
-static bool versionUpgrade(const Entry& old, const Entry& next) {
+// Compare the executable as launch() does. Never normalize the arguments.
+static bool compatibleRunCommand(const Entry& old, const Entry& next) {
     if (old.type!=next.type || next.targetMissing) return false;
     const auto before=parseTarget(old.command), after=parseTarget(next.command);
     if (!before || !after || before->args!=after->args) return false;
     const auto& a=before->path;
     const auto& b=after->path;
+    if (b.find(L"\\..\\")!=b.npos || b.find(L"\\.\\")!=b.npos) return false;
+    const auto attr=GetFileAttributesW(b.c_str());
+    if (attr==INVALID_FILE_ATTRIBUTES || (attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)))
+        return false;
+    if (sameText(a,b)) return true;
+    // Otherwise allow only a single, strictly increasing version directory.
     size_t start=3;
     if (!sameText(a.substr(0,start),b.substr(0,start))) return false;
     for (;;) {
@@ -839,18 +884,15 @@ static bool versionUpgrade(const Entry& old, const Entry& next) {
         auto x=a.substr(start,i-start), y=b.substr(start,j-start);
         if (!sameText(x,y)) {
             auto previous=versionParts(x), updated=versionParts(y);
-            if (start==3 || previous.empty() || updated<=previous ||
-                !sameText(a.substr(i),b.substr(j)) ||
-                b.find(L"\\..\\")!=b.npos || b.find(L"\\.\\")!=b.npos) return false;
-            const auto attr=GetFileAttributesW(b.c_str());
-            return attr!=INVALID_FILE_ATTRIBUTES && !(attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT));
+            return start!=3 && !previous.empty() && updated>previous && sameText(a.substr(i),b.substr(j));
         }
         start=i+1;
     }
 }
 
 static bool refreshCommand(const Entry& entry, Managed& item) {
-    Key run(HKEY_CURRENT_USER,runKey,KEY_QUERY_VALUE|KEY_WOW64_64KEY);
+    const auto location=runLocation(entry.source);
+    Key run(location.hive,location.path,KEY_QUERY_VALUE|location.view);
     Key saved(HKEY_CURRENT_USER,itemKey(item.id),KEY_QUERY_VALUE|KEY_SET_VALUE);
     DWORD type{};
     if (!run.handle || !saved.handle || stringValue(run.handle,entry.name.c_str(),&type)!=entry.command ||
@@ -862,7 +904,7 @@ static bool refreshCommand(const Entry& entry, Managed& item) {
 }
 
 unsigned scan(ScanScope scope) {
-    const bool upgradesOnly=scope!=ScanScope::All;
+    const bool managedOnly=scope!=ScanScope::All;
     auto records = readRecords();
     bool automatic = preferences().automatic;
     unsigned failures{};
@@ -871,17 +913,20 @@ unsigned scan(ScanScope scope) {
         auto managed = std::find_if(records.active.begin(), records.active.end(),
             [&](const Managed& item) { return sameEntry(entry, item.entry); });
         if (managed != records.active.end()) {
-            if (scope==ScanScope::RetainedUpgrades && !managed->retainedOriginal) continue;
-            const bool upgrade=!managed->blocked && !folderSource(entry.source) &&
-                (managed->retainedOriginal ? !entry.enabled && windowsStartupAccess(entry,false)!=StartupAccess::Unavailable : entry.enabled) &&
-                versionUpgrade(managed->entry,entry);
-            if (upgrade && !refreshCommand(entry,*managed)) { ++failures; continue; }
-            if (managed->retainedOriginal || (upgradesOnly && !upgrade)) continue;
+            if (scope==ScanScope::RefreshRetained && !managed->retainedOriginal) continue;
+            const bool identical=sourceMatchesBackup(entry,*managed);
+            if (managed->retainedOriginal && identical) continue;
+            const bool reconcile=!folderSource(entry.source) &&
+                entry.enabled!=managed->retainedOriginal &&
+                windowsStartupAccess(entry,false)!=StartupAccess::Unavailable &&
+                compatibleRunCommand(managed->entry,entry);
+            if (reconcile && !identical && !refreshCommand(entry,*managed)) { ++failures; continue; }
+            if (managed->retainedOriginal || (managedOnly && !reconcile)) continue;
             if (!managed->blocked && entry.targetMissing) continue;
             if (entry.enabled && !suppress(entry, *managed)) ++failures;
             continue;
         }
-        if (upgradesOnly || !automatic || !entry.eligible || !entry.enabled) continue;
+        if (managedOnly || !automatic || !entry.eligible || !entry.enabled) continue;
         auto excludes = [&](const Entry& item) { return sameEntry(entry, item); };
         if (std::any_of(records.exclusions.begin(), records.exclusions.end(), excludes)) continue;
         if (!takeOver(entry)) ++failures;

@@ -1,10 +1,10 @@
-#define ProductVersion "0.1.9beta+10"
+#define ProductVersion "0.1.10beta+11"
 
 [Setup]
 AppId={{836340D4-4452-4736-80F3-34BA343CD44F}
 AppName=LaunchDoctorC
 AppVersion={#ProductVersion}
-VersionInfoVersion=0.1.9.10
+VersionInfoVersion=0.1.10.11
 DefaultDirName={localappdata}\Programs\LaunchDoctorC
 DefaultGroupName=LaunchDoctorC
 DisableProgramGroupPage=yes

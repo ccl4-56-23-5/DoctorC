@@ -28,6 +28,7 @@ struct Row {
     DWORD ordinal{};
     bool external{};
     bool conflict{};
+    bool stale{};
 };
 
 void fill(HDC dc, const RECT& r, COLORREF color) {
@@ -215,8 +216,9 @@ void Settings::layout() {
     place(stagger,x+group+6,158,group,29,ruleVisible);
     place(block,x+(group+6)*2,158,group,29,ruleVisible);
     const auto selectedRow=selected();
-    const bool canRemove=selectedRow && !selectedRow->record && selectedRow->entry.targetMissing &&
-        selectedRow->entry.source==Source::UserRun;
+    const bool canRemove=selectedRow && (selectedRow->stale || (!selectedRow->record &&
+        selectedRow->entry.targetMissing && selectedRow->entry.source==Source::UserRun));
+    if (canRemove) SetWindowTextW(removeInvalid,selectedRow->stale ? L"移除旧记录" : L"清理残留");
     place(details,x,196,canRemove ? inner-100 : inner,20,ruleVisible);
     place(removeInvalid,x+inner-90,190,90,28,ruleVisible && canRemove);
     place(ruleTitle,x,232,inner,22,ruleVisible);
@@ -339,7 +341,7 @@ void Settings::refresh(bool applyScan, const std::wstring& message) {
     }
     displayedRules = preferences();
     taskReady = ensureTask(displayedRules.delay);
-    const unsigned failures=taskReady ? relay::scan(applyScan ? ScanScope::All : ScanScope::Upgrades) : 0;
+    const unsigned failures=taskReady ? relay::scan(applyScan ? ScanScope::All : ScanScope::RefreshManaged) : 0;
     auto records = managedEntries();
     auto discoveries = discover();
     SendMessageW(list,LB_RESETCONTENT,0,0);
@@ -357,7 +359,8 @@ void Settings::refresh(bool applyScan, const std::wstring& message) {
         std::wstring state = scheduled ? L"队列延迟" : external ? L"独立计划任务" : conflict ? L"原启动入口已变化" :
             mode==Mode::Original ? L"原生启动" :
             item.entry.targetMissing ? L"程序缺失" : item.blocked ? L"旧备份 · 已停用" : L"Windows已禁用";
-        rows.push_back({item.entry,item,mode,state,scheduled ? ++ordinal : 0,external,conflict});
+        rows.push_back({item.entry,item,mode,state,scheduled ? ++ordinal : 0,external,conflict,
+            !scheduled && (conflict || item.entry.targetMissing) && canRetire(item,discoveries)});
         if (scheduled) {
             if (item.id == selectedId) queueSelection = static_cast<int>(order.size());
             order.push_back(rows.size()-1);
@@ -460,8 +463,19 @@ void Settings::handle(int id, int notification) {
     case Block: switchMode(Mode::Block); break;
     case RemoveInvalid: {
         const auto row=selected();
-        if (!row || row->record || !row->entry.targetMissing) break;
+        if (!row) break;
         bool removed{};
+        if (row->record) {
+            if (!row->stale) break;
+            const auto saved=*row->record;
+            const auto message=L"移除「"+saved.entry.name+L"」的旧队列记录？\n\n"
+                L"保留Windows中的新登记及其启用或禁用状态。移除后可重新选择启动方式。";
+            if (MessageBoxW(window,message.c_str(),title,MB_YESNO|MB_DEFBUTTON2|MB_ICONQUESTION)!=IDYES) break;
+            { Lock lock; if (lock) removed=retireStale(saved); }
+            refresh(false,removed ? L"已移除旧记录，Windows启动项未更改" : L"启动项已变化，请重新核对");
+            break;
+        }
+        if (!row->entry.targetMissing) break;
         { Lock lock; if (lock) removed=removeInvalidStartup(row->entry); }
         refresh(false,removed ? L"已从Windows移除失效启动项，原值已备份" : L"未清理，启动项可能已发生变化");
         break;
@@ -616,6 +630,12 @@ LRESULT CALLBACK Settings::proc(HWND hwnd,UINT message,WPARAM w,LPARAM l) {
 
 bool Settings::testLayout() {
     const UINT actual=GetDpiForWindow(window);
+    SetWindowTextW(search,L"ConflictProbe");
+    if (visible.size()!=1) return false;
+    SendMessageW(list,LB_SETCURSEL,0,0);
+    handle(Entries,LBN_SELCHANGE);
+    if (!selected() || !selected()->stale || windowText(removeInvalid)!=L"移除旧记录" ||
+        !(GetWindowLongPtrW(removeInvalid,GWL_STYLE)&WS_VISIBLE)) return false;
     for(int width : {960,1010,698,660,960}) {
         SetWindowPos(window,nullptr,0,0,MulDiv(width,actual,96),MulDiv(600,actual,96),SWP_NOMOVE|SWP_NOZORDER);
         RECT client{}, bounds{};
@@ -629,6 +649,7 @@ bool Settings::testLayout() {
             refresh(false);
             const auto ruleStyle=GetWindowLongPtrW(sequence,GWL_STYLE);
             if(!(listStyle & WS_VISIBLE) || !(ruleStyle & WS_VISIBLE) ||
+                !(GetWindowLongPtrW(removeInvalid,GWL_STYLE)&WS_VISIBLE) ||
                 (GetWindowLongPtrW(list,GWL_STYLE)&WS_VISIBLE)) return false;
             handle(Rules,BN_CLICKED);
         }

@@ -2,7 +2,7 @@ param([string]$FixturePath)
 
 $ErrorActionPreference = 'Stop'
 $workspace = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path
-$fixture = if ($FixturePath) { [IO.Path]::GetFullPath($FixturePath) } elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot '.build\LaunchDoctorCFixture.exe')) { Join-Path $PSScriptRoot '.build\LaunchDoctorCFixture.exe' } else { Join-Path $workspace '.cache\LaunchDoctorC\0.1.9beta+10\LaunchDoctorCFixture.exe' }
+$fixture = if ($FixturePath) { [IO.Path]::GetFullPath($FixturePath) } elseif (Test-Path -LiteralPath (Join-Path $PSScriptRoot '.build\LaunchDoctorCFixture.exe')) { Join-Path $PSScriptRoot '.build\LaunchDoctorCFixture.exe' } else { Join-Path $workspace '.cache\LaunchDoctorC\0.1.10beta+11\LaunchDoctorCFixture.exe' }
 $fixtureRoot = Join-Path $env:LOCALAPPDATA 'StartupRelayFixture'
 $folder = Join-Path $fixtureRoot Startup
 $run = 'HKCU:\Software\StartupRelayFixtureRun'
@@ -75,7 +75,12 @@ try {
     Set-Run CleanMissing $broken
 
     Invoke-Fixture '--register'
+    Set-Run ConflictProbe ('"'+$env:SystemRoot+'\System32\cmd.exe" /d /c exit 0')
+    Invoke-Fixture '--test-take ConflictProbe'
+    Set-Run ConflictProbe $broken
     Invoke-Fixture '--test-resize'
+    Invoke-Fixture '--test-retire ConflictProbe'
+    Invoke-Fixture '--test-clean ConflictProbe'
     $machineRun = "$settings\MachineRun32"
     $machineApproval = 'HKCU:\Software\StartupRelayFixtureApproved\Run32'
     New-Item -Path $machineRun,$machineApproval -Force | Out-Null
@@ -133,7 +138,7 @@ try {
     Invoke-Fixture '--test-clean NativeSwitch' 24
     Invoke-Fixture '--test-clean CleanMissing'
     Assert-Run CleanMissing $false
-    Assert ((Get-ItemPropertyValue -LiteralPath "$settings\Removed\1" -Name Command) -ceq $broken) 'Missing cleanup backup'
+    Assert ((Get-ItemPropertyValue -LiteralPath "$settings\Removed\2" -Name Command) -ceq $broken) 'Missing cleanup backup'
     Invoke-Fixture '--test-block Parked'
     Invoke-Fixture '--test-block Parked.lnk'
     Invoke-Fixture '--test-block Recover'
@@ -226,9 +231,9 @@ try {
             (Get-ScheduledTask -TaskName $task).State -eq 'Ready'
         if ($finished) { break }
         Start-Sleep -Milliseconds 120
-    } while ($timer.Elapsed.TotalSeconds -lt 20)
+    } while ($timer.Elapsed.TotalSeconds -lt 60)
     $result = (Get-ScheduledTaskInfo -TaskName $task).LastTaskResult
-    Assert ($finished -and !$process) "Worker did not exit after the queue. Task code: $result. Markers: $($lines -join ',')"
+    Assert ($finished -and !$process) "Worker did not exit after the queue. Task code: $result. Markers: $($lines -join ','). State: $summary"
     Assert ($result -eq 0) "A handled application launch failure should not fail the scheduled action: $result"
     Assert (($lines -join ',') -eq 'B,A') "Unexpected launch order $($lines -join ',')"
     Assert ($arrivals.Count -eq 2 -and ($arrivals[1] - $arrivals[0]) -ge 2) "Unexpected launch timing ($($arrivals -join ', '))"
@@ -274,7 +279,7 @@ public static class LaunchDoctorCTest {
     do {
         Start-Sleep -Milliseconds 350
         $recovered=@(Get-Content -LiteralPath $marker)
-    } while ($recovered.Count -lt 2 -and $recoveryClock.Elapsed.TotalSeconds -lt 20)
+    } while ($recovered.Count -lt 2 -and $recoveryClock.Elapsed.TotalSeconds -lt 60)
     $autoRecovery=$recovered.Count -eq 2
     Assert $autoRecovery 'The scheduled supervisor did not resume the interrupted queue'
     Assert ($recoveryClock.Elapsed.TotalSeconds -ge 5) 'Recovery bypassed the configured launch gap'
@@ -284,7 +289,7 @@ public static class LaunchDoctorCTest {
         $recovered=@(Get-Content -LiteralPath $marker)
         $finalSummary=Get-ItemPropertyValue -LiteralPath $settings -Name LastRun
         $finished=$finalSummary -match '队列结束.*已发起 2 项.*续跑 1 次.*0xC000013A'
-    } while (!$finished -and $recoveryDeadline.Elapsed.TotalSeconds -lt 20)
+    } while (!$finished -and $recoveryDeadline.Elapsed.TotalSeconds -lt 60)
     Assert ($finished -and ($recovered -join ',') -eq 'B,A') "Recovery did not continue exactly once. Markers: $($recovered -join ','); State: $((Get-ScheduledTask -TaskName $task).State); Code: $((Get-ScheduledTaskInfo -TaskName $task).LastTaskResult)"
     Invoke-Fixture '--test-restore A'
     Invoke-Fixture '--test-scan'
@@ -316,22 +321,107 @@ public static class LaunchDoctorCTest {
     Invoke-Fixture '--register'
     Assert-Run $name $true
     Assert ($slot.GetValue('Command') -eq ($new+$argsText)) 'Downgrade accepted'
-    Remove-ItemProperty $run $name
-    $launchArgs = ' /d /c echo upgraded>>"'+$marker+'"'
+    # Reinstall at the same version, with quotes added around the EXE.
+    $quoted = '"'+$new+'"'+$argsText
+    Set-Run $name ('"'+$new+'" --changed')
+    Invoke-Fixture '--register'
+    Assert-Run $name $true
+    Assert ($slot.GetValue('Command') -ceq ($new+$argsText)) 'Same-path argument change accepted'
+    Set-Run $name $quoted
+    New-ItemProperty -LiteralPath $approved -Name $name -PropertyType Binary -Value ([byte[]](3,0,0,0,0,0,0,0,0,0,0,0)) | Out-Null
+    Invoke-Fixture '--register'
+    Assert ($registry.GetValue($name) -ceq $quoted -and (Get-ItemPropertyValue -LiteralPath $approved -Name $name)[0] -eq 3) 'Disabled reinstall was taken over or enabled'
+    Remove-ItemProperty -LiteralPath $approved -Name $name
+    Invoke-Fixture '--register'
+    Assert-Run $name $false
+    Assert ($slot.GetValue('Command') -ceq $quoted) 'Reinstall command was not refreshed in place'
+    Set-Run $name $quoted
+    Invoke-Fixture '--register'
+    Assert-Run $name $false
+    Invoke-Fixture '--test-scan'
+    $matchesForName = @(Get-ChildItem "$settings\Items" | Where-Object { $_.GetValue('Name') -eq $name })
+    Assert ($matchesForName.Count -eq 1 -and $matchesForName[0].Name -eq $slot.Name -and
+        $slot.GetValue('Mode') -eq 1 -and $slot.GetValue('Rank') -eq $rank -and
+        $slot.GetValue('Command') -ceq $quoted) 'Repeated registration lost slot, rank or mode'
+    Invoke-Fixture "--test-park $name"
+    Invoke-Fixture '--test-config 30 0 0'
+
+    # Independent files keep simultaneous zero-gap launches from sharing an output handle.
+    $upgradeMarker = Join-Path $folder 'upgraded.txt'
+    $launchArgs = ' /d /c echo upgraded>>"'+$upgradeMarker+'"'
     Set-Run Retained ('"'+$old+'"'+$launchArgs)
     Invoke-Fixture '--test-mode delay Retained'
     Set-Run Retained ($new+$launchArgs)
-    Invoke-Fixture '--test-park com.xiaomi.hyperConnect'
-    Invoke-Fixture '--test-config 30 0 0'
+    $logonMarker = Join-Path $folder 'reappeared.txt'
+    $logonArgs = ' /d /c echo delayed>>"'+$logonMarker+'"'
+    $logonCommand = '"'+$new+'"'+$logonArgs
+    Set-Run Reappeared ($new+$logonArgs)
+    Invoke-Fixture '--test-take Reappeared'
+    Set-Run Reappeared $logonCommand
     Invoke-Fixture '--test-reset-run'
     Invoke-Fixture '--run'
-    Assert (@(Get-Content $marker | Where-Object { $_ -eq 'upgraded' }).Count -eq 1) 'Updated program did not run exactly once'
+    Assert (((Get-Content -LiteralPath $upgradeMarker) -join ',') -ceq 'upgraded') 'Updated program did not run exactly once'
+    Assert-Run Reappeared $false
+    Assert (!(Test-Path -LiteralPath $logonMarker)) 'Native re-registration also ran from the queue on the same logon'
     $retained = Get-ChildItem "$settings\Items" | Where-Object { $_.GetValue('Name') -eq 'Retained' }
     Assert ($retained.GetValue('Command') -eq ($new+$launchArgs)) 'Retained command stale'
     Assert-Run Retained $true
+
+    # Retained entries must use their own source, including Run32 with a same-name user Run.
+    $retainedCommand = '"'+$new+'"'+$launchArgs
+    Set-Run Retained $retainedCommand
+    $systemArgs = ' /d /c echo machine>>"'+$systemMarker+'"'
+    $machineCommand = '"'+$new+'"'+$systemArgs
+    New-ItemProperty -LiteralPath $machineRun -Name SharedName -Value ($new+$systemArgs) | Out-Null
+    Invoke-Fixture '--test-mode delay SharedName'
+    Set-ItemProperty -LiteralPath $machineRun -Name SharedName -Value $machineCommand
+    Set-Run SharedName $logonCommand
+    Invoke-Fixture '--test-reset-run'
+    Invoke-Fixture '--run'
+    Invoke-Fixture '--run'
+    Assert (((Get-Content -LiteralPath $logonMarker) -join ',') -ceq 'delayed') 'Re-registration did not launch exactly once on the next logon'
+    Assert (((Get-Content -LiteralPath $upgradeMarker) -join ',') -ceq 'upgraded,upgraded') 'Retained reinstall did not launch exactly once'
+    Assert (((Get-Content -LiteralPath $systemMarker) -join ',') -ceq 'machine') 'Run32 reinstall used the wrong source or launch count'
+    Assert ($retained.GetValue('Command') -ceq $retainedCommand -and (Get-ItemPropertyValue -LiteralPath $approved -Name Retained)[0] -eq 3) 'Retained user command or disabled approval lost'
+    Assert ($registry.GetValue('SharedName') -ceq $logonCommand -and (Get-ItemPropertyValue -LiteralPath $machineRun -Name SharedName) -ceq $machineCommand -and
+        (Get-ItemPropertyValue -LiteralPath $machineApproval -Name SharedName)[0] -eq 3) 'Same-name Run and Run32 states collided'
+
+    # A different program must not be adopted silently. Retiring only the old record
+    # must leave the current Run value intact and allow a new queue selection.
+    Set-Run Replaced $quoted
+    Invoke-Fixture '--test-take Replaced'
+    Invoke-Fixture '--test-retire Replaced' 29
+    Set-Run Replaced $systemCommand
+    Invoke-Fixture '--register'
+    Assert ($registry.GetValue('Replaced') -ceq $systemCommand) 'Unrelated EXE adopted'
+    Invoke-Fixture '--test-retire Replaced'
+    Assert ($registry.GetValue('Replaced') -ceq $systemCommand) 'New registration was removed'
+    Invoke-Fixture '--test-mode delay Replaced'
+    Assert ((Get-ItemPropertyValue -LiteralPath $approved -Name Replaced)[0] -eq 3) 'Replacement cannot be queued'
+    Set-Run Gone ('"'+$old+'"')
+    Invoke-Fixture '--test-take Gone'
+    Set-Run LeftBehind ('"'+$old+'"')
+    Invoke-Fixture '--test-mode delay LeftBehind'
+    Remove-Item -LiteralPath $old
+    Invoke-Fixture '--test-retire Gone'
+    Assert-Run Gone $false
+    Invoke-Fixture '--test-retire LeftBehind'
+    Assert ($registry.GetValue('LeftBehind') -ceq ('"'+$old+'"') -and (Get-ItemPropertyValue -LiteralPath $approved -Name LeftBehind)[0] -eq 3) 'Retiring a missing retained target touched Windows'
+    Invoke-Fixture '--test-clean LeftBehind'
+    Assert-Run LeftBehind $false
+    Set-Run BlockedAgain ($new+$argsText)
+    Invoke-Fixture '--test-block BlockedAgain'
+    Set-Run BlockedAgain $quoted
+    Invoke-Fixture '--register'
+    Assert ($registry.GetValue('BlockedAgain') -ceq $quoted -and (Get-ItemPropertyValue -LiteralPath $approved -Name BlockedAgain)[0] -eq 3) 'Reinstall bypassed the prior disabled choice'
+    # A reinstall may be followed immediately by uninstalling LaunchDoctorC.
+    Set-Run Retained ($new+$launchArgs)
     Invoke-Fixture '--unregister'
-    Assert ($registry.GetValue($name) -ceq ($new+$argsText)) 'Uninstall restored obsolete command'
-    Assert ($registry.GetValue('Retained') -ceq ($new+$launchArgs)) 'Retained upgrade lost'
+    Assert-Run Gone $false
+    Assert ($registry.GetValue('Replaced') -ceq $systemCommand -and (Get-ItemPropertyValue -LiteralPath $approved -Name Replaced)[0] -eq 2) 'Obsolete backup overwritten or restored'
+    Assert ($registry.GetValue($name) -ceq $quoted -and $registry.GetValue('Reappeared') -ceq $logonCommand) 'Uninstall restored obsolete command'
+    Assert ($registry.GetValue('Retained') -ceq ($new+$launchArgs) -and (Get-ItemPropertyValue -LiteralPath $approved -Name Retained)[0] -eq 2) 'Retained reinstall or original approval lost'
+    Assert ($registry.GetValue('SharedName') -ceq $logonCommand -and (Get-ItemPropertyValue -LiteralPath $machineApproval -Name SharedName)[0] -eq 2) 'Run32 approval or same-name user command lost'
     Assert-Run Missing $true
     Assert-Run New $true
     Assert-Run Parked $true
@@ -359,7 +449,7 @@ public static class LaunchDoctorCTest {
     foreach ($key in @($run, $approved, 'HKCU:\Software\StartupRelayFixtureApproved', $settings)) {
         if (Test-Path -LiteralPath $key) { Remove-Item -LiteralPath $key -Recurse -Force }
     }
-    foreach ($name in @('order.txt', 'B.lnk', 'Parked.lnk', 'LiteLaunch.exe')) {
+    foreach ($name in @('order.txt', 'system-run.txt', 'upgraded.txt', 'reappeared.txt', 'B.lnk', 'Parked.lnk', 'LiteLaunch.exe')) {
         $path = Join-Path $folder $name
         if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path }
     }

@@ -4,6 +4,11 @@
 namespace {
 using namespace relay;
 int unregister() {
+    {
+        Lock lock;
+        if (!lock) return 2;
+        if (scan(ScanScope::RefreshRetained)) return 6;
+    }
     if (!restoreDelayedApprovals()) return 6;
     Lock lock;
     if (!lock) return 2;
@@ -68,6 +73,7 @@ int testCommand(int count, wchar_t** args) {
     }
     for (const auto& item : managedEntries()) {
         if (item.entry.name != args[2]) continue;
+        if (command == L"--test-retire") return retireStale(item) ? 0 : 29;
         if (command == L"--test-restore") return restore(item, true) ? 0 : 15;
         if (command == L"--test-up") return move(item, -1) ? 0 : 16;
         if (command == L"--test-park") return setBlocked(item, true) ? 0 : 21;
@@ -108,7 +114,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
                 auto prefs = preferences();
                 result = ensureTask(prefs.delay) && savePreferences(prefs) ? 0 : 1;
                 if (!result) {
-                    scan(ScanScope::Upgrades);
+                    scan(ScanScope::RefreshManaged);
                     for (const auto& item : managedEntries())
                         if (item.blocked) setWindowsStartup(item.entry,&item,false);
                 }

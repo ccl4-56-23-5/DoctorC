@@ -8,7 +8,7 @@ DoctorC提供Android文件管理、局域网互传、本地阅读和媒体播放
 - [MookDoctorC（doctor-mook）](doctor-mook/) · Android 本地阅读、播客及音乐播放器，支持通过 FileDoctorC 迁移资料。[下载Android测试版1.2.15+66](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/mookdoctorc-v1.2.15%2B66) · [稳定版1.0.24+33](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/mookdoctorc-v1.0.24%2B33)
   - [CLM Studio](doctor-mook/clm-studio/) · MookDoctorC 配套的 Windows 音视频封装工具，[下载Windows安装包0.2.5+9](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/clm-studio-v0.2.5%2B9)。
 
-- [LaunchDoctorC（doctor-launch）](doctor-launch/) · Windows登录启动项管理与延迟队列。[下载0.1.9beta+10 Windows x64](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/launchdoctorc-v0.1.9beta%2B10)
+- [LaunchDoctorC（doctor-launch）](doctor-launch/) · Windows登录启动项管理与延迟队列。[下载0.1.10beta+11 Windows x64](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/launchdoctorc-v0.1.10beta%2B11)
 
 - [MiddyDoctorC（doctor-middy）](doctor-middy/) · Windows鼠标中键启动面板，原名LiteLaunch。[下载1.2.0+36 Windows x64](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/middydoctorc-v1.2.0%2B36)
   - [批量重命名](doctor-middy/plugins/batch-renamer/) · [鼠标指针样式](doctor-middy/plugins/cursor-switcher/) · [你看你马](doctor-middy/plugins/privacy-curtain/1.0.10%2B10/)
