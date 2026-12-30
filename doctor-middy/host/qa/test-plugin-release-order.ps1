@@ -2,7 +2,7 @@
 $ErrorActionPreference='Stop'
 $source=Split-Path $PSScriptRoot -Parent
 $workspace=$liteLaunchWorkspace
-$work=Join-Path $workspace '.cache\MiddyDoctorC\1.2.1+37\release-order-qa'
+$work=Join-Path $liteLaunchBuildRoot 'release-order-qa'
 New-Item -ItemType Directory -Force -Path $work|Out-Null
 Copy-Item -LiteralPath "$source\plugins\manager.ps1" -Destination "$work\manager.ps1" -Force
 . "$work\manager.ps1" -LibraryOnly

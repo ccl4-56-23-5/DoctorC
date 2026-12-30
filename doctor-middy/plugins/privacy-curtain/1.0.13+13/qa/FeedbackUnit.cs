@@ -35,6 +35,8 @@ static class FeedbackUnit {
         return count;
     }
     static void CheckPixels(Type curtain,Size size) {
+        var cache=curtain.Assembly.GetType("LiteLaunchPrivacyCurtain.WallpaperSet",true);
+        using(var wallpaper=(IDisposable)cache.GetMethod("Build").Invoke(null,new object[]{new[]{size,size}}))
         using(var form=(Form)Activator.CreateInstance(curtain,new Rectangle(Point.Empty,size)))
         using(var image=new Bitmap(form.ClientSize.Width,form.ClientSize.Height))
         using(var full=new Bitmap(image.Width,image.Height)) {
@@ -42,9 +44,21 @@ static class FeedbackUnit {
             var bounds=(Rectangle)curtain.GetProperty("FeedbackBounds",Instance).GetValue(form,null);
             var scale=(float)curtain.GetProperty("PanelScale",Instance).GetValue(form,null);
             var shade=curtain.GetField("Shade");
+            Check((int)cache.GetProperty("Count").GetValue(wallpaper,null)==1,"identical sizes must share one frame");
             Paint(form,image,form.ClientRectangle);
+            Check(image.GetPixel(image.Width/2,image.Height/2).ToArgb()==form.BackColor.ToArgb(),"opaque first frame");
             foreach(int n in new[]{1,2,24,25,31,32,31,1,0}) {
                 feedback.Invoke(form,new object[]{n,n==0?"已清空":"输入测试"});
+                if(n==24) {
+                    shade.SetValue(form,255);
+                    var frame=cache.GetMethod("Find").Invoke(wallpaper,new object[]{size});
+                    curtain.GetMethod("SetBackdrop").Invoke(form,new[]{frame});
+                    Paint(form,image,form.ClientRectangle);
+                    Check(image.GetPixel(image.Width/2,image.Height/2).ToArgb()==Color.Black.ToArgb(),"blackout during wallpaper handoff");
+                    shade.SetValue(form,0);
+                    Paint(form,image,form.ClientRectangle);
+                    Check(image.GetPixel(image.Width/2,image.Height/2).ToArgb()!=form.BackColor.ToArgb(),"wallpaper displayed");
+                }
                 Paint(form,image,bounds);
                 Paint(form,full,form.ClientRectangle);
                 for(int y=bounds.Top-1;y<=bounds.Bottom;y++)
@@ -70,6 +84,11 @@ static class FeedbackUnit {
             var assembly=Assembly.LoadFrom(args[0]);
             var guardType=assembly.GetType("LiteLaunchPrivacyCurtain.Guard",true);
             var curtain=assembly.GetType("LiteLaunchPrivacyCurtain.Curtain",true);
+            if(args.Length>1 && args[1]=="--pixels-only") {
+                CheckPixels(curtain,new Size(1280,720));
+                CheckPixels(curtain,new Size(493,321));
+                return 0;
+            }
             // Skip Guard's real session monitor and input hooks. Only these fields
             // are needed for the UI callback Key and the subsequent Render.
             var guard=FormatterServices.GetUninitializedObject(guardType);
@@ -82,6 +101,7 @@ static class FeedbackUnit {
             var key=(Action<uint>)Delegate.CreateDelegate(typeof(Action<uint>),guard,guardType.GetMethod("Key",Instance));
             int paints=0;
             long area=0,total=0;
+            IDisposable wallpaper=null;
             try {
                 foreach(var screen in Screen.AllScreens) {
                     var rect=new Rectangle(SystemInformation.VirtualScreen.Right+200,0,screen.Bounds.Width,screen.Bounds.Height);
@@ -95,6 +115,17 @@ static class FeedbackUnit {
                     total+=f.ClientSize.Width*f.ClientSize.Height;
                     f.Paint+=(s,e)=>{paints++;area+=e.ClipRectangle.Width*e.ClipRectangle.Height;};
                     Console.WriteLine("Window {0}, DPI {1}",f.ClientSize,f.DeviceDpi);
+                }
+                var cache=assembly.GetType("LiteLaunchPrivacyCurtain.WallpaperSet");
+                if(cache!=null) {
+                    var sizes=new List<Size>();
+                    foreach(Form f in forms)sizes.Add(f.ClientSize);
+                    wallpaper=(IDisposable)cache.GetMethod("Build").Invoke(null,new object[]{sizes.ToArray()});
+                    foreach(Form f in forms) {
+                        var frame=cache.GetMethod("Find").Invoke(wallpaper,new object[]{f.ClientSize});
+                        curtain.GetMethod("SetBackdrop").Invoke(f,new[]{frame});
+                        f.Update();
+                    }
                 }
                 var clock=new Stopwatch();
                 var times=new List<double>();
@@ -131,7 +162,7 @@ static class FeedbackUnit {
                     CheckPixels(curtain,new Size(1280,720));
                     CheckPixels(curtain,new Size(493,321));
                 }
-            } finally {foreach(Form f in forms)f.Dispose();}
+            } finally {foreach(Form f in forms)f.Dispose();if(wallpaper!=null)wallpaper.Dispose();}
             return 0;
         } catch(Exception error) {Console.Error.WriteLine(error);return 1;}
     }

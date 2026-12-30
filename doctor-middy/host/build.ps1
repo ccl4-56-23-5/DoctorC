@@ -1,4 +1,4 @@
-﻿param([string]$Compiler,[string]$OutputDirectory,[switch]$ReusePluginPackages)
+param([string]$Compiler,[string]$OutputDirectory,[switch]$ReusePluginPackages)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\qa\set-build-cache.ps1"
 if (-not $Compiler) { $Compiler = $liteLaunchCompiler }
@@ -25,7 +25,8 @@ Push-Location $PSScriptRoot
 try { & $Compiler rc /fo "$build\app.res" $resourceSource; if ($LASTEXITCODE -ne 0) { throw 'Resources failed' } } finally { Pop-Location }
 & $Compiler cc -target x86_64-windows-gnu -std=c11 -Os -c -Wall -Wextra "$PSScriptRoot\main.c" -o "$build\main.o"
 if ($LASTEXITCODE -ne 0) { throw 'C compilation failed' }
-& $Compiler c++ -target x86_64-windows-gnu -std=c++17 -Os -s -fno-exceptions -fno-rtti -municode '-Wl,--subsystem,windows' "$PSScriptRoot\glass.cpp" "$PSScriptRoot\startup.cpp" "$build\main.o" "$build\app.res" -o "$output\MiddyDoctorC.exe" -luser32 -lgdi32 -lgdiplus -lshlwapi -lshell32 -lole32 -lcomdlg32 -luuid -ladvapi32 -loleaut32 -lcomctl32 -limm32 -lpropsys -lversion
+$jsonObject=Build-MiddyPluginJson $compiler $build
+& $Compiler c++ -target x86_64-windows-gnu -std=c++17 -Os -s -fno-exceptions -fno-rtti -municode '-Wl,--subsystem,windows' "$PSScriptRoot\glass.cpp" "$PSScriptRoot\startup.cpp" "$build\main.o" "$build\app.res" -o "$output\MiddyDoctorC.exe" -luser32 -lgdi32 -lgdiplus -lshlwapi -lshell32 -lole32 -lcomdlg32 -luuid -ladvapi32 -loleaut32 -lcomctl32 -limm32 -lpropsys -lversion -lbcrypt $jsonObject
 if ($LASTEXITCODE -ne 0) { throw 'Compilation failed' }
 & "$PSScriptRoot\qa\assert-updater-embedded.ps1" -ApplicationExe "$output\MiddyDoctorC.exe"
 Copy-Item -LiteralPath "$PSScriptRoot\README.md" -Destination "$output\README.md" -Force

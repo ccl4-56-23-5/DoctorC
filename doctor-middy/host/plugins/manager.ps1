@@ -1,4 +1,4 @@
-﻿param([string]$CatalogPath,[string]$HostVersion='1.2.1',[string]$HostExecutable,[string]$RequestedPlugin,[string]$ActionFile,[string]$SourceWindow='0',[int]$Slot=-1,[switch]$LibraryOnly,[switch]$UpdateOnly)
+﻿param([string]$CatalogPath,[string]$HostVersion='1.2.2',[string]$HostExecutable,[string]$RequestedPlugin,[string]$ActionFile,[string]$SourceWindow='0',[int]$Slot=-1,[switch]$LibraryOnly,[switch]$UpdateOnly)
 $ErrorActionPreference='Stop'
 $Repository='ccl4-56-23-5/DoctorC'
 $PluginRoot=Join-Path $env:LOCALAPPDATA 'MiddyDoctorC\Plugins'

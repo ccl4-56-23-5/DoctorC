@@ -14,7 +14,7 @@ function Confirm([bool]$Match,[string]$Description) {
 
 $build = & (Join-Path $source 'build.ps1') -TestBuild -OutputDirectory $ResultsRoot
 $exe = $build.FullName
-function Invoke-Fixture([string[]]$Command,[string]$DataRoot=$current,[string[]]$InputLines=@()) {
+function Invoke-Fixture([string[]]$Command,[string]$DataRoot=$current,[string[]]$InputLines=@(),[switch]$StartOnly) {
     $launch = [Diagnostics.ProcessStartInfo]::new($exe)
     $launch.UseShellExecute=$false
     $launch.CreateNoWindow=$true
@@ -25,13 +25,14 @@ function Invoke-Fixture([string[]]$Command,[string]$DataRoot=$current,[string[]]
     $launch.Environment['LITELAUNCH_CURTAIN_TEST_DATA']=$DataRoot
     $launch.Environment['LITELAUNCH_CURTAIN_TEST_LEGACY']=$legacy
     $process = [Diagnostics.Process]::Start($launch)
+    if ($StartOnly) {
+        $process.StandardInput.Close()
+        return $process
+    }
     try {
         foreach ($line in $InputLines) { $process.StandardInput.WriteLine($line) }
         $process.StandardInput.Close()
         if (!$process.WaitForExit(15000)) { $process.Kill(); throw '测试进程超时。' }
-        if($Command[0] -ceq '--test-lock' -and $process.ExitCode -eq 0){
-            return [pscustomobject]@{Text=''; ExitCode=0}
-        }
         $output = $process.StandardOutput.ReadToEnd()
         $errors = $process.StandardError.ReadToEnd()
         if ($process.ExitCode -notin 0,3) { throw ("测试进程退出 "+$process.ExitCode+" "+$errors) }
@@ -78,16 +79,40 @@ public static class CurtainSessionCheck {
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls,IntPtr title);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h,int cmd);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
     [DllImport("user32.dll",SetLastError=true)]
     public static extern bool PostMessage(IntPtr window,uint message,IntPtr w,IntPtr l);
 }
 '@
 function Read-Guard { (Invoke-Fixture @('--status')).Text | ConvertFrom-Json }
+function Wait-TestGuard([Diagnostics.Process]$Process) {
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    do {
+        if ($Process.HasExited) { throw ('测试幕布提前退出 '+$Process.StandardError.ReadToEnd()) }
+        $state=Read-Guard
+        if ($state.locked -and $state.coverageVerified -and $state.testAutoRelease) {
+            [uint32]$owner=0
+            $null=[CurtainSessionCheck]::GetWindowThreadProcessId([IntPtr][long]$state.sessionMonitorHandle,[ref]$owner)
+            Confirm ($owner -eq $Process.Id) '启动进程直接承载幕布'
+            return $state
+        }
+        Start-Sleep -Milliseconds 30
+    } while ($clock.ElapsedMilliseconds -lt 4000)
+    throw '未观测到测试幕布'
+}
+function Close-TestGuard([Diagnostics.Process]$Process) {
+    try {
+        # Give the isolated test build's own five-second timeout priority.
+        if (!$Process.WaitForExit(7000)) { $Process.Kill();throw '测试幕布未按时退出。' }
+        if ($Process.ExitCode -ne 0) { throw $Process.StandardError.ReadToEnd() }
+    } finally { $Process.Dispose() }
+}
 
 $bar=[CurtainSessionCheck]::FindWindow("wetype.statusbar.window",[IntPtr]::Zero)
 $visible=[CurtainSessionCheck]::IsWindowVisible($bar)
-$null = Invoke-Fixture @('--test-lock')
-$active = Read-Guard
+$probe = Invoke-Fixture @('--test-lock') -StartOnly
+try {
+$active = Wait-TestGuard $probe
 if($visible){
     Start-Sleep -Milliseconds 180
     Confirm (!$([CurtainSessionCheck]::IsWindowVisible($bar))) "幕布隐藏微信状态栏"
@@ -100,16 +125,28 @@ Confirm ($active.locked -and $active.testAutoRelease -and $active.coverageVerifi
     $active.captureAffinity -ceq 'WDA_EXCLUDEFROMCAPTURE' -and $active.physicalInputBlocked) ('实际屏幕覆盖与截图排除，显示器数 '+$active.monitors)
 $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
 Confirm ([CurtainSessionCheck]::PostMessage([IntPtr][long]$active.sessionMonitorHandle,0x02b1,[IntPtr]7,[IntPtr]$session)) '向测试窗发送模拟锁屏通知'
-Start-Sleep -Milliseconds 650
+} finally { Close-TestGuard $probe }
 $finished=Read-Guard
 if($bar -ne [IntPtr]::Zero){Confirm ([CurtainSessionCheck]::IsWindowVisible($bar) -eq $visible) "原状态栏可见性恢复"}
 Confirm (!$finished.locked -and !$finished.running) '通知后关闭幕布并释放输入'
 
 $bar=[CurtainSessionCheck]::FindWindow("wetype.statusbar.window",[IntPtr]::Zero)
 $visible=[CurtainSessionCheck]::IsWindowVisible($bar)
-$null = Invoke-Fixture @('--test-lock')
+$probe = Invoke-Fixture @('--test-lock') -StartOnly
+try {
+$second = Wait-TestGuard $probe
+Confirm ((Invoke-Fixture @('--test-lock')).ExitCode -eq 0 -and !$probe.HasExited) '重复启动保留同一个幕布进程'
+$ready = Read-Guard
+$deadline=[DateTime]::UtcNow.AddSeconds(2)
+while ($ready.locked -and !$ready.wallpaperReady -and [DateTime]::UtcNow -lt $deadline) {
+    Start-Sleep -Milliseconds 50
+    $ready=Read-Guard
+}
+$sizes=@($ready.monitorBounds | ForEach-Object { "$($_.width)x$($_.height)" } | Sort-Object -Unique)
+Confirm ($ready.wallpaperReady -and $ready.wallpaperFrameCount -eq $sizes.Count -and
+    $ready.sessionMonitorHandle -eq $second.sessionMonitorHandle) '壁纸加载后每种屏幕尺寸只生成一帧，幕布保持原实例'
 Confirm ((Invoke-Fixture @('--test-unlock') $current @($replacement)).Text | ConvertFrom-Json | ForEach-Object ok) '隔离密码夹具验证幕布解锁'
-Start-Sleep -Milliseconds 650
+} finally { Close-TestGuard $probe }
 $finished=Read-Guard
 if($bar -ne [IntPtr]::Zero){Confirm ([CurtainSessionCheck]::IsWindowVisible($bar) -eq $visible) "原状态栏可见性恢复"}
 Confirm (!$finished.locked -and !$finished.running) '密码验证后守护进程退出'

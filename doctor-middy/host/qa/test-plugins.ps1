@@ -3,10 +3,10 @@ $ErrorActionPreference='Stop'
 $source=Split-Path $PSScriptRoot -Parent
 . "$source\plugins\manager.ps1" -LibraryOnly
 $workspace=$liteLaunchWorkspace
-$work=Join-Path $workspace '.cache\MiddyDoctorC\1.2.1+37\plugin-qa'
+$work=Join-Path $liteLaunchBuildRoot 'plugin-qa'
 New-Item -ItemType Directory -Path $work -Force|Out-Null
 $PluginRoot=Join-Path $work ('installed-'+[guid]::NewGuid().ToString('N'))
-$binary=Join-Path $workspace 'output\MiddyDoctorC\1.2.1+37\MiddyDoctorC-Plugin-CursorSwitcher-1.0.2-x64.exe'
+$binary=Join-Path $liteLaunchOutputRoot 'MiddyDoctorC-Plugin-CursorSwitcher-1.0.2-x64.exe'
 $script:checks=0
 function Check($value,[string]$name){if(-not $value){throw ('FAIL '+$name)};$script:checks++;'PASS '+$name}
 function Reject([scriptblock]$action,[string]$name){$failed=$false;try{& $action|Out-Null}catch{$failed=$true};Check $failed $name}
@@ -40,11 +40,11 @@ Check ((Find-LocalPluginPackage $plugin @($localFolder)) -eq $package) 'first cl
 $bad=Join-Path $work ('bad-packages-'+[guid]::NewGuid().ToString('N'));New-Item -ItemType Directory -Path $bad|Out-Null;[IO.File]::WriteAllText((Join-Path $bad $plugin.asset),'invalid package')
 Check ($null -eq (Find-LocalPluginPackage $plugin @($bad))) 'first click never installs a wrong or damaged adjacent executable'
 Check ((Find-LocalPluginPackage $plugin @($bad,$localFolder)) -eq $package) 'invalid adjacent package cannot hide a later verified package'
-$hostTag='middydoctorc-v1.2.1+37'
+$hostTag='middydoctorc-v1.2.2+38'
 $catalogName='MiddyDoctorC-plugins.json'
 $catalogAsset=[pscustomobject]@{
  name=$catalogName;state='uploaded';digest=('sha256:'+('a'*64))
- browser_download_url=('https://github.com/'+$Repository+'/releases/download/middydoctorc-v1.2.1%2B37/'+$catalogName)
+ browser_download_url=('https://github.com/'+$Repository+'/releases/download/middydoctorc-v1.2.2%2B38/'+$catalogName)
 }
 $hostRelease=[pscustomobject]@{tag_name=$hostTag;assets=@($catalogAsset)}
 Check ((Get-PluginReleaseAsset $hostRelease $catalogName).name -eq $catalogName) 'encoded host release tag supports the shared plugin catalog'

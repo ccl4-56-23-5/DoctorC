@@ -9,7 +9,7 @@ using System.Windows.Forms;
 
 namespace LiteLaunchPrivacyCurtain {
     static class EmbeddedArt {
-        static Stream Open(string file) {
+        internal static Stream Open(string file) {
             var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(file);
             if (stream == null) throw new InvalidOperationException("缺少内嵌图像 " + file);
             return stream;
@@ -42,7 +42,12 @@ namespace LiteLaunchPrivacyCurtain {
                         Console.WriteLine(Json.Write(Client.Status()));
                         return 0;
                     case "--guard":
-                        RunGuard(args);
+#if CURTAIN_TEST
+                        RunGuard(args.Length == 3 && args[1] == "--test-seconds"
+                            ? Math.Max(1, Math.Min(5, int.Parse(args[2]))) : 5);
+#else
+                        RunGuard(0);
+#endif
                         return 0;
                     case "--settings":
                         Store.ImportLegacy();
@@ -51,7 +56,7 @@ namespace LiteLaunchPrivacyCurtain {
                     case "--lock":
                         Store.ImportLegacy();
                         if (!Store.HasPassword && !ShowSettings()) return 0;
-                        StartCurtain(0);
+                        RunGuard(0);
                         return 0;
 #if CURTAIN_TEST
                     case "--test-create-password":
@@ -66,7 +71,7 @@ namespace LiteLaunchPrivacyCurtain {
                         return 0;
                     case "--test-lock":
                         Store.ImportLegacy();
-                        StartCurtain(5);
+                        RunGuard(5);
                         return 0;
                     case "--test-unlock":
                         Console.WriteLine(Json.Write(Client.Request(new { command = "unlock", password = Console.ReadLine() })));
@@ -83,25 +88,35 @@ namespace LiteLaunchPrivacyCurtain {
             }
         }
 
-        static void StartCurtain(int testSeconds) {
-            var state = Client.Lock(testSeconds);
-            if (!IsLocked(state)) throw new InvalidOperationException(Json.Str(state, "lastError", "幕布未开启。"));
-        }
-
         static bool IsLocked(Dictionary<string, object> state) {
             return state != null && state.ContainsKey("locked") && (bool)state["locked"];
         }
 
-        static void RunGuard(string[] args) {
-            int seconds = 0;
+        static bool Acquire(Mutex mutex, int timeout) {
+            try { return mutex.WaitOne(timeout); }
+            catch (AbandonedMutexException) { return true; }
+        }
+
+        static void RunGuard(int seconds) {
 #if CURTAIN_TEST
-            if (args.Length == 3 && args[1] == "--test-seconds")
-                seconds = Math.Max(1, Math.Min(5, int.Parse(args[2])));
+            if (seconds == 0) seconds = 5;
 #endif
-            bool created;
-            using (var mutex = new Mutex(true, "Local\\" + Store.Pipe + "-guard", out created)) {
-                if (!created) return;
-                using(var guard=new Guard(seconds)) Application.Run(guard);
+            // The host launches this process asynchronously. Start the message loop
+            // here instead of probing an empty pipe and launching another CLR.
+            using (var mutex = new Mutex(false, Client.GuardName)) {
+                if (!Acquire(mutex, 0)) {
+                    // A second click may race either initialization or shutdown.
+                    // Only report success if the existing curtain confirms it.
+                    try {
+                        if (IsLocked(Client.Request(new { command="status" }, 2000))) return;
+                    } catch (TimeoutException) { }
+                      catch (IOException) { }
+                    if (!Acquire(mutex, 1000))
+                        throw new InvalidOperationException("已有幕布进程，但无法确认其状态。");
+                }
+                try {
+                    using (var guard = new Guard(seconds)) Application.Run(guard);
+                } finally { mutex.ReleaseMutex(); }
             }
         }
 

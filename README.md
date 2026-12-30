@@ -10,8 +10,8 @@ DoctorC提供Android文件管理、局域网互传、本地阅读和媒体播放
 
 - [LaunchDoctorC（doctor-launch）](doctor-launch/) · Windows登录启动项管理与延迟队列。[下载0.1.10beta+11 Windows x64](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/launchdoctorc-v0.1.10beta%2B11)
 
-- [MiddyDoctorC（doctor-middy）](doctor-middy/) · Windows鼠标中键启动面板，原名LiteLaunch。[下载1.2.0+36 Windows x64](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/middydoctorc-v1.2.0%2B36)
-  - [批量重命名](doctor-middy/plugins/batch-renamer/) · [鼠标指针样式](doctor-middy/plugins/cursor-switcher/) · [你看你马](doctor-middy/plugins/privacy-curtain/1.0.12%2B12/)
+- [MiddyDoctorC（doctor-middy）](doctor-middy/) · Windows鼠标中键启动面板，原名LiteLaunch。[测试版1.2.2+38](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/middydoctorc-v1.2.2%2B38) · [稳定版1.2.0+36 Windows x64](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/middydoctorc-v1.2.0%2B36)
+  - [批量重命名](doctor-middy/plugins/batch-renamer/) · [鼠标指针样式](doctor-middy/plugins/cursor-switcher/) · [你看你马](doctor-middy/plugins/privacy-curtain/1.0.13%2B13/)
 
 各组件在同一个仓库独立发版。下载时按 `filedoctorc-`、`mookdoctorc-`、`launchdoctorc-` 或 `middydoctorc-` 标签选对应产品。各项目目录提供使用和构建方法，安装包的 SHA-256 附于发行说明。
 

@@ -19,7 +19,7 @@ static void showGitHubUpdate(HWND owner){
      BOOL ok=WriteFile(file,LockResource(LoadResource(NULL,ui)),length,&written,NULL);CloseHandle(file);if(!ok||written!=length)goto failed;}
     if(!GetSystemDirectoryW(powershell,MAX_PATH)||!GetModuleFileNameW(NULL,exe,MAX_PATH))goto failed;
     lstrcatW(powershell,L"\\WindowsPowerShell\\v1.0\\powershell.exe");
-    swprintf(command,sizeof(command)/sizeof(command[0]),L"\"%ls\" -NoProfile -STA -ExecutionPolicy Bypass -File \"%ls\" -ExecutablePath \"%ls\" -CurrentVersion 1.2.1 -OwnerPID %lu",powershell,script,exe,GetCurrentProcessId());
+    swprintf(command,sizeof(command)/sizeof(command[0]),L"\"%ls\" -NoProfile -STA -ExecutionPolicy Bypass -File \"%ls\" -ExecutablePath \"%ls\" -CurrentVersion 1.2.2 -OwnerPID %lu",powershell,script,exe,GetCurrentProcessId());
     /* Hide the console with CREATE_NO_WINDOW. SW_HIDE also hides the first
        WinForms dialog, so the repository/update prompt must start normally. */
     {STARTUPINFOW startup={0};PROCESS_INFORMATION process={0};startup.cb=sizeof(startup);startup.dwFlags=STARTF_USESHOWWINDOW;startup.wShowWindow=SW_SHOWNORMAL;

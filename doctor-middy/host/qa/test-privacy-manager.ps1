@@ -1,14 +1,23 @@
-param([Parameter(Mandatory)][string]$PluginExe,[string]$PreviousExe)
+param([Parameter(Mandatory)][string]$PluginExe,[string]$PreviousExe,[string]$PreviousCatalog)
 $ErrorActionPreference='Stop'
 $source=Split-Path $PSScriptRoot -Parent
-. (Join-Path $source 'plugins\manager.ps1') -LibraryOnly -HostVersion '1.2.1'
+. (Join-Path $source 'plugins\manager.ps1') -LibraryOnly -HostVersion '1.2.2'
 $PluginRoot=Join-Path ([IO.Path]::GetTempPath()) ('LiteLaunchPrivacyManagerQA-'+[Guid]::NewGuid().ToString('N'))
 $HostExecutable=Join-Path $PluginRoot 'custom install\MiddyDoctorC.exe'
 $destination=Join-Path $PluginRoot 'custom install\Plugins'
 $builtin=Read-PluginCatalog (Get-Content -LiteralPath (Join-Path $source 'plugins\catalog.json') -Raw -Encoding UTF8 | ConvertFrom-Json)
 $catalog=Read-PluginCatalog (Get-Content -LiteralPath (Join-Path $source '..\distribution\MiddyDoctorC-plugins.json') -Raw -Encoding UTF8 | ConvertFrom-Json)
 $offline=$builtin.plugins | Where-Object id -ceq 'privacy-curtain'
-if($PreviousExe){Install-PluginBinary $PreviousExe $offline}
+if($PreviousExe){
+    # Seed with the previous host's catalog before switching the test to this build.
+    $currentBuiltin=$builtin
+    try {
+        if($PreviousCatalog){$builtin=Read-PluginCatalog (Get-Content -LiteralPath $PreviousCatalog -Raw -Encoding UTF8 | ConvertFrom-Json)}
+        $previous=$builtin.plugins | Where-Object id -ceq 'privacy-curtain'
+        if(!$previous){throw 'Previous privacy curtain catalog entry missing.'}
+        Install-PluginBinary $PreviousExe $previous
+    } finally { $builtin=$currentBuiltin }
+}
 $curtain=$catalog.plugins | Where-Object id -ceq 'privacy-curtain'
 Install-PluginBinary $PluginExe $curtain
 $installed=Get-InstalledPlugin $curtain

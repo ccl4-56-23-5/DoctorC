@@ -1,4 +1,6 @@
 #pragma once
+#include "curtain-launch.h"
+#define MIDDY_PLUGIN_HOST_VERSION L"1.2.2"
 static BOOL pluginPaths(WCHAR *root,WCHAR *ini){
     if(FAILED(SHGetFolderPathW(NULL,CSIDL_LOCAL_APPDATA,NULL,SHGFP_TYPE_CURRENT,root))||wcslen(root)>MAX_PATH-70)return FALSE;
     lstrcatW(root,L"\\MiddyDoctorC");CreateDirectoryW(root,NULL);swprintf(ini,MAX_PATH,L"%ls\\plugins.ini",root);return TRUE;
@@ -32,6 +34,9 @@ static void invokePluginMode(HWND owner,LPCWSTR id,int slot,HWND source,LPCWSTR 
     static LONG sessionSerial=0;
     WCHAR root[MAX_PATH],ini[MAX_PATH],folder[MAX_PATH],script[MAX_PATH],catalog[MAX_PATH],actionPath[MAX_PATH],exe[MAX_PATH],host[MAX_PATH],command[6*MAX_PATH+300];
     if(!pluginPaths(root,ini))goto failed;
+    if(!updateOnly && id && !wcscmp(id,L"privacy-curtain") &&
+       (!action || !*action || !wcscmp(action,L"privacy-settings")) &&
+       curtainLaunchInstalled(root,MIDDY_PLUGIN_HOST_VERSION,action && *action))return;
     lstrcatW(root,L"\\PluginSessions");CreateDirectoryW(root,NULL);
     swprintf(folder,MAX_PATH,L"%ls\\%lu-%llu-%ld",root,GetCurrentProcessId(),(unsigned long long)GetTickCount64(),InterlockedIncrement(&sessionSerial));if(!CreateDirectoryW(folder,NULL))goto failed;
     swprintf(script,MAX_PATH,L"%ls\\manager.ps1",folder);swprintf(catalog,MAX_PATH,L"%ls\\catalog.json",folder);swprintf(actionPath,MAX_PATH,L"%ls\\action.txt",folder);
@@ -42,7 +47,7 @@ static void invokePluginMode(HWND owner,LPCWSTR id,int slot,HWND source,LPCWSTR 
      if(file==INVALID_HANDLE_VALUE)goto failed;BOOL ok=WriteFile(file,&bom,2,&bytes,NULL);DWORD size=(DWORD)(wcslen(action?action:L"")*sizeof(WCHAR));
      if(ok)ok=WriteFile(file,action?action:L"",size,&bytes,NULL)&&bytes==size;CloseHandle(file);if(!ok)goto failed;}
     if(!GetSystemDirectoryW(exe,MAX_PATH)||!GetModuleFileNameW(NULL,host,MAX_PATH))goto failed;lstrcatW(exe,L"\\WindowsPowerShell\\v1.0\\powershell.exe");
-    swprintf(command,sizeof(command)/sizeof(command[0]),L"\"%ls\" -NoProfile -STA -ExecutionPolicy Bypass -File \"%ls\" -CatalogPath \"%ls\" -HostVersion 1.2.1 -HostExecutable \"%ls\" -RequestedPlugin \"%ls\" -Slot %d -SourceWindow %llu -ActionFile \"%ls\" %ls",exe,script,catalog,host,id?id:L"",slot,(unsigned long long)(UINT_PTR)source,actionPath,updateOnly?L"-UpdateOnly":L"");
+    swprintf(command,sizeof(command)/sizeof(command[0]),L"\"%ls\" -NoProfile -STA -ExecutionPolicy Bypass -File \"%ls\" -CatalogPath \"%ls\" -HostVersion %ls -HostExecutable \"%ls\" -RequestedPlugin \"%ls\" -Slot %d -SourceWindow %llu -ActionFile \"%ls\" %ls",exe,script,catalog,MIDDY_PLUGIN_HOST_VERSION,host,id?id:L"",slot,(unsigned long long)(UINT_PTR)source,actionPath,updateOnly?L"-UpdateOnly":L"");
     /* CREATE_NO_WINDOW suppresses the PowerShell console. SW_HIDE also hides
        its first WinForms dialog, leaving an invisible manager holding the UI
        mutex. Interactive plugin windows must receive SW_SHOWNORMAL. */

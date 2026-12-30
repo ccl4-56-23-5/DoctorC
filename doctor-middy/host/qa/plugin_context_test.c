@@ -17,7 +17,21 @@ static BOOL captureStart(LPCWSTR a,LPWSTR c,LPSECURITY_ATTRIBUTES p,LPSECURITY_A
 #define CHECK(x,n) do{if(!(x)){printf("FAIL %s line=%d\n",n,__LINE__);return 1;}checks++;printf("PASS %s\n",n);}while(0)
 int wmain(int argc,WCHAR**argv){
  setvbuf(stdout,NULL,_IONBF,0);
- CHECK(argc==2,"private root provided");lstrcpynW(root,argv[1],MAX_PATH);CHECK(CreateDirectoryW(root,NULL),"fresh owned root");
+ CHECK(argc==2||argc==3,"private root provided");lstrcpynW(root,argv[1],MAX_PATH);CHECK(CreateDirectoryW(root,NULL)||(argc==3&&GetLastError()==ERROR_ALREADY_EXISTS),"owned fixture root");
+ if(argc==3){
+    invokePlugin(NULL,L"privacy-curtain",2,NULL,L"");
+    if(!wcscmp(argv[2],L"direct")){
+        CHECK(dispatched==1 && wcsstr(command,L"plugin.exe\" --lock") && !wcsstr(command,L"powershell"),"verified curtain starts directly");
+        CHECK(wcsstr(lastDirectory,L"\\Plugins\\privacy-curtain\\") && (flags&CREATE_NO_WINDOW) && show==SW_SHOWNORMAL,"plugin working directory and GUI mode");
+        pluginOpenSettings(NULL,L"privacy-curtain",2,NULL);
+        CHECK(dispatched==2 && wcsstr(command,L"plugin.exe\" --settings"),"settings open without activating curtain");
+        pluginCheckUpdate(NULL,L"privacy-curtain",2,NULL);
+        CHECK(dispatched==3 && wcsstr(command,L"-UpdateOnly"),"update still uses manager");
+    } else {
+        CHECK(dispatched==1 && wcsstr(command,L"manager.ps1") && !wcsstr(command,L"--lock"),"unverified curtain goes to manager");
+    }
+    return 0;
+ }
  HMENU menu=pluginContextMenu(L"cursor-switcher");WCHAR label[100]={};GetMenuStringW(menu,PLUGIN_CONTEXT_UPDATE,label,100,MF_BYCOMMAND);
  CHECK(GetMenuItemCount(menu)==2&&wcsstr(label,L"更新插件")&&GetMenuItemID(menu,0)==PLUGIN_CONTEXT_UPDATE,"every occupied plugin offers direct GitHub update");DestroyMenu(menu);
  menu=pluginContextMenu(L"batch-renamer");CHECK(GetMenuItemCount(menu)==7&&GetMenuItemID(menu,0)==PLUGIN_CONTEXT_UPDATE&&GetMenuState(menu,PLUGIN_CONTEXT_UPDATE,MF_BYCOMMAND)!=(UINT)-1,"rename tools remain alongside update entry");DestroyMenu(menu);
@@ -27,7 +41,7 @@ int wmain(int argc,WCHAR**argv){
  DestroyMenu(menu);
  pluginCheckUpdate(NULL,L"cursor-switcher",1,NULL);
  CHECK(dispatched==1&&wcsstr(command,L"-UpdateOnly")&&wcsstr(command,L"-RequestedPlugin \"cursor-switcher\""),"right-click dispatch targets exact plugin in update-only mode");
- CHECK(wcsstr(command,L"-HostVersion 1.2.1")&&wcsstr(command,L"-Slot 1"),"host version and slot survive dispatch");
+ CHECK(wcsstr(command,L"-HostVersion 1.2.2")&&wcsstr(command,L"-Slot 1"),"host version and slot survive dispatch");
  CHECK((flags&CREATE_NO_WINDOW)&&show==SW_SHOWNORMAL,"no console and visible update result window");
  WCHAR first[4096];lstrcpyW(first,command);invokePlugin(NULL,L"batch-renamer",0,NULL,L"");
  CHECK(dispatched==2&&!wcsstr(command,L"-UpdateOnly")&&wcscmp(command,first),"normal launch remains separate from update mode");

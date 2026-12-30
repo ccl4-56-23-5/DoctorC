@@ -1,6 +1,6 @@
 ﻿# Build paths shared by the host, installer and QA. No machine-specific paths are published.
-$liteLaunchVersion = '1.2.1'
-$liteLaunchDisplayVersion = '1.2.1+37'
+$liteLaunchVersion = '1.2.2'
+$liteLaunchDisplayVersion = '1.2.2+38'
 $liteLaunchRepository = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $liteLaunchWorkspace = $liteLaunchRepository
 $workspaceCandidate = [IO.Path]::GetFullPath((Join-Path $liteLaunchRepository '..\..\..'))
@@ -16,8 +16,7 @@ $liteLaunchCompiler = $env:LITELAUNCH_COMPILER
 if (-not $liteLaunchCompiler) {
     $compilerCandidates = @(
         (Join-Path $liteLaunchWorkspace 'tool\Win\zig-x86_64-windows-0.17.1\zig.exe'),
-        (Join-Path $liteLaunchWorkspace 'tool\Win\zig-x86_64-windows-0.15.2\zig.exe'),
-        (Join-Path $liteLaunchRepository 'tools\zig\zig-x86_64-windows-0.15.2\zig.exe')
+        (Join-Path $liteLaunchRepository 'tools\zig\zig-x86_64-windows-0.17.1\zig.exe')
     )
     $liteLaunchCompiler = $compilerCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
     if (-not $liteLaunchCompiler) { $liteLaunchCompiler = 'zig' }
@@ -34,3 +33,10 @@ if (-not $liteLaunchInnoCompiler) {
 }
 $env:ZIG_GLOBAL_CACHE_DIR = Join-Path $liteLaunchBuildRoot 'zig-global-cache'
 $env:ZIG_LOCAL_CACHE_DIR = Join-Path $liteLaunchBuildRoot 'zig-local-cache'
+
+function Build-MiddyPluginJson([string]$Compiler,[string]$Directory) {
+    $obj=Join-Path $Directory 'cJSON.o'
+    & $Compiler cc -target x86_64-windows-gnu -std=c11 -Os -DCJSON_HIDE_SYMBOLS -c (Join-Path $liteLaunchRepository 'host\vendor\cjson\cJSON.c') -o $obj
+    if($LASTEXITCODE){throw 'Plugin JSON compilation failed'}
+    return $obj
+}

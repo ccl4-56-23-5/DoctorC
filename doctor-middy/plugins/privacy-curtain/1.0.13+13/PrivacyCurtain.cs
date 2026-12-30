@@ -12,6 +12,7 @@ using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
@@ -73,18 +74,58 @@ sealed class CurtainPointer : IDisposable {
     }
     public void Dispose(){Restore();}
 }
+// Each display configuration owns one batch. The worker does not touch any
+// windows. Once published, the bitmaps are only read on the UI thread.
+sealed class WallpaperSet : IDisposable {
+    public static readonly Color Paper = Color.FromArgb(255,250,239);
+    readonly Dictionary<Size,Bitmap> frames=new Dictionary<Size,Bitmap>();
+    public int Count { get { return frames.Count; } }
+    public Bitmap Find(Size size) {
+        Bitmap frame;
+        return frames.TryGetValue(size,out frame) ? frame : null;
+    }
+    public static WallpaperSet Build(Size[] sizes) {
+        var result=new WallpaperSet();
+        try {
+            using(var stream=EmbeddedArt.Open("wallpaper.jpg"))
+            using(var image=Image.FromStream(stream)) {
+                foreach(var size in sizes) {
+                    if(result.frames.ContainsKey(size))continue;
+                    var frame=new Bitmap(size.Width,size.Height,System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                    result.frames.Add(size,frame);
+                    using(var g=Graphics.FromImage(frame)) {
+                        g.Clear(Paper);
+                        g.SmoothingMode=SmoothingMode.AntiAlias;
+                        g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+                        float fit=Math.Min((float)size.Width/image.Width,(float)size.Height/image.Height);
+                        g.DrawImage(image,new RectangleF((size.Width-image.Width*fit)/2f,
+                            (size.Height-image.Height*fit)/2f,image.Width*fit,image.Height*fit));
+                    }
+                }
+            }
+            return result;
+        } catch { result.Dispose();throw; }
+    }
+    public void Dispose() {
+        foreach(var image in frames.Values)image.Dispose();
+        frames.Clear();
+    }
+}
 class Curtain : Form {
-    static readonly Image Wallpaper = EmbeddedArt.Load("wallpaper.jpg");
-    public static readonly string WallpaperHash = EmbeddedArt.Hash("wallpaper.jpg");
+    static readonly Lazy<string> hash=new Lazy<string>(()=>EmbeddedArt.Hash("wallpaper.jpg"));
+    public static string WallpaperHash { get {return hash.Value;} }
     int digitCount;
     string message="直接输入密码，按 Enter 解锁";
-    public Curtain(Rectangle r) { FormBorderStyle=FormBorderStyle.None; AutoScaleMode=AutoScaleMode.None; StartPosition=FormStartPosition.Manual; Bounds=r; ShowInTaskbar=false; TopMost=true; BackColor=Color.FromArgb(255,250,239); DoubleBuffered=true; }
+    public Curtain(Rectangle r) { FormBorderStyle=FormBorderStyle.None; AutoScaleMode=AutoScaleMode.None; StartPosition=FormStartPosition.Manual; Bounds=r; ShowInTaskbar=false; TopMost=true; BackColor=WallpaperSet.Paper; DoubleBuffered=true; }
     protected override bool ShowWithoutActivation { get { return true; } }
     protected override CreateParams CreateParams { get { var p=base.CreateParams; p.ExStyle|=0x08000000|0x20|0x80000|0x80; return p; } }
     public void VerifyAffinity() { uint a; if(!Native.SetWindowDisplayAffinity(Handle,0x11)||!Native.GetWindowDisplayAffinity(Handle,out a)||a!=0x11)throw new InvalidOperationException("截图排除不可用；未启用幕布。Win32="+Marshal.GetLastWin32Error()); Native.SetLayeredWindowAttributes(Handle,0,255,2); }
     public int Shade;
     Bitmap backdrop;
-    int backdropDpi;
+    public void SetBackdrop(Bitmap image) {
+        backdrop=image;
+        Invalidate();
+    }
     float PanelScale { get { return Math.Max(.6f,Math.Min(DeviceDpi/96f,Math.Min(ClientSize.Width/600f,ClientSize.Height/400f))); } }
     Rectangle FeedbackBounds {
         get {
@@ -102,22 +143,17 @@ class Curtain : Form {
         Invalidate(FeedbackBounds);
         Update();
     }
-    protected override void Dispose(bool disposing) {
-        if(disposing && backdrop!=null){backdrop.Dispose();backdrop=null;}
-        base.Dispose(disposing);
-    }
     protected override void OnPaint(PaintEventArgs e) {
         base.OnPaint(e);
         if(Shade==255){e.Graphics.Clear(Color.Black);return;}
-        if(backdrop==null || backdrop.Size!=ClientSize || backdropDpi!=DeviceDpi){
-            if(backdrop!=null)backdrop.Dispose();
-            backdrop=new Bitmap(ClientSize.Width,ClientSize.Height,System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-            backdropDpi=DeviceDpi;
-            using(var g=Graphics.FromImage(backdrop))PaintBackdrop(g);
-        }
         Rectangle clip=Rectangle.Intersect(ClientRectangle,e.ClipRectangle);
         if(clip.IsEmpty)return;
-        e.Graphics.DrawImage(backdrop,clip,clip,GraphicsUnit.Pixel);
+        if(backdrop!=null && backdrop.Size==ClientSize)e.Graphics.DrawImage(backdrop,clip,clip,GraphicsUnit.Pixel);
+        else using(var paper=new SolidBrush(BackColor))e.Graphics.FillRectangle(paper,clip);
+        // The panel remains per-window: equal pixel sizes may have different DPI.
+        var panel=e.Graphics.Save();
+        try { PaintPanel(e.Graphics); }
+        finally { e.Graphics.Restore(panel); }
         if(clip.IntersectsWith(FeedbackBounds)){
             var state=e.Graphics.Save();
             try { PaintFeedback(e.Graphics); }
@@ -130,11 +166,8 @@ class Curtain : Form {
         g.TranslateTransform(ClientSize.Width/2f,ClientSize.Height-130*sc);
         g.ScaleTransform(sc,sc);
     }
-    void PaintBackdrop(Graphics g) {
+    void PaintPanel(Graphics g) {
         g.SmoothingMode=SmoothingMode.AntiAlias;
-        g.Clear(BackColor); float fit=Math.Min((float)Width/Wallpaper.Width,(float)Height/Wallpaper.Height);
-        g.InterpolationMode=InterpolationMode.HighQualityBicubic;
-        g.DrawImage(Wallpaper,new RectangleF((Width-Wallpaper.Width*fit)/2f,(Height-Wallpaper.Height*fit)/2f,Wallpaper.Width*fit,Wallpaper.Height*fit));
         PositionPanel(g);
         using(var b=new SolidBrush(Color.FromArgb(224,255,252,244)))g.FillRectangle(b,-233,-8,466,116);
         Draw(g,"Enter 解锁  ·  Backspace 删除  ·  Esc 清空",new Font("Microsoft YaHei UI",12,GraphicsUnit.Pixel),Color.FromArgb(128,99,74),69);
@@ -161,7 +194,12 @@ class Guard : ApplicationContext {
     readonly Stopwatch clock=new Stopwatch();
     long nextTop;
     readonly ToolbarGuard toolbars=new ToolbarGuard();
-    protected override void Dispose(bool disposing){if(disposing)toolbars.Dispose();base.Dispose(disposing);}
+    Task<WallpaperSet> loading;
+    WallpaperSet wallpaper;
+    protected override void Dispose(bool disposing){
+        if(disposing){stopping=true;Cleanup();dispatch.Dispose();}
+        base.Dispose(disposing);
+    }
     readonly CurtainPointer pointer=new CurtainPointer();
     int shade;
     void SetShade(int value) {
@@ -174,6 +212,7 @@ class Guard : ApplicationContext {
         if(DateTime.UtcNow>=until){Store.Log("test timer expired");Stop();return;}
         long now=clock.ElapsedMilliseconds;
         SetShade(fade.Shade(now));
+        if(loading!=null && loading.IsCompleted)ApplyWallpaper();
         if(now<nextTop)return;
         if(shade!=255 && pointer.Hidden)pointer.Restore();
         nextTop=now+100;
@@ -183,7 +222,6 @@ class Guard : ApplicationContext {
     public Guard(int testSeconds) {
         dispatch.CreateControl(); kb=Keyboard; ms=Mouse;
         if(testSeconds>0)until=DateTime.UtcNow.AddSeconds(testSeconds);
-        new Thread(PipeLoop){IsBackground=true,Name="PrivacyCurtain IPC"}.Start();
         try {
             if(Native.Build<19041)throw new InvalidOperationException("需要 Windows 10 2004 或更新版本。");
             session=new SessionWatch(SessionUnsafe);
@@ -193,16 +231,76 @@ class Guard : ApplicationContext {
             if(kh==IntPtr.Zero||mh==IntPtr.Zero)throw new InvalidOperationException("无法注册实体输入拦截；Win32="+Marshal.GetLastWin32Error());
             if(!session.CheckNow())throw new InvalidOperationException("Windows 会话状态已变化；幕布未启用。");
             locked=true;
+            Present();
             toolbars.Check();
+            new Thread(PipeLoop){IsBackground=true,Name="PrivacyCurtain IPC"}.Start();
             Store.Log("guard started pid="+Process.GetCurrentProcess().Id+" testSeconds="+testSeconds);
             Microsoft.Win32.SystemEvents.DisplaySettingsChanged+=DisplayChanged;
             clock.Start();
             timer=new System.Windows.Forms.Timer {Interval=50}; timer.Tick+=Tick; timer.Start();
-        } catch(Exception ex) { lastError=ex.Message; Cleanup(); System.Windows.Forms.Timer quit=new System.Windows.Forms.Timer{Interval=2500};quit.Tick+=(s,e)=>{quit.Stop();ExitThread();};quit.Start(); }
+        } catch { Dispose();throw; }
     }
-    void SessionUnsafe(string reason){Store.Log("session safety: "+reason);try{if(dispatch.InvokeRequired)dispatch.BeginInvoke((Action)Stop);else Stop();}catch(InvalidOperationException){}}
-    void DisplayChanged(object sender,EventArgs e) { if(!stopping)dispatch.BeginInvoke((Action)(()=>{try{Rebuild();}catch(Exception ex){lastError=ex.Message;Store.Log("display rebuild failed: "+ex.Message);Stop();}})); }
-    void Rebuild() { foreach(var f in forms)f.Close();forms.Clear(); try{foreach(var s in Screen.AllScreens){var f=new Curtain(s.Bounds){Shade=shade};forms.Add(f);var h=f.Handle;f.VerifyAffinity();f.Show();Native.ShowWindow(h,8);}}catch{foreach(var f in forms)f.Close();forms.Clear();throw;} Render(); }
+    void SessionUnsafe(string reason){
+        Store.Log("session safety: "+reason);
+        if(stopping)return;
+        try {
+            if(locked && !dispatch.InvokeRequired)Stop();
+            else dispatch.BeginInvoke((Action)Stop);
+        } catch(InvalidOperationException){}
+    }
+    void DisplayChanged(object sender,EventArgs e) {
+        if(stopping)return;
+        try{dispatch.BeginInvoke((Action)(()=>{
+            if(stopping)return;
+            try{Rebuild();}catch(Exception ex){lastError=ex.Message;Store.Log("display rebuild failed: "+ex.Message);Stop();}
+        }));}catch(InvalidOperationException){}
+    }
+    void Rebuild() {
+        CloseCurtains();
+        foreach(var screen in Screen.AllScreens) {
+            var f=new Curtain(screen.Bounds){Shade=shade};
+            forms.Add(f);
+            f.VerifyAffinity();
+        }
+        if(forms.Count==0)throw new InvalidOperationException("未找到可用的显示器。");
+        if(locked)Present();
+    }
+    void Present() {
+        // Every window has capture exclusion and the guard is ready for keys
+        // before any curtain is visible. A pending redraw cannot reset input.
+        foreach(var f in forms) {
+            f.SetFeedback(digits.Length,message);
+            f.Show();
+            Native.ShowWindow(f.Handle,8);
+            f.Update();
+        }
+        Size[] sizes=forms.Select(f=>f.ClientSize).ToArray();
+        loading=Task.Run(()=>WallpaperSet.Build(sizes));
+    }
+    void ApplyWallpaper() {
+        var job=loading;
+        loading=null;
+        if(job.IsFaulted) {
+            Store.Log("wallpaper unavailable: "+job.Exception.GetBaseException().GetType().Name);
+            return; // The opaque fallback remains interactive.
+        }
+        wallpaper=job.Result;
+        foreach(var f in forms)f.SetBackdrop(wallpaper.Find(f.ClientSize));
+    }
+    void CloseCurtains() {
+        foreach(var f in forms)f.Dispose();
+        forms.Clear();
+        if(wallpaper!=null){wallpaper.Dispose();wallpaper=null;}
+        if(loading!=null) {
+            // Never block exit or a monitor change on JPEG decoding. A stale
+            // job can only dispose its own frames, never touch a new window.
+            loading.ContinueWith(job=>{
+                if(job.IsFaulted)Store.Log("discarded wallpaper: "+job.Exception.GetBaseException().GetType().Name);
+                else job.Result.Dispose();
+            },TaskScheduler.Default);
+            loading=null;
+        }
+    }
     void Render() { foreach(var f in forms)f.SetFeedback(digits.Length,message); }
     IntPtr Keyboard(int code,IntPtr w,IntPtr l) {
         if(code<0||!locked||session==null||!session.IsSafe)return Native.CallNextHookEx(kh,code,w,l);
@@ -235,12 +333,30 @@ class Guard : ApplicationContext {
         if(DateTime.UtcNow<retry){message="尝试过多，请稍后再试";digits="";Render();if(done!=null)done(new{ok=false,error=message});return;}
         checking=true; message="正在验证…";Render();
         ThreadPool.QueueUserWorkItem(_=> { bool ok=false;string error="";try{ok=Store.Check(p);}catch(Exception ex){error=ex.Message;}
-            dispatch.BeginInvoke((Action)(()=>{ checking=false;digits="";if(ok){Store.Log(done==null?"physical keyboard password accepted":"IPC password accepted");if(done!=null)done(new{ok=true,locked=false});Stop();}else{fails++;if(fails>=5){retry=DateTime.UtcNow.AddSeconds(Math.Min(30,5*(fails-4)));}message=error.Length>0?"密码记录异常，请通过系统安全选项恢复":"密码不正确，请重新输入";Render();if(done!=null)done(new{ok=false,error=message});} })); });
+            if(stopping)return;
+            try {
+                dispatch.BeginInvoke((Action)(()=>{
+                    if(stopping)return;
+                    checking=false;digits="";
+                    if(ok){
+                        Store.Log(done==null?"physical keyboard password accepted":"IPC password accepted");
+                        if(done!=null)done(new{ok=true,locked=false});
+                        Stop();
+                    } else {
+                        fails++;
+                        if(fails>=5)retry=DateTime.UtcNow.AddSeconds(Math.Min(30,5*(fails-4)));
+                        message=error.Length>0?"密码记录异常，请通过系统安全选项恢复":"密码不正确，请重新输入";
+                        Render();
+                        if(done!=null)done(new{ok=false,error=message});
+                    }
+                }));
+            } catch(InvalidOperationException){if(!stopping)throw;}
+        });
     }
     object Status() {
         var windows=forms.Select(f=>{var b=Native.Bounds(f.Handle);uint affinity;bool a=Native.GetWindowDisplayAffinity(f.Handle,out affinity);long style=Native.GetWindowLongPtr(f.Handle,-20).ToInt64();return new{handle=f.Handle.ToInt64(),x=b.X,y=b.Y,width=b.Width,height=b.Height,visible=Native.IsWindowVisible(f.Handle),topmost=(style&8)!=0,clickThrough=(style&0x20)!=0,noActivate=(style&0x8000000)!=0,captureExcluded=a&&affinity==0x11};}).ToArray();
         var screens=Screen.AllScreens;bool covered=locked&&screens.Length==windows.Length&&screens.All(s=>windows.Any(w=>w.visible&&w.topmost&&w.x==s.Bounds.X&&w.y==s.Bounds.Y&&w.width==s.Bounds.Width&&w.height==s.Bounds.Height));
-        return new {version=PluginVersion.Display,hiddenToolbarCount=toolbars.Count,shade=shade,cursorHideAccepted=pointer.Hidden,locked=locked,monitors=forms.Count,allCurtainsVisible=locked&&windows.All(w=>w.visible),coverageVerified=covered,monitorBounds=windows,wallpaperSha256=Curtain.WallpaperHash,captureAffinity=locked&&windows.All(w=>w.captureExcluded)?"WDA_EXCLUDEFROMCAPTURE":"none",physicalInputBlocked=locked&&session!=null&&session.IsSafe,injectedInputAllowed=true,sessionNotificationsRegistered=session!=null&&session.Registered,systemSessionSafe=session!=null&&session.IsSafe,sessionMonitorHandle=session==null?0:session.Handle.ToInt64(),physicalKeyboardEvents=Interlocked.Read(ref physicalKeys),physicalMouseEvents=Interlocked.Read(ref physicalMouse),injectedKeyboardEvents=Interlocked.Read(ref injectedKeys),injectedMouseEvents=Interlocked.Read(ref injectedMouse),testAutoRelease=until!=DateTime.MaxValue,lastError=lastError};
+        return new {version=PluginVersion.Display,hiddenToolbarCount=toolbars.Count,shade=shade,cursorHideAccepted=pointer.Hidden,locked=locked,monitors=forms.Count,allCurtainsVisible=locked&&windows.All(w=>w.visible),coverageVerified=covered,monitorBounds=windows,wallpaperSha256=Curtain.WallpaperHash,wallpaperReady=wallpaper!=null&&forms.All(f=>wallpaper.Find(f.ClientSize)!=null),wallpaperFrameCount=wallpaper==null?0:wallpaper.Count,captureAffinity=locked&&windows.All(w=>w.captureExcluded)?"WDA_EXCLUDEFROMCAPTURE":"none",physicalInputBlocked=locked&&session!=null&&session.IsSafe,injectedInputAllowed=true,sessionNotificationsRegistered=session!=null&&session.Registered,systemSessionSafe=session!=null&&session.IsSafe,sessionMonitorHandle=session==null?0:session.Handle.ToInt64(),physicalKeyboardEvents=Interlocked.Read(ref physicalKeys),physicalMouseEvents=Interlocked.Read(ref physicalMouse),injectedKeyboardEvents=Interlocked.Read(ref injectedKeys),injectedMouseEvents=Interlocked.Read(ref injectedMouse),testAutoRelease=until!=DateTime.MaxValue,lastError=lastError};
     }
     void PipeLoop() {
         var acl=new PipeSecurity();acl.SetAccessRuleProtection(true,false);acl.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User,PipeAccessRights.FullControl,AccessControlType.Allow));
@@ -258,25 +374,35 @@ class Guard : ApplicationContext {
             }
         }}catch(Exception){if(!stopping)Thread.Sleep(100);}
     }
-    void Cleanup() { locked=false;toolbars.Dispose();pointer.Dispose();if(kh!=IntPtr.Zero){Native.UnhookWindowsHookEx(kh);kh=IntPtr.Zero;}if(mh!=IntPtr.Zero){Native.UnhookWindowsHookEx(mh);mh=IntPtr.Zero;}if(session!=null){session.Dispose();session=null;}foreach(var f in forms)f.Close();forms.Clear(); }
-    void Stop(){if(stopping)return;Store.Log("guard stopping");stopping=true;if(timer!=null)timer.Stop();Microsoft.Win32.SystemEvents.DisplaySettingsChanged-=DisplayChanged;Cleanup();System.Windows.Forms.Timer t=new System.Windows.Forms.Timer{Interval=300};t.Tick+=(s,e)=>{t.Stop();ExitThread();};t.Start();}
+    void Cleanup() {
+        locked=false;
+        if(timer!=null){timer.Dispose();timer=null;}
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged-=DisplayChanged;
+        toolbars.Dispose();pointer.Dispose();
+        if(kh!=IntPtr.Zero){Native.UnhookWindowsHookEx(kh);kh=IntPtr.Zero;}
+        if(mh!=IntPtr.Zero){Native.UnhookWindowsHookEx(mh);mh=IntPtr.Zero;}
+        if(session!=null){session.Dispose();session=null;}
+        CloseCurtains();
+    }
+    void Stop(){if(stopping)return;Store.Log("guard stopping");stopping=true;Cleanup();System.Windows.Forms.Timer t=new System.Windows.Forms.Timer{Interval=300};t.Tick+=(s,e)=>{t.Dispose();ExitThread();};t.Start();}
     protected override void ExitThreadCore(){stopping=true;Cleanup();base.ExitThreadCore();}
 }
 static class Client {
     public static Dictionary<string,object> Request(object q,int wait=800,string pipeName=null) { using(var pipe=new NamedPipeClientStream(".",pipeName??Store.Pipe,PipeDirection.InOut,PipeOptions.Asynchronous)) { pipe.Connect(wait);using(var r=new StreamReader(pipe,Encoding.UTF8,false,4096,true))using(var w=new StreamWriter(pipe,new UTF8Encoding(false),4096,true){AutoFlush=true}){w.WriteLine(Json.Write(q));var t=r.ReadLineAsync();if(!t.Wait(12000))throw new TimeoutException("幕布未响应");return Json.Read(t.Result);} } }
-    static object Missing(){try{using(var m=Mutex.OpenExisting("Local\\"+Store.Pipe+"-guard"))throw new InvalidOperationException("幕布进程仍在运行，但状态通道不可用；不能确认已解锁。");}catch(WaitHandleCannotBeOpenedException){return new{version=PluginVersion.Display,shade=0,locked=false,running=false};}}
-    public static object Status(){try{return Request(new{command="status"});}catch(TimeoutException){return Missing();}catch(IOException){return Missing();}}
-    public static Dictionary<string,object> Lock(int seconds=0){
-        Store.RequirePassword();
-        if(!SessionSafety.IsInteractiveUnlocked())throw new InvalidOperationException("Windows 已锁定、处于安全桌面或会话状态不可用；幕布未启用。");
-        using(var m=new Mutex(false,"Local\\"+Store.Pipe+"-launch")){if(!m.WaitOne(10000))throw new TimeoutException("启动正在进行");try{
-            try{var state=Request(new{command="status"},150);if(state.ContainsKey("locked")&&(bool)state["locked"])return state;}catch(TimeoutException){}catch(IOException){}
-            string args="--guard"+(seconds>0?" --test-seconds "+seconds:"");
-            using(var p=Process.Start(new ProcessStartInfo(Application.ExecutablePath,args){UseShellExecute=false,CreateNoWindow=true})){
-                for(int i=0;i<40;i++){Thread.Sleep(100);try{var s=Request(new{command="status"},100);if((bool)s["locked"]||Json.Str(s,"lastError").Length>0)return s;}catch(TimeoutException){}catch(IOException){}if(p.HasExited)break;}
-            }
-            throw new InvalidOperationException("幕布启动失败，未改变 Windows 锁定状态。");
-        }finally{m.ReleaseMutex();}}
+    public static string GuardName { get { return "Local\\" + Store.Pipe + "-guard"; } }
+    static bool HasGuard() {
+        Mutex mutex;
+        if(!Mutex.TryOpenExisting(GuardName,out mutex))return false;
+        mutex.Dispose();
+        return true;
+    }
+    public static object Status() {
+        if(HasGuard()) {
+            try {return Request(new{command="status"},2000);}
+            catch(TimeoutException){}catch(IOException){}
+            if(HasGuard())throw new InvalidOperationException("幕布进程仍在运行，但状态通道不可用；不能确认已解锁。");
+        }
+        return new{version=PluginVersion.Display,shade=0,locked=false,running=false};
     }
 }
 }

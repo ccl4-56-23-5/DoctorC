@@ -1,13 +1,14 @@
-﻿param([string]$Compiler,[switch]$PluginRow)
+param([string]$Compiler,[switch]$PluginRow)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\set-build-cache.ps1"
 if (-not $Compiler) { $Compiler = $liteLaunchCompiler }
 $sourceDirectory = Split-Path -Parent $PSScriptRoot
 $workspaceDirectory = $liteLaunchWorkspace
 if (-not $Compiler) { $Compiler = $liteLaunchCompiler }
-$buildDirectory = Join-Path $workspaceDirectory '.cache\MiddyDoctorC\1.2.1+37\ui-preview'
+$buildDirectory = Join-Path $liteLaunchBuildRoot 'ui-preview'
 New-Item -ItemType Directory -Path $buildDirectory -Force | Out-Null
-$libs = @('-luser32','-lgdi32','-lgdiplus','-lshlwapi','-lshell32','-lole32','-lcomdlg32','-luuid','-ladvapi32','-loleaut32','-lcomctl32','-limm32','-lpropsys','-lversion')
+$jsonObject=Build-MiddyPluginJson $compiler $buildDirectory
+$libs = @($jsonObject,'-lbcrypt','-luser32','-lgdi32','-lgdiplus','-lshlwapi','-lshell32','-lole32','-lcomdlg32','-luuid','-ladvapi32','-loleaut32','-lcomctl32','-limm32','-lpropsys','-lversion')
 $fixtureObject = Join-Path $buildDirectory 'ui_preview.o'
 & $Compiler cc -target x86_64-windows-gnu -std=c11 -Os -c -DLITELAUNCH_NO_RUNTIME_LOG -Wall -Wextra (Join-Path $PSScriptRoot 'ui_preview.c') -o $fixtureObject
 if ($LASTEXITCODE -ne 0) { throw 'Panel preview compilation failed' }
@@ -23,7 +24,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Panel preview link failed' }
 $shots = Join-Path $buildDirectory 'shots'
 New-Item -ItemType Directory -Path $shots -Force | Out-Null
 if($PluginRow){
-    $logo=Join-Path $liteLaunchRepository 'sources\LiteLaunchPrivacyCurtain\1.0.9+9\assets\icon.png'
+    $logo=Join-Path $liteLaunchRepository 'plugins\privacy-curtain\1.0.13+13\assets\icon.png'
     & $fixtureExe $shots --plugin-row $logo
 }else{ & $fixtureExe $shots --dialogs }
 if ($LASTEXITCODE -ne 0) { throw 'Panel preview rendering failed' }

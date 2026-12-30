@@ -1,4 +1,4 @@
-﻿param([string]$InnoCompiler,[string]$Compiler,[string]$ApplicationExe,[switch]$ReusePluginPackages)
+param([string]$InnoCompiler,[string]$Compiler,[string]$ApplicationExe,[switch]$ReusePluginPackages)
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot\qa\set-build-cache.ps1"
 if (-not $Compiler) { $Compiler = $liteLaunchCompiler }
@@ -18,6 +18,7 @@ if($ApplicationExe){
 }else{& "$PSScriptRoot\build.ps1" -Compiler $Compiler -OutputDirectory $payload -ReusePluginPackages:$ReusePluginPackages}
 & "$PSScriptRoot\qa\assert-updater-embedded.ps1" -ApplicationExe "$payload\MiddyDoctorC.exe"
 $notices="SCINTILLA 5.6.6`r`n"+[IO.File]::ReadAllText("$PSScriptRoot\vendor\scintilla\License.txt")+"`r`nNANOSVG`r`n"+[IO.File]::ReadAllText("$PSScriptRoot\vendor\LICENSE.txt")
+$notices+="`r`ncJSON 1.7.19`r`n"+[IO.File]::ReadAllText("$PSScriptRoot\vendor\cjson\LICENSE")
 [IO.File]::WriteAllText("$payload\THIRD-PARTY-NOTICES.txt",$notices,(New-Object Text.UTF8Encoding($true)))
 New-Item -ItemType Directory -Force -Path $liteLaunchOutputRoot | Out-Null
 & $InnoCompiler "/DBuildRoot=$liteLaunchBuildRoot" "/DPayloadRoot=$liteLaunchPayloadRoot" "/DOutputRoot=$liteLaunchOutputRoot" "$PSScriptRoot\installer.iss"

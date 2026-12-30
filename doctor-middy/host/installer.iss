@@ -4,9 +4,9 @@
 [Setup]
 AppId={{AA91BC95-36ED-4203-8942-CC6327501020}
 AppName=MiddyDoctorC
-AppVersion=1.2.1+37
-VersionInfoVersion=1.2.1.0
-VersionInfoProductVersion=1.2.1.0
+AppVersion=1.2.2+38
+VersionInfoVersion=1.2.2.0
+VersionInfoProductVersion=1.2.2.0
 VersionInfoProductName=MiddyDoctorC
 VersionInfoDescription=MiddyDoctorC Setup
 AppPublisher=DoctorC
@@ -26,7 +26,7 @@ WizardStyle=modern
 SetupIconFile=app.ico
 UninstallDisplayIcon={app}\MiddyDoctorC.exe
 OutputDir={#OutputRoot}
-OutputBaseFilename=MiddyDoctorC-Setup-1.2.1-x64
+OutputBaseFilename=MiddyDoctorC-Setup-1.2.2-x64
 Compression=lzma2
 SolidCompression=yes
 CloseApplications=yes

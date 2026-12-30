@@ -56,7 +56,7 @@ $valid=@($candidates|ForEach-Object {
  $exe=Join-Path $_.Folder 'MiddyDoctorC.exe'
  if(Test-Path -LiteralPath $exe -PathType Leaf){
   $file=Get-Item -LiteralPath $exe
-  if($file.VersionInfo.ProductName -eq 'LiteLaunch'){
+  if($file.VersionInfo.ProductName -in @('MiddyDoctorC','LiteLaunch')){
    [pscustomobject]@{Source=$_.Source;Directory=[IO.Path]::GetDirectoryName($file.FullName);ApplicationVersion=$file.VersionInfo.FileVersion;RegistryVersion=$_.RegistryVersion;ApplicationSHA256=(Get-FileHash -LiteralPath $exe).Hash}
   }
  }

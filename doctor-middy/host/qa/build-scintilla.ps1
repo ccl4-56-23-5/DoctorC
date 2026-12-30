@@ -12,7 +12,7 @@ $versionDirectory = Split-Path -Parent $PSScriptRoot
 $workspaceDirectory = $liteLaunchWorkspace
 $sourceDirectory = Join-Path $versionDirectory 'vendor\scintilla'
 if (-not $Compiler) { $Compiler = $liteLaunchCompiler }
-if (-not $OutputDirectory) { $OutputDirectory = Join-Path $workspaceDirectory '.cache\MiddyDoctorC\1.2.1+37\scintilla' }
+if (-not $OutputDirectory) { $OutputDirectory = Join-Path $liteLaunchBuildRoot 'scintilla' }
 $Compiler = [IO.Path]::GetFullPath($Compiler)
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 if (-not (Test-Path -LiteralPath $Compiler -PathType Leaf)) { throw "Zig compiler not found: $Compiler" }
@@ -31,7 +31,7 @@ $sourceRecords = @(Get-ChildItem -LiteralPath (Join-Path $sourceDirectory 'src')
     [ordered]@{ path = $_.FullName.Substring($sourceDirectory.Length + 1); sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash }
 })
 $compilerVersion = (& $Compiler version | Out-String).Trim()
-if ($LASTEXITCODE -ne 0 -or $compilerVersion -ne '0.15.2') { throw "Expected Zig 0.15.2, found $compilerVersion" }
+if ($LASTEXITCODE -ne 0 -or $compilerVersion -ne '0.17.1') { throw "Expected Zig 0.17.1, found $compilerVersion" }
 $inputRecord = [ordered]@{ version = '5.6.6'; compilerVersion = $compilerVersion; compilerSha256 = (Get-FileHash -LiteralPath $Compiler -Algorithm SHA256).Hash; flags = $flags; sources = $sourceRecords }
 $inputBytes = [Text.Encoding]::UTF8.GetBytes(($inputRecord | ConvertTo-Json -Depth 8 -Compress))
 $sha = [Security.Cryptography.SHA256]::Create()

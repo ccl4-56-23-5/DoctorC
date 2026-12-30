@@ -1,4 +1,4 @@
-# MiddyDoctorC 1.2.1+37
+# MiddyDoctorC 1.2.2+38
 
 按鼠标中键唤醒启动面板。单击应用打开，右键编辑。设置菜单可调整页面大小、开机静默启动和中键唤醒黑名单。
 
@@ -10,11 +10,11 @@
 
 | 组件 | 版本及下载 | 源码 |
 | --- | --- | --- |
-| Windows x64启动面板 | [1.2.1+37](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/middydoctorc-v1.2.1%2B37) | [主程序](host/) |
+| Windows x64启动面板 | [1.2.2+38](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/middydoctorc-v1.2.2%2B38) | [主程序](host/) |
 | 批量重命名 | [1.0.7](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/middydoctorc-batch-renamer-v1.0.7) | [规则和编辑器](plugins/batch-renamer/1.0.7/) |
 | 鼠标指针样式 | [1.0.2](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/middydoctorc-cursor-switcher-v1.0.2) | [指针切换](plugins/cursor-switcher/) |
-| 你看你马 | [1.0.12+12](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/middydoctorc-privacy-curtain-v1.0.12) | [隐私幕布](plugins/privacy-curtain/1.0.12%2B12/) |
+| 你看你马 | [1.0.13+13](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/middydoctorc-privacy-curtain-v1.0.13) | [隐私幕布](plugins/privacy-curtain/1.0.13%2B13/) |
 
-复现1.2.1+37离线安装时，请使用主程序发布页随附的三个插件，其中隐私幕布为1.0.11。独立预发行版1.0.12加快密码圆点显示，需使用[新版清单和安装方法](plugins/privacy-curtain/1.0.12%2B12/)。正式版更新通道不自动下载预发行版。产品名沿用LiteLaunch用于校验。
+将本次发布的安装包与三个插件包放在同一目录。基座1.2.2校验已安装的「你看你马」后可直接启动，无须先载入插件管理界面。幕布1.0.13先遮住所有屏幕，再载入壁纸。原密码和插件槽保留。正式版更新通道不自动下载预发行版。
 
 [面板使用说明](host/安装使用说明.md) · [在线插件目录](distribution/MiddyDoctorC-plugins.json) · [构建与维护](维护文档.md) · [第三方许可](THIRD-PARTY-NOTICES.md)
