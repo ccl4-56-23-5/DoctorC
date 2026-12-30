@@ -27,7 +27,7 @@ int wmain(int argc,WCHAR**argv){
  DestroyMenu(menu);
  pluginCheckUpdate(NULL,L"cursor-switcher",1,NULL);
  CHECK(dispatched==1&&wcsstr(command,L"-UpdateOnly")&&wcsstr(command,L"-RequestedPlugin \"cursor-switcher\""),"right-click dispatch targets exact plugin in update-only mode");
- CHECK(wcsstr(command,L"-HostVersion 1.2.0")&&wcsstr(command,L"-Slot 1"),"host version and slot survive dispatch");
+ CHECK(wcsstr(command,L"-HostVersion 1.2.1")&&wcsstr(command,L"-Slot 1"),"host version and slot survive dispatch");
  CHECK((flags&CREATE_NO_WINDOW)&&show==SW_SHOWNORMAL,"no console and visible update result window");
  WCHAR first[4096];lstrcpyW(first,command);invokePlugin(NULL,L"batch-renamer",0,NULL,L"");
  CHECK(dispatched==2&&!wcsstr(command,L"-UpdateOnly")&&wcscmp(command,first),"normal launch remains separate from update mode");

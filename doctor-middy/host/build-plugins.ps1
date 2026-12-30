@@ -26,7 +26,7 @@ if($Plugin -in @('all','batch-renamer')){
 }
 if($Plugin -in @('all','privacy-curtain')){
  $entry=$definitions.plugins|Where-Object id -ceq 'privacy-curtain'
- $curtainSource=Join-Path $liteLaunchRepository 'plugins\privacy-curtain\1.0.11+11\build.ps1'
+ $curtainSource=Join-Path $liteLaunchRepository 'plugins\privacy-curtain\1.0.12+12\build.ps1'
  & $curtainSource -OutputDirectory $out | Out-Null
  if(-not (Test-Path -LiteralPath (Join-Path $out $entry.asset) -PathType Leaf)){throw 'Privacy curtain plugin build failed'}
 }

@@ -13,8 +13,8 @@
 | Windows x64启动面板 | [1.2.1+37](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/middydoctorc-v1.2.1%2B37) | [主程序](host/) |
 | 批量重命名 | [1.0.7](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/middydoctorc-batch-renamer-v1.0.7) | [规则和编辑器](plugins/batch-renamer/1.0.7/) |
 | 鼠标指针样式 | [1.0.2](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/middydoctorc-cursor-switcher-v1.0.2) | [指针切换](plugins/cursor-switcher/) |
-| 你看你马 | [1.0.11+11](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/middydoctorc-privacy-curtain-v1.0.11) | [隐私幕布](plugins/privacy-curtain/1.0.11%2B11/) |
+| 你看你马 | [1.0.12+12](https://github.com/ccl4-56-23-5/DoctorC/releases/tag/middydoctorc-privacy-curtain-v1.0.12) | [隐私幕布](plugins/privacy-curtain/1.0.12%2B12/) |
 
-本次预发行请把三个新插件与安装包放在同一目录。升级主程序后首次打开插件时会核验同目录的插件包，也可右键选择本地安装。正式版更新通道不自动下载预发行版。产品名沿用LiteLaunch用于校验。
+复现1.2.1+37离线安装时，请使用主程序发布页随附的三个插件，其中隐私幕布为1.0.11。独立预发行版1.0.12加快密码圆点显示，需使用[新版清单和安装方法](plugins/privacy-curtain/1.0.12%2B12/)。正式版更新通道不自动下载预发行版。产品名沿用LiteLaunch用于校验。
 
 [面板使用说明](host/安装使用说明.md) · [在线插件目录](distribution/MiddyDoctorC-plugins.json) · [构建与维护](维护文档.md) · [第三方许可](THIRD-PARTY-NOTICES.md)

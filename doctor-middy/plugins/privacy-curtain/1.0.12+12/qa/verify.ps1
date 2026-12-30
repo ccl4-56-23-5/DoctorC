@@ -40,6 +40,11 @@ function Invoke-Fixture([string[]]$Command,[string]$DataRoot=$current,[string[]]
 }
 
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+$feedbackExe=Join-Path $ResultsRoot 'FeedbackUnit.exe'
+& $csc /nologo /optimize+ /codepage:65001 /platform:x64 "/out:$feedbackExe" (Join-Path $PSScriptRoot 'FeedbackUnit.cs')
+if($LASTEXITCODE){throw 'Feedback test compile failed'}
+& $feedbackExe $exe
+Confirm ($LASTEXITCODE -eq 0) '双排数字键、退格、清空、32位逐位绘制、局部刷新与整帧像素一致'
 $fadeExe=Join-Path $ResultsRoot 'IdleFadeUnit.exe'
 & $csc /nologo "/out:$fadeExe" (Join-Path $source 'IdleFade.cs') (Join-Path $PSScriptRoot 'IdleFadeUnit.cs')
 if($LASTEXITCODE){throw 'Fade test compile failed'}

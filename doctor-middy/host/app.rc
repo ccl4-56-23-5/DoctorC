@@ -11,8 +11,8 @@
 109 RCDATA "icons\\plugin-add.svg"
 110 RCDATA "plugins\\renamer.ico"
 111 RCDATA "plugins\\cursor.ico"
-112 RCDATA "..\\plugins\\privacy-curtain\\1.0.11+11\\assets\\icon.ico"
-113 RCDATA "..\\plugins\\privacy-curtain\\1.0.11+11\\assets\\icon.png"
+112 RCDATA "..\\plugins\\privacy-curtain\\1.0.12+12\\assets\\icon.ico"
+113 RCDATA "..\\plugins\\privacy-curtain\\1.0.12+12\\assets\\icon.png"
 
 1 VERSIONINFO
 FILEVERSION 1,2,1,0

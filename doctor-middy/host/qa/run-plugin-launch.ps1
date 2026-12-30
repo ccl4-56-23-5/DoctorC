@@ -20,7 +20,7 @@ $catalog=Get-Content -LiteralPath "$source\plugins\catalog.json" -Raw|ConvertFro
 $catalog.plugins=@($catalog.plugins|Where-Object id -eq 'batch-renamer');$catalog.plugins[0].sha256=(Get-FileHash -LiteralPath $native).Hash
 $catalogPath=Join-Path $build 'private-catalog.json';$catalog|ConvertTo-Json -Depth 8|Set-Content -LiteralPath $catalogPath -Encoding utf8BOM
 $rc=@('// UTF8 resources','#pragma code_page(65001)')
-foreach($pair in @(@(303,"$source\plugins\manager.ps1"),@(304,$catalogPath),@(110,"$source\plugins\renamer.ico"),@(111,"$source\plugins\cursor.ico"),@(112,"$source\..\plugins\privacy-curtain\1.0.9+9\assets\icon.ico"))){$rc+=($pair[0].ToString()+' RCDATA "'+$pair[1].Replace('\','\\')+'"')}
+foreach($pair in @(@(303,"$source\plugins\manager.ps1"),@(304,$catalogPath),@(110,"$source\plugins\renamer.ico"),@(111,"$source\plugins\cursor.ico"),@(112,"$source\..\plugins\privacy-curtain\1.0.12+12\assets\icon.ico"))){$rc+=($pair[0].ToString()+' RCDATA "'+$pair[1].Replace('\','\\')+'"')}
 $rc|Set-Content -LiteralPath "$build\host.rc" -Encoding utf8NoBOM
 & $compiler rc /fo "$build\host.res" "$build\host.rc";if($LASTEXITCODE -ne 0){throw 'Private host resources failed'}
 & $compiler cc -target x86_64-windows-gnu -std=c11 -Os -municode '-Wl,--subsystem,windows' "$PSScriptRoot\plugin_launch_host.c" "$build\host.res" -o "$build\launch-host.exe" -luser32 -lshell32 -lole32 -luuid

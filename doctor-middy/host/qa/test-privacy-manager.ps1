@@ -1,15 +1,19 @@
-param([Parameter(Mandatory)][string]$PluginExe)
+param([Parameter(Mandatory)][string]$PluginExe,[string]$PreviousExe)
 $ErrorActionPreference='Stop'
 $source=Split-Path $PSScriptRoot -Parent
 . (Join-Path $source 'plugins\manager.ps1') -LibraryOnly -HostVersion '1.2.1'
 $PluginRoot=Join-Path ([IO.Path]::GetTempPath()) ('LiteLaunchPrivacyManagerQA-'+[Guid]::NewGuid().ToString('N'))
 $HostExecutable=Join-Path $PluginRoot 'custom install\MiddyDoctorC.exe'
 $destination=Join-Path $PluginRoot 'custom install\Plugins'
-$catalog=Read-PluginCatalog (Get-Content -LiteralPath (Join-Path $source 'plugins\catalog.json') -Raw -Encoding UTF8 | ConvertFrom-Json)
+$builtin=Read-PluginCatalog (Get-Content -LiteralPath (Join-Path $source 'plugins\catalog.json') -Raw -Encoding UTF8 | ConvertFrom-Json)
+$catalog=Read-PluginCatalog (Get-Content -LiteralPath (Join-Path $source '..\distribution\MiddyDoctorC-plugins.json') -Raw -Encoding UTF8 | ConvertFrom-Json)
+$offline=$builtin.plugins | Where-Object id -ceq 'privacy-curtain'
+if($PreviousExe){Install-PluginBinary $PreviousExe $offline}
 $curtain=$catalog.plugins | Where-Object id -ceq 'privacy-curtain'
 Install-PluginBinary $PluginExe $curtain
 $installed=Get-InstalledPlugin $curtain
-if($installed.Record.version -ne '1.0.11' -or !$installed.Path.StartsWith($destination+'\')){
+if($installed.Record.version -ne $curtain.version -or !$installed.Path.StartsWith($destination+'\') -or
+   (Resolve-PluginForLaunch $offline).Path -ine $installed.Path){
     throw '隐私幕布安装身份错误。'
 }
 if(Should-LaunchAfterInstall $curtain){throw '安装或更新不能开启幕布。'}

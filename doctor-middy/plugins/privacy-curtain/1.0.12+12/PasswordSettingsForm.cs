@@ -33,7 +33,12 @@ sealed class SettingsButton : Button {
     }
 }
 sealed class PasswordInput : UserControl {
-    public readonly TextBox Input;public UiColors Colors;public bool Invalid;public float ScaleValue=1;
+    public readonly TextBox Input;public UiColors Colors;public float ScaleValue=1;
+    bool invalid;
+    public bool Invalid {
+        get {return invalid;}
+        set {if(invalid!=value){invalid=value;Invalidate();}}
+    }
     public PasswordInput(string name){AutoScaleMode=AutoScaleMode.None;TabStop=false;SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer,true);Input=new TextBox{BorderStyle=BorderStyle.None,UseSystemPasswordChar=true,MaxLength=32,AccessibleName=name};Controls.Add(Input);Input.Enter+=(s,e)=>Invalidate();Input.Leave+=(s,e)=>Invalidate();Click+=(s,e)=>Input.Focus();}
     public void Apply(UiColors colors,float scale){Colors=colors;ScaleValue=scale;BackColor=colors.Background;Input.BackColor=colors.Surface;Input.ForeColor=colors.Foreground;Input.Font=new Font("Microsoft YaHei UI",14*scale,FontStyle.Regular,GraphicsUnit.Pixel);LayoutInput();Invalidate();}
     void LayoutInput(){if(Input==null)return;int h=Input.PreferredHeight;Input.Bounds=new Rectangle((int)(14*ScaleValue),(Height-h)/2,Math.Max(20,Width-(int)(28*ScaleValue)),h);}
@@ -63,14 +68,25 @@ sealed class PasswordSettingsForm : Form {
     }
     int S(float n){return (int)Math.Round(n*unit);}Rectangle R(int x,int y,int w,int h){return new Rectangle(S(x),S(y),S(w),S(h));}Font FontAt(float size,FontStyle style=FontStyle.Regular){return new Font("Microsoft YaHei UI",size*unit,style,GraphicsUnit.Pixel);}
     void TextAt(Graphics g,string text,int x,int y,int w,int h,float size,Color color,FontStyle style=FontStyle.Regular,TextFormatFlags flags=TextFormatFlags.Left|TextFormatFlags.VerticalCenter){using(var f=FontAt(size,style))TextRenderer.DrawText(g,text,f,R(x,y,w,h),color,flags|TextFormatFlags.NoPadding);}
+    Rectangle FeedbackBounds { get {return R(32,463-(creating?85:0),484,38);} }
     void Render(Graphics g){int offset=creating?85:0;g.Clear(colors.Background);g.InterpolationMode=InterpolationMode.HighQualityBicubic;g.DrawImage(horse,R(32,25,28,28));TextAt(g,"你看你马",72,23,410,30,14,colors.Foreground,FontStyle.Bold);
         TextAt(g,creating?"设置密码":"修改密码",32,79,484,34,26,colors.Foreground,FontStyle.Bold);TextAt(g,"用于解锁隐私幕布。密码仅保存在本机。",32,120,484,25,14,colors.Muted);
         if(!creating)TextAt(g,"当前密码",32,160,484,24,14,colors.Foreground);TextAt(g,"新密码",32,245-offset,200,24,14,colors.Foreground);TextAt(g,"6–32 位数字",300,245-offset,216,24,12,colors.Muted,FontStyle.Regular,TextFormatFlags.Right|TextFormatFlags.VerticalCenter);TextAt(g,"确认新密码",32,330-offset,484,24,14,colors.Foreground);
-        string message=feedback.Length>0?feedback:"保存后，下次解锁请使用新密码。";Color tone=saved?colors.Success:errorField.Length>0?colors.Error:colors.Muted;TextAt(g,message,32,463-offset,484,38,13,tone,FontStyle.Regular,TextFormatFlags.Left|TextFormatFlags.WordBreak);
+        string message=feedback.Length>0?feedback:"保存后，下次解锁请使用新密码。";Color tone=saved?colors.Success:errorField.Length>0?colors.Error:colors.Muted;
+        using(var font=FontAt(13))TextRenderer.DrawText(g,message,font,FeedbackBounds,tone,TextFormatFlags.Left|TextFormatFlags.WordBreak|TextFormatFlags.NoPadding);
         using(var pen=new Pen(colors.Border,1))g.DrawLine(pen,S(32),S(514-offset),S(516),S(514-offset));
     }
-    void Changed(){if(busy||saved)return;errorField="";feedback="";if(next.Input.Text.Length>0&&!Store.Valid(next.Input.Text)){feedback="新密码需为 6–32 位数字。";errorField="new";}else if(confirm.Input.Text.Length>0&&next.Input.Text!=confirm.Input.Text){feedback="两次输入的新密码不一致。";errorField="confirm";}
-        save.Enabled=(creating||current.Input.Text.Length>0)&&Store.Valid(next.Input.Text)&&next.Input.Text==confirm.Input.Text;current.Invalid=false;next.Invalid=errorField=="new";confirm.Invalid=errorField=="confirm";foreach(var f in new[]{current,next,confirm})f.Invalidate();surface.Invalidate();
+    void Changed(){
+        if(busy||saved)return;
+        string previousError=errorField,previousFeedback=feedback;
+        string replacement=next.Input.Text,confirmation=confirm.Input.Text;
+        bool valid=Store.Valid(replacement);
+        errorField="";feedback="";
+        if(replacement.Length>0&&!valid){feedback="新密码需为 6–32 位数字。";errorField="new";}
+        else if(confirmation.Length>0&&replacement!=confirmation){feedback="两次输入的新密码不一致。";errorField="confirm";}
+        save.Enabled=(creating||current.Input.TextLength>0)&&valid&&replacement==confirmation;
+        current.Invalid=false;next.Invalid=errorField=="new";confirm.Invalid=errorField=="confirm";
+        if(previousError!=errorField||previousFeedback!=feedback)surface.Invalidate(FeedbackBounds);
     }
     void Save(){if(saved){Close();return;}if(busy||!save.Enabled)return;string old=current.Input.Text,replacement=next.Input.Text;busy=true;save.Text="保存中…";save.Enabled=false;cancel.Enabled=false;foreach(var f in new[]{current,next,confirm})f.Enabled=false;show.Enabled=false;feedback="正在验证并保存…";errorField="";surface.Invalidate();
         ThreadPool.QueueUserWorkItem(_=>{bool correct=false;string error="";try{var state=Client.Status() as System.Collections.Generic.Dictionary<string,object>;if(state!=null&&state.ContainsKey("locked")&&(bool)state["locked"])error="请先解锁幕布，再修改密码。";else{correct=Store.ChangePassword(old,replacement,creating);if(!correct)error=creating?"密码已由其他窗口设置，请重新打开。":"当前密码不正确，请重新输入。";}}catch{error="暂时无法保存，请稍后重试。";}
@@ -83,18 +99,18 @@ sealed class PasswordSettingsForm : Form {
     public static void Preview(string path,bool dark,int dpi){using(var f=new PasswordSettingsForm(false,dark,dpi)){f.Show();Native.ShowWindow(f.Handle,0);Application.DoEvents();using(var bitmap=new Bitmap(f.surface.Width,f.surface.Height)){f.surface.DrawToBitmap(bitmap,f.surface.ClientRectangle);bitmap.Save(path,System.Drawing.Imaging.ImageFormat.Png);}}}
     public static void VerifyUi(string directory){Directory.CreateDirectory(directory);var checks=new System.Collections.Generic.List<object>();
         Action<string,bool> check=(name,ok)=>{checks.Add(new{name=name,passed=ok});if(!ok)throw new InvalidOperationException(name);};
-        foreach(int dpi in new[]{96,120,144,192})using(var f=new PasswordSettingsForm(false,false,dpi)){
+        foreach(int dpi in new[]{96,120,144,192})foreach(bool dark in new[]{false,true})using(var f=new PasswordSettingsForm(false,dark,dpi)){
             check("Empty form disables save at "+dpi+" DPI",!f.save.Enabled);
             f.current.Input.Text="fixture-only";f.next.Input.Text="654321";f.confirm.Input.Text="654320";
             check("Mismatch disables save and gives inline feedback at "+dpi+" DPI",!f.save.Enabled&&f.errorField=="confirm"&&f.feedback.Contains("不一致"));
-            f.confirm.Input.Text="654321";check("Matching numeric password enables save at "+dpi+" DPI",f.save.Enabled);
+            f.confirm.Input.Text="654321";check("Matching numeric password enables save at "+dpi+" DPI",f.save.Enabled&&!f.confirm.Invalid&&f.feedback=="");
             f.next.Input.Text="abc123";f.confirm.Input.Text="abc123";check("Invalid numeric format is rejected at "+dpi+" DPI",!f.save.Enabled&&f.errorField=="new");
             f.show.Checked=true;check("Show password toggles all fields at "+dpi+" DPI",!f.current.Input.UseSystemPasswordChar&&!f.next.Input.UseSystemPasswordChar&&!f.confirm.Input.UseSystemPasswordChar);
             f.show.Checked=false;check("Hide password restores masking at "+dpi+" DPI",f.current.Input.UseSystemPasswordChar&&f.next.Input.UseSystemPasswordChar&&f.confirm.Input.UseSystemPasswordChar);
             check("Fields and actions stay within client at "+dpi+" DPI",f.current.Right<=f.ClientSize.Width&&f.confirm.Bottom<f.show.Top&&f.cancel.Right<f.save.Left&&f.save.Bottom<f.ClientSize.Height);
             using(var font=f.FontAt(14)){var size=TextRenderer.MeasureText("保存密码",font,Size.Empty,TextFormatFlags.NoPadding|TextFormatFlags.SingleLine);check("Save label fits at "+dpi+" DPI",size.Width<f.save.Width&&size.Height<f.save.Height);}
         }
-        foreach(bool dark in new[]{false,true})using(var f=new PasswordSettingsForm(true,dark,144)){
+        foreach(int dpi in new[]{96,120,144,192})foreach(bool dark in new[]{false,true})using(var f=new PasswordSettingsForm(true,dark,dpi)){
             check("First setup disables save with no password",!f.save.Enabled);
             f.next.Input.Text="654321";f.confirm.Input.Text="654321";
             check("First setup enables save without old password",f.save.Enabled);

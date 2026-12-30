@@ -76,42 +76,80 @@ sealed class CurtainPointer : IDisposable {
 class Curtain : Form {
     static readonly Image Wallpaper = EmbeddedArt.Load("wallpaper.jpg");
     public static readonly string WallpaperHash = EmbeddedArt.Hash("wallpaper.jpg");
-    public string Dots="", Message="直接输入密码，按 Enter 解锁";
+    int digitCount;
+    string message="直接输入密码，按 Enter 解锁";
     public Curtain(Rectangle r) { FormBorderStyle=FormBorderStyle.None; AutoScaleMode=AutoScaleMode.None; StartPosition=FormStartPosition.Manual; Bounds=r; ShowInTaskbar=false; TopMost=true; BackColor=Color.FromArgb(255,250,239); DoubleBuffered=true; }
     protected override bool ShowWithoutActivation { get { return true; } }
     protected override CreateParams CreateParams { get { var p=base.CreateParams; p.ExStyle|=0x08000000|0x20|0x80000|0x80; return p; } }
     public void VerifyAffinity() { uint a; if(!Native.SetWindowDisplayAffinity(Handle,0x11)||!Native.GetWindowDisplayAffinity(Handle,out a)||a!=0x11)throw new InvalidOperationException("截图排除不可用；未启用幕布。Win32="+Marshal.GetLastWin32Error()); Native.SetLayeredWindowAttributes(Handle,0,255,2); }
     public int Shade;
-    Bitmap frame;
-    string cachedDots, cachedMessage;
+    Bitmap backdrop;
+    int backdropDpi;
+    float PanelScale { get { return Math.Max(.6f,Math.Min(DeviceDpi/96f,Math.Min(ClientSize.Width/600f,ClientSize.Height/400f))); } }
+    Rectangle FeedbackBounds {
+        get {
+            float sc=PanelScale;
+            return Rectangle.Intersect(ClientRectangle,Rectangle.FromLTRB(
+                (int)Math.Floor(ClientSize.Width/2f-233*sc),(int)Math.Floor(ClientSize.Height-138*sc),
+                (int)Math.Ceiling(ClientSize.Width/2f+233*sc),(int)Math.Ceiling(ClientSize.Height-62*sc)));
+        }
+    }
+    public void SetFeedback(int count,string text) {
+        if(digitCount==count && message==text)return;
+        digitCount=count;
+        message=text;
+        // Run on the dispatched UI callback, never inside the input hook.
+        Invalidate(FeedbackBounds);
+        Update();
+    }
     protected override void Dispose(bool disposing) {
-        if(disposing && frame!=null){frame.Dispose();frame=null;}
+        if(disposing && backdrop!=null){backdrop.Dispose();backdrop=null;}
         base.Dispose(disposing);
     }
     protected override void OnPaint(PaintEventArgs e) {
         base.OnPaint(e);
         if(Shade==255){e.Graphics.Clear(Color.Black);return;}
-        if(frame==null || frame.Size!=ClientSize || Dots!=cachedDots || Message!=cachedMessage){
-            if(frame!=null)frame.Dispose();
-            frame=new Bitmap(Width,Height);
-            frame.SetResolution(e.Graphics.DpiX,e.Graphics.DpiY);
-            using(var g=Graphics.FromImage(frame))PaintFrame(g);
-            cachedDots=Dots; cachedMessage=Message;
+        if(backdrop==null || backdrop.Size!=ClientSize || backdropDpi!=DeviceDpi){
+            if(backdrop!=null)backdrop.Dispose();
+            backdrop=new Bitmap(ClientSize.Width,ClientSize.Height,System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            backdropDpi=DeviceDpi;
+            using(var g=Graphics.FromImage(backdrop))PaintBackdrop(g);
         }
-        e.Graphics.DrawImageUnscaled(frame,0,0);
-        if(Shade>0)using(var b=new SolidBrush(Color.FromArgb(Shade,Color.Black)))e.Graphics.FillRectangle(b,ClientRectangle);
+        Rectangle clip=Rectangle.Intersect(ClientRectangle,e.ClipRectangle);
+        if(clip.IsEmpty)return;
+        e.Graphics.DrawImage(backdrop,clip,clip,GraphicsUnit.Pixel);
+        if(clip.IntersectsWith(FeedbackBounds)){
+            var state=e.Graphics.Save();
+            try { PaintFeedback(e.Graphics); }
+            finally { e.Graphics.Restore(state); }
+        }
+        if(Shade>0)using(var b=new SolidBrush(Color.FromArgb(Shade,Color.Black)))e.Graphics.FillRectangle(b,clip);
     }
-    void PaintFrame(Graphics g) {
+    void PositionPanel(Graphics g) {
+        float sc=PanelScale;
+        g.TranslateTransform(ClientSize.Width/2f,ClientSize.Height-130*sc);
+        g.ScaleTransform(sc,sc);
+    }
+    void PaintBackdrop(Graphics g) {
         g.SmoothingMode=SmoothingMode.AntiAlias;
         g.Clear(BackColor); float fit=Math.Min((float)Width/Wallpaper.Width,(float)Height/Wallpaper.Height);
         g.InterpolationMode=InterpolationMode.HighQualityBicubic;
         g.DrawImage(Wallpaper,new RectangleF((Width-Wallpaper.Width*fit)/2f,(Height-Wallpaper.Height*fit)/2f,Wallpaper.Width*fit,Wallpaper.Height*fit));
-        float sc=Math.Max(.6f,Math.Min(DeviceDpi/96f,Math.Min(Width/600f,Height/400f)));
-        g.TranslateTransform(Width/2f,Height-130*sc);g.ScaleTransform(sc,sc);
+        PositionPanel(g);
         using(var b=new SolidBrush(Color.FromArgb(224,255,252,244)))g.FillRectangle(b,-233,-8,466,116);
-        Draw(g,Dots.Length==0?"隐私幕布已开启":new string('●',Math.Min(Dots.Length,24)),new Font("Microsoft YaHei UI",12,FontStyle.Bold),Color.FromArgb(91,46,24),3);
-        Draw(g,Message,new Font("Microsoft YaHei UI",10),Color.FromArgb(102,67,44),38);
-        Draw(g,"Enter 解锁  ·  Backspace 删除  ·  Esc 清空",new Font("Microsoft YaHei UI",9),Color.FromArgb(128,99,74),69);
+        Draw(g,"Enter 解锁  ·  Backspace 删除  ·  Esc 清空",new Font("Microsoft YaHei UI",12,GraphicsUnit.Pixel),Color.FromArgb(128,99,74),69);
+    }
+    void PaintFeedback(Graphics g) {
+        PositionPanel(g);
+        var ink=Color.FromArgb(91,46,24);
+        if(digitCount==0) Draw(g,"隐私幕布已开启",new Font("Microsoft YaHei UI",16,FontStyle.Bold,GraphicsUnit.Pixel),ink,3);
+        else {
+            // All 32 positions fit on the panel, including at fractional DPI.
+            g.SmoothingMode=SmoothingMode.AntiAlias;
+            using(var b=new SolidBrush(ink))
+                for(int i=0;i<digitCount;i++)g.FillEllipse(b,(i-(digitCount-1)*.5f)*13-5,10,10,10);
+        }
+        Draw(g,message,new Font("Microsoft YaHei UI",40f/3,GraphicsUnit.Pixel),Color.FromArgb(102,67,44),38);
     }
     static void Draw(Graphics g,string text,Font f,Color c,float y) { using(f)using(var b=new SolidBrush(c))using(var sf=new StringFormat {Alignment=StringAlignment.Center})g.DrawString(text,f,b,new PointF(0,y),sf); }
 }
@@ -165,7 +203,7 @@ class Guard : ApplicationContext {
     void SessionUnsafe(string reason){Store.Log("session safety: "+reason);try{if(dispatch.InvokeRequired)dispatch.BeginInvoke((Action)Stop);else Stop();}catch(InvalidOperationException){}}
     void DisplayChanged(object sender,EventArgs e) { if(!stopping)dispatch.BeginInvoke((Action)(()=>{try{Rebuild();}catch(Exception ex){lastError=ex.Message;Store.Log("display rebuild failed: "+ex.Message);Stop();}})); }
     void Rebuild() { foreach(var f in forms)f.Close();forms.Clear(); try{foreach(var s in Screen.AllScreens){var f=new Curtain(s.Bounds){Shade=shade};forms.Add(f);var h=f.Handle;f.VerifyAffinity();f.Show();Native.ShowWindow(h,8);}}catch{foreach(var f in forms)f.Close();forms.Clear();throw;} Render(); }
-    void Render() { foreach(var f in forms){f.Dots=digits;f.Message=message;f.Invalidate();} }
+    void Render() { foreach(var f in forms)f.SetFeedback(digits.Length,message); }
     IntPtr Keyboard(int code,IntPtr w,IntPtr l) {
         if(code<0||!locked||session==null||!session.IsSafe)return Native.CallNextHookEx(kh,code,w,l);
         var k=(Native.Kbd)Marshal.PtrToStructure(l,typeof(Native.Kbd));
