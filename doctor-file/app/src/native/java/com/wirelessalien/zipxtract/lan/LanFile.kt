@@ -47,8 +47,7 @@ internal data class LanFile(
             require(size in 0..Long.MAX_VALUE - LAN_DIGEST_BYTES)
             val modified = times.getString("modified")
             val accessed = times.optString("accessed").takeUnless { it.isBlank() || it == "null" }
-            require(FileTimes.valid(modified) && (accessed == null || FileTimes.valid(accessed)))
-            return LanFile(id, name, size, FileTimes(modified, accessed),
+            return LanFile(id, name, size, FileTimes(modified, accessed).validated(),
                 value.optString("fileType", "application/octet-stream"))
         }
 
@@ -58,10 +57,18 @@ internal data class LanFile(
 }
 
 internal data class FileTimes(val modified: String, val accessed: String?) {
+    // One validated pair for both staging and final-path restoration. Senders never parse it.
+    private val decoded by lazy {
+        val modification = requireNotNull(parse(modified)) { "修改时间无效" }
+        val access = accessed?.let { requireNotNull(parse(it)) { "访问时间无效" } }
+        modification to access
+    }
+
+    fun validated() = apply { decoded }
+
     /** 1 = modification time differs, 2 = access time differs. */
     fun restore(file: File): Int {
-        val modification = checkNotNull(parse(modified))
-        val access = accessed?.let { checkNotNull(parse(it)) }
+        val (modification, access) = decoded
         if (AndroidFolderAccess.remote(file)) {
             val restored = runCatching {
                 AndroidDataAccess.setTimes(file, modification.seconds, modification.nanos, access?.seconds ?: 0, access?.nanos ?: -1)
@@ -111,8 +118,12 @@ internal data class FileTimes(val modified: String, val accessed: String?) {
             timeZone = TimeZone.getTimeZone("UTC")
         }
 
+        // DateFormat is mutable. Never share a formatter between workers or with the parser.
+        private val writer = ThreadLocal.withInitial { utcFormat("yyyy-MM-dd'T'HH:mm:ss") }
+        private val reader = ThreadLocal.withInitial { utcFormat("yyyy-MM-dd'T'HH:mm:ssXXX") }
+
         private fun format(seconds: Long, nanos: Long): String {
-            val whole = utcFormat("yyyy-MM-dd'T'HH:mm:ss").format(Date(seconds * 1000))
+            val whole = checkNotNull(writer.get()).format(Date(seconds * 1000))
             val fraction = if (nanos == 0L) "" else "." + nanos.toString().padStart(9, '0').trimEnd('0')
             return "$whole${fraction}Z"
         }
@@ -122,7 +133,7 @@ internal data class FileTimes(val modified: String, val accessed: String?) {
             val (seconds, fraction, offset) = match.destructured
             val whole = seconds + offset
             val position = ParsePosition(0)
-            val date = utcFormat("yyyy-MM-dd'T'HH:mm:ssXXX").parse(whole, position) ?: return null
+            val date = checkNotNull(reader.get()).parse(whole, position) ?: return null
             if (position.index != whole.length) return null
             return Timestamp(date.time / 1000, fraction.padEnd(9, '0').toLong())
         }
@@ -190,13 +201,17 @@ internal class LanSource private constructor(
                 SourceState(stat.device, stat.inode, stat.mode, stat.size, stat.changed, stat.changedNanos) to FileTimes.read(stat)
             } else sourceState(Os.lstat(file.path)) to FileTimes.read(file)
 
-        fun inspect(requested: File, allowDirectory: Boolean = false): LanSource {
+        fun inspect(requested: File, allowDirectory: Boolean = false, treeRecord: Boolean = false): LanSource {
             val file = AndroidFolderAccess.file(requested)
             val (stat, times) = state(file)
             val directory = OsConstants.S_ISDIR(stat.mode)
             require((OsConstants.S_ISREG(stat.mode) || (allowDirectory && directory)) && LanFile.validName(file.name)) {
                 "无法发送文件或文件夹：" + file.name
             }
+            // Directory streams carry names, sizes and times directly. Only legacy per-file
+            // offers consume the random token and MIME type.
+            if (treeRecord) return LanSource(file, LanFile("", file.name,
+                if (directory) 0L else stat.size, times, ""), directory, stat)
             val mime = if (directory) "inode/directory" else
                 MimeTypeMap.getSingleton().getMimeTypeFromExtension(file.extension.lowercase(Locale.ROOT))
                     ?: "application/octet-stream"

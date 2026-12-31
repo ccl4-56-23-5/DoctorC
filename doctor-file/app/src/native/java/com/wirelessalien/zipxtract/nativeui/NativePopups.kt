@@ -39,7 +39,7 @@ class NativePopups(private val activity:Activity){
         if(c.isFinishing||c.isDestroyed||!parent.isAttachedToWindow)return
         val frame=Rect().also{parent.getWindowVisibleDisplayFrame(it)}
         if(frame.width()<=0||frame.height()<=0)frame.set(0,0,c.resources.displayMetrics.widthPixels,c.resources.displayMetrics.heightPixels)
-        val width=minOf(c.dp(248),(frame.width()-c.dp(24)).coerceAtLeast(1))
+        val width=minOf(c.dp(if (onRemove != null) 360 else 248),(frame.width()-c.dp(24)).coerceAtLeast(1))
         fun View.visibleBounds(): Rect? {
             val bounds = Rect()
             if (!getLocalVisibleRect(bounds)) return null
@@ -99,8 +99,8 @@ class NativePopups(private val activity:Activity){
                     orientation = LinearLayout.VERTICAL
                     addView(titleView, LinearLayout.LayoutParams(-1, -2))
                     addView(c.label(path, 13f, colors.text).apply {
-                        maxLines = 1
-                        ellipsize = TextUtils.TruncateAt.MIDDLE
+                        // Allow similarly named bookmarks to be distinguished by the entire path.
+                        setHorizontallyScrolling(false)
                         alpha = .72f
                     }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = c.dp(4) })
                 }

@@ -104,6 +104,32 @@ class Ui109RenameTimeTest {
         }
     }
 
+
+    @Test fun cameraStyleRenameKeepsNameAndPathTogether() {
+        val uri = createIndexedImage("IMG_20250101_120000.jpg")
+        val initial = snapshot(uri)
+        val source = File(initial.path)
+        val bytes = source.readBytes()
+        val time = source.lastModified()
+        val name = "2025-01-01 12：00 样片 01.jpg"
+        val target = File(source.parentFile, name)
+        files += listOf(source, target)
+        val result = MediaStoreRename.renameSingle(context, source, name)
+        assertTrue(result.message, result.success)
+        val after = snapshot(uri)
+        assertEquals(initial.id, after.id)
+        assertEquals(initial.added, after.added)
+        assertEquals(initial.taken, after.taken)
+        assertEquals(name, after.name)
+        assertEquals(target.canonicalPath, after.path)
+        assertEquals(time, target.lastModified())
+        org.junit.Assert.assertArrayEquals(bytes, target.readBytes())
+        resolver.query(uri, arrayOf(MediaStore.MediaColumns.TITLE), null, null, null)!!.use {
+            check(it.moveToFirst())
+            Log.i("FdcBench", "display=${after.name} title=${it.getString(0)}")
+        }
+    }
+
     private fun rule(suffix: String) = RenamerRule(Kind.INSERT, text = suffix, mode = "suffix", skipExtension = true)
 
     @Test fun indexedImageKeepsItsRowIdentityAndAllDates() {

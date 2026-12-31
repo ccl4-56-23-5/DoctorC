@@ -6,6 +6,18 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 class FileManagerKernelTest {
     @get:Rule val temp=TemporaryFolder()
+    @Test fun createsEmptyFileWithoutReplacingExistingItemsOrEscapingDirectory() {
+        val parent = temp.newFolder("folder")
+        val created = FileManagerKernel.createFile(parent, "说明.txt")
+        assertTrue(created.isFile)
+        assertEquals(0L, created.length())
+        created.writeText("original")
+        assertThrows(java.io.IOException::class.java) { FileManagerKernel.createFile(parent, created.name) }
+        assertEquals("original", created.readText())
+        assertThrows(java.io.IOException::class.java) { FileManagerKernel.createFile(temp.root, parent.name) }
+        for (name in listOf("..", "", "  ", "../out", "sub/child", "sub\\child"))
+            assertThrows(IllegalArgumentException::class.java) { FileManagerKernel.createFile(parent, name) }
+    }
     @Test fun copyPreservesOriginalAndContents(){
         val src=temp.newFolder("src");File(src,"空").mkdir();File(src,"a.txt").writeText("data")
         val dst=temp.newFolder("dst");FileManagerKernel.copyOrMove(listOf(src.path),dst,false)

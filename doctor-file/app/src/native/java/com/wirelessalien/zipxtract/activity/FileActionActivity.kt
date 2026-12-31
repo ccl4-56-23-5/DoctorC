@@ -550,6 +550,19 @@ abstract class FileActionActivity : Activity() {
         }
     }
 
+    protected fun newFile(parent: File, done: () -> Unit) {
+        val field = edit("文件名（含扩展名）")
+        nativePrompt("新建文件", field, "创建") {
+            val name = field.text.toString()
+            Thread {
+                val outcome = runCatching { FileManagerKernel.createFile(parent, name) }
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) outcome.onSuccess { done() }
+                        .onFailure { notice(it.message ?: "创建失败") }
+                }
+            }.start()
+        }
+    }
     protected fun newFolder(parent:File,done:()->Unit){val field=edit("文件夹名称");nativePrompt("新建文件夹",field,"创建"){runCatching{FileManagerKernel.createFolder(parent,field.text.toString())}.onSuccess{done()}.onFailure{notice(it.message?:"创建失败")}}}
 
     protected fun cancelTask(){sendBroadcast(Intent(BroadcastConstants.ACTION_CANCEL_OPERATION).setPackage(packageName));notice("正在取消，剩余源文件保留")}

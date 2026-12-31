@@ -172,7 +172,12 @@ internal class UsbTransfer(
                 started = true
                 val pipeOutput = PayloadOutput(output)
                 try {
-                    plan.write(pipeOutput, { checkSend(tx) }, progress)
+                    // Coalesce small headers, payloads and digests into existing USB frames.
+                    // Never flush unsent bytes following cancellation or a failed source check.
+                    val payload = if (plan.offer.fileCount >= 16) pipeOutput.buffered(64 * 1024) else pipeOutput
+                    plan.write(payload, { checkSend(tx) }, progress)
+                    checkSend(tx)
+                    payload.flush()
                     pipeOutput.finish(0)
                 } catch (e: Exception) {
                     if (e is PipeWriteFailed) close()

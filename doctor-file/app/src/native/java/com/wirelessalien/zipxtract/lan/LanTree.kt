@@ -104,7 +104,7 @@ internal class LanTreePlan private constructor(val offer: LanTreeOffer, private 
                         record(end, END_DIRECTORY)
                         continue
                     }
-                    val source = LanSource.inspect(file, allowDirectory = true)
+                    val source = LanSource.inspect(file, allowDirectory = true, treeRecord = true)
                     val meta = source.meta
                     if (desktop) require(desktopName(meta.name)) {
                         "电脑不支持此名称，请重命名后再发送：" + meta.name
@@ -162,7 +162,11 @@ internal object LanTreeDestination {
         check: () -> Unit,
         progress: LanBatchProgress
     ) {
-        val bounded = BoundedInput(input, offer.wireBytes)
+        // Bound *before* read-ahead so no byte of a following frame can be consumed.
+        // The outer counter tracks bytes consumed by the decoder, excluding prefetched bytes.
+        val source = if (offer.fileCount >= 16)
+            BoundedInput(input, offer.wireBytes).buffered(64 * 1024) else input
+        val bounded = BoundedInput(source, offer.wireBytes)
         val stream = DataInputStream(bounded)
         val stack = ArrayDeque<OpenDirectory>()
         var files = 0L
@@ -186,9 +190,8 @@ internal object LanTreeDestination {
                 val name = stream.readUTF()
                 val modified = stream.readUTF()
                 val accessed = stream.readUTF().ifEmpty { null }
-                require(LanFile.validName(name) && FileTimes.valid(modified) &&
-                    (accessed == null || FileTimes.valid(accessed))) { "文件或文件夹信息无效" }
-                val times = FileTimes(modified, accessed)
+                require(LanFile.validName(name)) { "文件或文件夹信息无效" }
+                val times = FileTimes(modified, accessed).validated()
                 val size = if (type == FILE) stream.readLong() else null
                 val parent = stack.lastOrNull()?.folder ?: destination
                 val atRoot = stack.isEmpty()

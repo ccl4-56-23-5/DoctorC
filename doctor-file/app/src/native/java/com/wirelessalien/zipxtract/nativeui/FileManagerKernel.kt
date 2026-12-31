@@ -15,6 +15,12 @@ object FileManagerKernel {
         if(ArchiveSafety.isLink(source)||!source.renameTo(target))throw IOException("无法重命名，请检查权限")
         return target
     }
+    fun createFile(parent: File, name: String): File {
+        require(validName(name)) { "文件名无效" }
+        return AndroidFolderAccess.child(parent, name).apply {
+            if (!createNewFile()) throw IOException("已有同名文件或文件夹，未覆盖")
+        }
+    }
     fun createFolder(parent:File,name:String):File {
         require(validName(name)){"文件夹名称无效"}
         return AndroidFolderAccess.child(parent,name).apply{if(!mkdir())throw IOException("无法创建文件夹，可能同名目录已存在")}

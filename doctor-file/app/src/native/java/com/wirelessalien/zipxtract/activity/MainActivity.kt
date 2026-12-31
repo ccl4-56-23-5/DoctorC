@@ -144,14 +144,39 @@ class MainActivity:FileActionActivity(){
         archivePrefix = prefix
         renderArchive()
     }
-    private fun mediaGrid()=page==Page.CATEGORY&&category in listOf("图片","视频")
+    private fun layoutKey() = when (page) {
+        Page.CATEGORY -> "category_grid"
+        Page.DIRECTORY -> "directory_grid"
+        else -> null
+    }
+    private fun isGrid() = layoutKey()?.let { prefs.getBoolean(it, page == Page.CATEGORY) } == true
+    private fun mediaGrid() = isGrid() && page == Page.CATEGORY && category in listOf("图片", "视频")
+    private fun toggleLayout() {
+        val key = layoutKey() ?: return
+        dragSelection.cancelGesture()
+        pendingAnchor = captureViewport()
+        restoredScroll = null
+        prefs.edit().putBoolean(key, !isGrid()).apply()
+        refreshViews()
+    }
+    private fun hasParent() = page !in listOf(Page.ARCHIVES, Page.HUB, Page.SETTINGS) && selectionCount() == 0
+    private fun TextView.backTitle() {
+        if (!hasParent()) return
+        val icon = Art.drawable(context, "back")
+        val side = dp(if (id == R.id.native_compact_title) 19 else 25)
+        icon.setBounds(0, 0, side, side)
+        setCompoundDrawablesRelative(icon, null, null, null)
+        compoundDrawablePadding = dp(6)
+        accessible("返回")
+        setOnClickListener { onBackPressed() }
+    }
     private fun safeWidth() = (root.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels) -
         root.paddingLeft - root.paddingRight
     private fun wideArchives() = page == Page.ARCHIVES && safeWidth() >= dp(840)
     private fun contentGutter() = ((safeWidth() - dp(1040)) / 2).coerceAtLeast(0)
     private fun installListLayout(){
         val spans = when {
-            mediaGrid() -> ((safeWidth() - 2 * contentGutter()) / dp(120)).coerceIn(4, 8)
+            isGrid() -> 3
             wideArchives() -> 2
             else -> 1
         }
@@ -166,7 +191,7 @@ class MainActivity:FileActionActivity(){
                 spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
                     override fun getSpanSize(position: Int): Int {
                         val item = listItems.getOrNull(position)
-                        return if (item?.kind == "media" || (wideArchives() && item?.kind == "bookmark")) 1 else spanCount
+                        return if ((isGrid() && item?.file != null) || (wideArchives() && item?.kind == "bookmark")) 1 else spanCount
                     }
                 }
             }
@@ -487,11 +512,14 @@ class MainActivity:FileActionActivity(){
                 if(leading)rightMargin=dp(8)else leftMargin=dp(6)
             })
         }
-        val back=page !in listOf(Page.ARCHIVES,Page.HUB,Page.SETTINGS)||selectionCount()>0
-        if(back)add(if(selectionCount()>0)"close"else"back",if(selectionCount()>0)"取消选择"else"返回",leading=true){onBackPressed()}
-        if (page != Page.SETTINGS) add("more","更多选项",leading=true){showMore()}
+        if (selectionCount() > 0) add("close","取消选择",leading=true){ onBackPressed() }
+        else if (page != Page.SETTINGS) add("bookmark",getString(R.string.bookmarks),leading=true){
+            showBookmarks(window.decorView.getTag(R.id.native_menu_anchor) as? View)
+        }
         compact=label(selectionTitle(),19f,colors.text,true).apply{
             id=R.id.native_compact_title;maxLines=1;ellipsize=TextUtils.TruncateAt.MIDDLE;alpha=compactProgress
+            backTitle()
+            isClickable = hasParent() && compactProgress > 0
             importantForAccessibility=if(compactProgress>0)View.IMPORTANT_FOR_ACCESSIBILITY_YES else View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         row.addView(compact,LinearLayout.LayoutParams(0,dp(56),1f))
@@ -505,10 +533,12 @@ class MainActivity:FileActionActivity(){
                 refreshViews()
             }
         } else {
-            if(page==Page.DIRECTORY&&directory==writableDirectory)add("newfolder","新建文件夹"){
-                newFolder(AndroidFolderAccess.file(directory)){loadPage()}
+            if (layoutKey() != null) {
+                if (isGrid()) add("list", "切换到列表", action = ::toggleLayout)
+                else add("grid", "切换到九宫格", action = ::toggleLayout)
+                add("sort", "排序", action = ::showSort)
             }
-            if(page in listOf(Page.DIRECTORY,Page.CATEGORY))add("sort","排序"){showSort()}
+            if (page != Page.SETTINGS) add("more", "更多选项", action = ::showMore)
         }
         return row
     }
@@ -516,7 +546,7 @@ class MainActivity:FileActionActivity(){
         val box=LinearLayout(this).apply{id=R.id.native_header;orientation=LinearLayout.VERTICAL;setPadding(if(mediaGrid())0 else dp(20),dp(2),if(mediaGrid())0 else dp(20),dp(14))}
         // Actions stay in the fixed root-side toolbar, never in this scrolling/sampled subtree.
         box.addView(View(this),LinearLayout.LayoutParams(-1,dp(54)))
-        box.addView(label(selectionTitle(),35f,colors.text,false).apply{id=R.id.native_large_title;maxLines=2;ellipsize=TextUtils.TruncateAt.MIDDLE},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(13);bottomMargin=dp(16)})
+        box.addView(label(selectionTitle(),35f,colors.text,false).apply{id=R.id.native_large_title;backTitle();maxLines=2;ellipsize=TextUtils.TruncateAt.MIDDLE},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(13);bottomMargin=dp(16)})
         when(page){
             Page.DIRECTORY->box.addView(breadcrumbs(directory),LinearLayout.LayoutParams(-1,dp(40)))
             Page.ARCHIVE->box.addView(label(archivePrefix.ifEmpty { if (archiveEditable) "压缩包内容" else "压缩包内容 · 只读预览" },13f,colors.secondary).apply{maxLines=1;ellipsize=TextUtils.TruncateAt.MIDDLE},LinearLayout.LayoutParams(-1,dp(28)))
@@ -558,6 +588,7 @@ class MainActivity:FileActionActivity(){
         topControls.visibility=View.VISIBLE;topControls.alpha=1f
         if(::compact.isInitialized)compact.apply{
             alpha=controls
+            isClickable = hasParent() && controls > 0
             importantForAccessibility=if(controls>0)View.IMPORTANT_FOR_ACCESSIBILITY_YES else View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
         if(topControls.childCount>1)topControls.getChildAt(1).apply{
@@ -1069,7 +1100,7 @@ class MainActivity:FileActionActivity(){
             if(index%64==0)task.ensureActive()
             val day=if (by == "date") date.format(Date(entry.modified)) else ""
             val item=cache[entry.file.path]?.takeIf{it.first==entry}?.second?:fileItem(entry.file,entry).let{
-                val row=if(grid)it.copy(kind="media",duration=entry.duration)else it
+                val row=if(grid)it.copy(duration=entry.duration)else it
                 cache[entry.file.path]=entry to row;row
             }
             groups.getOrPut(day){titles[day]=if(day.isEmpty()) "" else DateSections.title(entry.modified,now);mutableListOf()}.add(item)
@@ -1597,11 +1628,13 @@ class MainActivity:FileActionActivity(){
     }
 
     private fun showMore() {
-        val anchor = window.decorView.getTag(R.id.native_menu_anchor) as? View
         val folder = directory.takeIf { page == Page.DIRECTORY && storageAllowed() }
         val options = mutableListOf<Pair<String, () -> Unit>>()
-        options += "存储访问权限" to { askStorage() }
-        options += getString(R.string.bookmarks) to { showBookmarks(anchor) }
+        if (folder != null && folder == writableDirectory) {
+            val parent = AndroidFolderAccess.file(folder)
+            options += "新建文件夹" to { newFolder(parent) { loadPage() } }
+            options += "新建文件" to { newFile(parent) { categoryCatalog.invalidate(); loadPage() } }
+        }
         if (folder != null) {
             val path = folder.absolutePath
             val saved = directoryBookmarks.contains(path)
@@ -1610,7 +1643,6 @@ class MainActivity:FileActionActivity(){
                 setBookmarked(path, !saved)
             }
         }
-        options += "排序方式" to { anchor?.menuAnchor(); showSort() }
         options += (if (prefs.getBoolean("hidden",false)) "不显示隐藏文件" else "显示隐藏文件") to ::toggleHidden
         menu("选项", options.map { it.first }) { options[it].second() }
     }
@@ -1630,11 +1662,13 @@ class MainActivity:FileActionActivity(){
         }
         popups.showRows(title, rows, onRemove = { index ->
             setBookmarked(bookmarks[index].path, false)
-            if (page == Page.SETTINGS) {
+            if (page == Page.SETTINGS || page == Page.ARCHIVES) {
                 // Updating the count replaces the row. Re-anchor every subsequent removal.
                 androidx.core.view.OneShotPreDrawListener.add(recycler) {
                     if (page == Page.SETTINGS && !isFinishing && !isDestroyed) {
                         recycler.findViewById<View>(R.id.native_settings_bookmarks)?.let { showBookmarks(it) }
+                    } else if (page == Page.ARCHIVES && !isFinishing && !isDestroyed) {
+                        showBookmarks(toolbarButtons.firstOrNull())
                     }
                 }
             } else showBookmarks(anchor)
@@ -1737,7 +1771,8 @@ class MainActivity:FileActionActivity(){
         override fun onBindViewHolder(holder:Holder,position:Int){bindItem(holder,position)}
         private fun bindItem(holder:Holder,position:Int){
             val item=listItems[position];holder.box.removeAllViews()
-            val view=when(item.kind){"header"->header();"settings"->SettingsGroup(this@MainActivity, item.title, item.settings);"section"->label(item.title,15f,colors.secondary).apply{setPadding(dp(23),dp(24),dp(23),dp(10))};"empty"->emptyView(item);"categories"->categories();"homeActions"->homeActions();"date"->CategoryViews.heading(this@MainActivity,item.title,item.count,item.groupKey in collapsedGroups,position>1){toggleDateGroup(item.groupKey)};"media"->CategoryViews.thumbnail(this@MainActivity,item.file!!,category=="视频",item.duration,selected.contains(item.file.path),selectionCount()>0,{fileClick(item.file, false)},{startDragSelection(item)});else->rowView(item)}
+            val thumbnail = mediaGrid() && item.file != null
+            val view=when(if (thumbnail) "media" else item.kind){"header"->header();"settings"->SettingsGroup(this@MainActivity, item.title, item.settings);"section"->label(item.title,15f,colors.secondary).apply{setPadding(dp(23),dp(24),dp(23),dp(10))};"empty"->emptyView(item);"categories"->categories();"homeActions"->homeActions();"date"->CategoryViews.heading(this@MainActivity,item.title,item.count,item.groupKey in collapsedGroups,position>1){toggleDateGroup(item.groupKey)};"media"->CategoryViews.thumbnail(this@MainActivity,item.file!!,category=="视频",item.duration,selected.contains(item.file.path),selectionCount()>0,{fileClick(item.file, false)},{startDragSelection(item)});else->rowView(item)}
             val grouped=page in listOf(Page.ARCHIVES,Page.HUB)&&item.kind in listOf("row","bookmark")
             val params=FrameLayout.LayoutParams(-1,-2)
             if(grouped && wideArchives() && item.kind == "bookmark"){
@@ -1751,9 +1786,9 @@ class MainActivity:FileActionActivity(){
                 view.background=GradientDrawable().apply{setColor(this@MainActivity.colors.page);cornerRadii=floatArrayOf(top,top,top,top,bottom,bottom,bottom,bottom)}
                 params.setMargins(dp(14),if(start&&item.icon=="phone")dp(14)else 0,dp(14),if(end)dp(10)else 0)
             }
-            if(item.kind=="date"&&!mediaGrid())params.setMargins(dp(24),0,dp(24),0);if(item.kind=="media")params.setMargins(dp(1),dp(1),dp(1),dp(1))
+            if(item.kind=="date"&&!mediaGrid())params.setMargins(dp(24),0,dp(24),0);if(thumbnail)params.setMargins(dp(1),dp(1),dp(1),dp(1))
             holder.box.addView(view,params)
-            if(item.kind=="media"&&category=="视频"&&item.duration<=0){
+            if(thumbnail&&category=="视频"&&item.duration<=0){
                 val path=item.file!!.path;view.tag=path
                 scope.launch{val duration=MediaFacts.durationAsync(item.file);if(view.tag==path&&view.isAttachedToWindow)view.findViewById<TextView>(R.id.media_duration)?.apply{text=if(duration>0)DateSections.duration(duration)else"--:--";textSize=if(duration>=3_600_000L)10f else 12f}}
             }
@@ -1763,6 +1798,7 @@ class MainActivity:FileActionActivity(){
     private fun applySelectionChrome(root:View,item:Item,position:Int):Boolean{
         if (item.kind == "header") {
             val heading = root.findViewById<TextView>(R.id.native_large_title) ?: return false
+            if (heading.isClickable != hasParent()) return false
             heading.text = selectionTitle()
             return true
         }
@@ -1848,6 +1884,7 @@ class MainActivity:FileActionActivity(){
             }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(9) })
         }
     private fun rowView(item:Item):View{
+        val tile = isGrid() && item.file != null
         val outer=LinearLayout(this).apply{id=R.id.file_row;orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;setPadding(dp(20),dp(18),dp(12),dp(18));minimumHeight=dp(96)}
         val chosen=item.file?.path?.let{selected.contains(it)}?:item.entry?.let{selectedEntries.contains(it)}?:false
         if(item.kind=="create")outer.background=colors.background(colors.selected,dp(22).toFloat())else outer.setBackgroundColor(if(chosen)colors.selected else colors.page)
@@ -1856,17 +1893,21 @@ class MainActivity:FileActionActivity(){
         val icon=FrameLayout(this).apply{background=colors.background(Color.TRANSPARENT,dp(8).toFloat());clipToOutline=true}
         val image=ImageView(this).apply{setImageDrawable(Art.drawable(context,if(item.directory)"folder"else item.icon))}
         icon.addView(image,FrameLayout.LayoutParams(-1,-1))
-        outer.addView(icon,LinearLayout.LayoutParams(dp(42),dp(42)))
-        item.file?.takeIf{!item.directory&&matches(it,"图片")}?.let{
+        if (tile) {
+            outer.orientation = LinearLayout.VERTICAL
+            outer.gravity = Gravity.CENTER_HORIZONTAL
+            outer.setPadding(dp(4), dp(12), dp(4), dp(4))
+        } else outer.addView(icon,LinearLayout.LayoutParams(dp(42),dp(42)))
+        item.file?.takeIf{!item.directory && (matches(it,"图片") || matches(it,"视频"))}?.let{
             val model = if (AndroidFolderAccess.isProtected(it)) AndroidFolderAccess.uri(this, it) ?: it else it
             image.setPadding(0,0,0,0);image.scaleType=ImageView.ScaleType.CENTER_CROP
-            Glide.with(this).load(model).disallowHardwareConfig().thumbnail(.15f).into(image)
+            Glide.with(this).load(model).disallowHardwareConfig().placeholder(image.drawable).error(image.drawable).thumbnail(.15f).into(image)
         }
         val words=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(0,dp(2),0,dp(2))}
         val name=label(item.title,17f,colors.text,false).apply{id=R.id.file_title;maxLines=2;ellipsize=TextUtils.TruncateAt.END;setLineSpacing(dp(3).toFloat(),1f)}
         words.addView(name,LinearLayout.LayoutParams(-1,-2))
-        if(item.subtitle.isNotBlank())words.addView(label(item.subtitle,13f,colors.secondary).apply{id=R.id.file_subtitle;maxLines=2;ellipsize=TextUtils.TruncateAt.END},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
-        outer.addView(words,LinearLayout.LayoutParams(0,-2,1f).apply{leftMargin=dp(14)})
+        if(!tile && item.subtitle.isNotBlank())words.addView(label(item.subtitle,13f,colors.secondary).apply{id=R.id.file_subtitle;maxLines=2;ellipsize=TextUtils.TruncateAt.END},LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(6)})
+        if (!tile) outer.addView(words,LinearLayout.LayoutParams(0,-2,1f).apply{leftMargin=dp(14)})
         val trailing=iconButton("more","更多"){
             when {
                 item.kind == "bookmark" -> showBookmarkActions(item.groupKey, item.title)
@@ -1877,7 +1918,19 @@ class MainActivity:FileActionActivity(){
             }
         }
         trailing.id=R.id.file_trailing;configureTrailing(trailing,item,chosen)
-        outer.addView(trailing,LinearLayout.LayoutParams(dp(48),dp(48)).apply{leftMargin=dp(8)})
+        if (tile) {
+            val top = FrameLayout(this)
+            top.addView(icon, FrameLayout.LayoutParams(dp(56),dp(56),Gravity.CENTER))
+            top.addView(trailing, FrameLayout.LayoutParams(dp(36),dp(40),Gravity.END or Gravity.TOP))
+            trailing.setPadding(dp(8),dp(10),dp(8),dp(10))
+            trailing.background = colors.background(colors.surface,dp(18).toFloat())
+            outer.addView(top,LinearLayout.LayoutParams(-1,dp(76)))
+            name.textSize = 14f
+            name.gravity = Gravity.CENTER_HORIZONTAL
+            name.minLines = 2
+            name.ellipsize = TextUtils.TruncateAt.END
+            outer.addView(words,LinearLayout.LayoutParams(-1,-2))
+        } else outer.addView(trailing,LinearLayout.LayoutParams(dp(48),dp(48)).apply{leftMargin=dp(8)})
         if(item.kind=="create"){outer.id=R.id.create_archive}
         outer.setOnClickListener{when{item.action!=null->item.action.invoke();item.file!=null->{if(selected.isEmpty()&&!item.directory&&isArchive(item.file))outer.menuAnchor();fileClick(item.file,item.directory)};item.entry!=null->{if(selectedEntries.isNotEmpty()){if(!selectedEntries.add(item.entry))selectedEntries.remove(item.entry);refreshViews()}else if(item.directory)changeArchiveFolder(item.entry.trimEnd('/')+"/")else previewArchiveEntry(item.entry)}}}
         outer.setOnLongClickListener{startDragSelection(item);true}

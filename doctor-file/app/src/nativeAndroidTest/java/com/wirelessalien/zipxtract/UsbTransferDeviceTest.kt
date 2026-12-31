@@ -53,6 +53,29 @@ class UsbTransferDeviceTest {
         }
     }
 
+    @Test fun smallFileFramesAllowImmediateReplyOnTheSameLink() {
+        linked { root, host, accessory, hostFolder, accessoryFolder, _, _ ->
+            val files = List(51) { index ->
+                File(root, "piece-$index").apply {
+                    writeBytes(ByteArray(index * 89) { (it + index).toByte() })
+                    check(setLastModified(1525034112345L + index))
+                }
+            }
+            val forward = host.send(files) {}
+            assertNull(forward.error)
+            assertEquals(files.size.toLong(), forward.files)
+            val copies = files.map { File(accessoryFolder, it.name) }
+            val reply = accessory.send(copies) {}
+            assertNull(reply.error)
+            assertEquals(files.size.toLong(), reply.files)
+            for (file in files) {
+                val returned = File(hostFolder, file.name)
+                assertEquals(file.lastModified(), returned.lastModified())
+                assertTrue(file.readBytes().contentEquals(returned.readBytes()))
+            }
+        }
+    }
+
     @Test fun cancellingAnUnapprovedUsbOfferAllowsAnotherTransfer() {
         linked { root, host, accessory, _, accessoryFolder, automaticallyAccept, pending ->
             val file = File(root, "example.txt").apply { writeText("USB fixture") }

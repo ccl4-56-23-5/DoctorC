@@ -115,6 +115,49 @@ class Navigation113Test {
             var found=false;scenario!!.onActivity{a->found=all(a.recycler).filterIsInstance<TextView>().any{it.text.toString()=="ordinary.txt"}};found
         }
     }
+    @Test fun toolbarAndIndependentGridPreferences() {
+        prefs.edit().remove("directory_grid").remove("category_grid").commit()
+        File(root, "child").mkdir()
+        launch()
+        expectRealDirectory()
+        fun grid(expected: Boolean) {
+            await("grid=$expected") {
+                var matched = false
+                scenario!!.onActivity {
+                    val manager = it.recycler.layoutManager as? androidx.recyclerview.widget.GridLayoutManager
+                    matched = if (expected) manager?.spanCount == 3 else manager == null
+                }
+                matched
+            }
+        }
+        grid(false)
+        scenario!!.onActivity {
+            val labels = (field(it,"toolbarButtons") as List<*>).map { b -> (b as View).contentDescription.toString() }
+            assertEquals(listOf(context.getString(R.string.bookmarks),"切换到九宫格","排序","更多选项"),labels)
+        }
+        click(description="切换到九宫格")
+        grid(true)
+        click("child")
+        grid(true)
+        click(description="返回")
+        expectRealDirectory()
+        grid(true)
+        scenario!!.onActivity { invoke(it,"openCategory","文档") }
+        grid(true)
+        click(description="切换到列表")
+        for (name in listOf("图片","视频","音乐","安装包","压缩包","文档")) {
+            scenario!!.onActivity { invoke(it,"openCategory",name) }
+            grid(false)
+        }
+        scenario!!.onActivity { it.openDirectory(root) }
+        expectRealDirectory()
+        grid(true)
+        scenario!!.recreate()
+        expectRealDirectory()
+        grid(true)
+        click(description="切换到列表")
+        grid(false)
+    }
     @Test fun homeExtractPickerCannotHijackFileTab(){
         launch(true);click("解压文件");expect(MainActivity.Page.CATEGORY)
         click(description="文件");expect(MainActivity.Page.HUB)

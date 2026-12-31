@@ -1,5 +1,5 @@
 param(
-    [string]$BuildDirectory = (Join-Path $env:TEMP 'FileDoctorC-build-1.3.0+57'),
+    [string]$BuildDirectory = (Join-Path $env:TEMP 'FileDoctorC-build-1.3.1+58'),
     [string]$Jdk = $env:JAVA_HOME,
     [string]$Sdk = $env:ANDROID_HOME,
     [string]$GradleCache = $env:GRADLE_USER_HOME,
@@ -22,6 +22,7 @@ Push-Location -LiteralPath $BuildDirectory
 try {
     $buildTasks = @(':app:assembleFossRelease', ':app:lintFossRelease')
     if ($Test) { $buildTasks += @(':app:testFossDebugUnitTest', ':app:assembleFossDebug', ':app:assembleFossDebugAndroidTest') }
-    & '.\gradlew.bat' @buildTasks --console=plain --no-daemon
+    $runner = if (Get-Command gradle.bat -ErrorAction SilentlyContinue) { 'gradle.bat' } else { '.\gradlew.bat' }
+    & $runner @buildTasks --console=plain --no-daemon
     if ($LASTEXITCODE -ne 0) { throw 'Gradle build failed' }
 } finally { Pop-Location }
