@@ -34,7 +34,8 @@ internal class DsdOutput(context: Context, private val denied: () -> Unit) : Def
     override fun buildAudioSink(context: Context, enableFloatOutput: Boolean,
                                 enableAudioOutputPlaybackParams: Boolean): AudioSink {
         lateinit var gate: Gate
-        val sink = DefaultAudioSink.Builder(context).setAudioTrackProvider { config, attributes, session, ctx ->
+        val sink = DefaultAudioSink.Builder(context).setEnableFloatOutput(enableFloatOutput)
+            .setAudioTrackProvider { config, attributes, session, ctx ->
             DefaultAudioSink.AudioTrackProvider.DEFAULT.getAudioTrack(config, attributes, session, ctx)
                 .also { gate.attach(it) }
         }.build()

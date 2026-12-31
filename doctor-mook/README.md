@@ -1,12 +1,12 @@
 # MookDoctorC
 
-MookDoctorC是Android本地阅读和播放应用，支持TXT、EPUB、CLM2、CLM3和音乐文件，可通过FileDoctorC迁移本地资料。包名为`local.bookdoctorc`，当前版本为1.2.18+69，版本码为69。本版面向Android 17（API 37）及以上设备。
+MookDoctorC是Android本地阅读和播放应用，支持TXT、EPUB、CLM2、CLM3和音乐文件，可通过FileDoctorC迁移本地资料。包名为`local.bookdoctorc`，当前版本为1.2.19+70，版本码为70。本版面向Android 17（API 37）及以上设备。
 
 [维护文档](维护文档.md) · [设定记录](设定记录.md) · [FileDoctorC 迁移接口](FileDoctorC迁移接口.md)
 
 ## 安装与升级
 
-Android使用`MookDoctorC-1.2.18+69.apk`安装。Windows封装工具请见[CLM Studio](clm-studio/README.md)。从旧版MookDoctorC或兼容的BookDoctorC升级时，直接打开APK并确认覆盖安装。新版沿用原包名和签名，保留应用数据。若文件授权失效，从「我的」重新授权原目录。换机请使用模块迁移。
+Android使用`MookDoctorC-1.2.19+70.apk`安装。Windows封装工具请见[CLM Studio](clm-studio/README.md)。从旧版MookDoctorC或兼容的BookDoctorC升级时，直接打开APK并确认覆盖安装。新版沿用原包名和签名，保留应用数据。若文件授权失效，从「我的」重新授权原目录。换机请使用模块迁移。
 
 手机普通页面固定竖屏，视频全屏时按片源方向旋转，退出后回到竖屏播放器。平板和分屏继续适应当前窗口。
 
@@ -18,6 +18,7 @@ Android使用`MookDoctorC-1.2.18+69.apk`安装。Windows封装工具请见[CLM S
 - 冷启动优先准备首屏和在播内容，复用已缓存的封面。应用的日间、夜间或跟随系统设置同步给下次启动页。
 - 切换播客系列时标题先横移，海报逐行跟随并轻微回弹。点选单集仍从海报展开。全屏视频收回时，画面和黑边一起进入页内圆角框。音乐封面和歌词原地切换。
 
+- 原速播放优先保留高精度PCM。实际精度由音源、解码器和输出设备决定。非原速继续使用软件变速，切换时会短暂重新缓冲。
 - 未压缩的DSF与DFF音乐可在有线音频输出下播放。支持单声道与立体声DSD64至DSD512，流式转为PCM。暂不支持DST压缩、SACD镜像和原生DSD直通。连接有线耳机、USB音频设备等有线输出后点播放，拔线暂停，重新连接后手动续播。
 - 选择其他歌曲从头播放，点回本次会话的同一首歌保留播放或暂停状态。暂停后继续、展开播放器和定位都保留当前进度。播客保留续播位置。
 - 音乐页的“最近播放”显示最近听过的歌曲和所属歌单，点横幅打开该歌单。底部在播条跟随最后收听的音乐或播客。点系统媒体通知直接进入播放器。
@@ -81,7 +82,7 @@ Android 文档 URI 是书籍入口。TXT 读取源流，EPUB 通过可定位的�
 
 ## 构建
 
-在工作区PowerShell中运行`& .\build-local.ps1`。指定`-SignedApk <绝对路径>`使用公用PKCS#12的`bookdoctorc`别名签名。Gradle Wrapper 9.8.2、AGP 9.4.0、JDK 21、SDK Platform 37.2和Build Tools 37.0.0。离线构建可用`-Offline`复用工作区同版本Gradle。缓存写入`.cache/MookDoctorC-build-1.2.18+69`。
+在工作区PowerShell中运行`& .\build-local.ps1`。指定`-SignedApk <绝对路径>`使用公用PKCS#12的`bookdoctorc`别名签名。Gradle Wrapper 9.8.2、AGP 9.4.0、JDK 21、SDK Platform 37.2和Build Tools 37.0.0。离线构建可用`-Offline`复用工作区同版本Gradle。缓存写入`.cache/MookDoctorC-build-1.2.19+70`。
 
 独立克隆后设置JDK 21和Android SDK Platform 37，在仓库根目录运行`gradlew.bat :app:assembleRelease`可构建通用包。兼容现有CLM的发行包通过本机受控的`build-local.ps1`注入加密读取材料，可选用`-ClmPlaybackKeyFile <本地路径>`指定受控输入。覆盖安装需要原发行签名。
 

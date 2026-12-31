@@ -14,6 +14,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.datasource.DefaultDataSource
@@ -33,6 +34,18 @@ internal fun reuseMusicSession(key: String, active: Boolean, selected: String?, 
     active && key == selected && key == media &&
         (state == Player.STATE_READY || state == Player.STATE_BUFFERING)
 
+// Media3's float pipeline bypasses Sonic. Keep the software time stretcher for all non-unit speeds.
+internal fun floatMusic(speed: Float, failed: Boolean) = speed == 1f && !failed
+
+internal fun retryMusicOutput(floating: Boolean, code: Int) = floating && when (code) {
+    PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+    PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
+    PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+    PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+    PlaybackException.ERROR_CODE_DECODING_FAILED -> true
+    else -> false
+}
+
 internal fun previousTrack(keys: Sequence<String>, current: String?, exists: (String) -> Boolean) =
     keys.firstOrNull { it != current && exists(it) }
 
@@ -45,7 +58,14 @@ internal class MusicPlayback private constructor(context: Context) {
     fun setRate(key: String, rate: Float?, single: Boolean) {
         if (current?.key != key) return
         if (rate == null) rates.follow(key) else rates.choose(key, rate, single)
-        engine?.setPlaybackSpeed(speed)
+        val player = engine
+        val song = current
+        if (player != null && song != null && isSelectedMedia(player) &&
+            player.playbackState in listOf(Player.STATE_READY, Player.STATE_BUFFERING)) {
+            if (floatMusic(speed, failedFloat) != floating) {
+                reopen(song, player.currentPosition, player.playWhenReady)
+            } else player.setPlaybackSpeed(speed)
+        }
         changed()
     }
 
@@ -94,6 +114,8 @@ internal class MusicPlayback private constructor(context: Context) {
     private var restoreIndexedSongs = true
     private val tick = Runnable { pulse() }
     private var engine: ExoPlayer? = null
+    private var floating = false
+    private var failedFloat = false
     private var catalog = MusicCatalog(emptyList(), false, false, browseSeed)
     private var earlyOrder: List<MusicStore.Song>? = null
     val preparingLibrary get() = earlyOrder != null
@@ -472,11 +494,12 @@ internal class MusicPlayback private constructor(context: Context) {
     }
 
     private fun buildPlayer(dsd: Boolean): ExoPlayer {
-        if (!dsd) return configure(ExoPlayer.Builder(app).build())
+        floating = floatMusic(speed, failedFloat)
         lateinit var player: ExoPlayer
-        val output = DsdOutput(app) {
+        val output = if (!dsd) DefaultRenderersFactory(app) else DsdOutput(app) {
             main.post { if (engine === player && current?.isDsd == true) blockDsd() }
         }
+        output.setEnableAudioFloatOutput(floating)
         player = ExoPlayer.Builder(app, output).build()
         return configure(player)
     }
@@ -514,7 +537,7 @@ internal class MusicPlayback private constructor(context: Context) {
             }
 
             override fun onPlaybackStateChanged(state: Int) {
-                if (state != player.playbackState || !isSelectedMedia(player)) return
+                if (this@MusicPlayback.engine !== player || state != player.playbackState || !isSelectedMedia(player)) return
                 if (state == Player.STATE_ENDED && isActive && counted) {
                     save()
                     if (!next()) pause()
@@ -522,9 +545,24 @@ internal class MusicPlayback private constructor(context: Context) {
                 changed()
             }
 
-            override fun onPlayWhenReadyChanged(value: Boolean, reason: Int) { changed() }
+            override fun onPlayWhenReadyChanged(value: Boolean, reason: Int) {
+                if (this@MusicPlayback.engine === player) changed()
+            }
             override fun onPlayerError(error: PlaybackException) {
-                problem = if (current?.isDsd == true) "请使用未压缩的单声道或立体声DSF/DFF" else "无法播放这首曲目"
+                if (this@MusicPlayback.engine !== player || !isSelectedMedia(player)) return
+                val song = current ?: return
+                if (retryMusicOutput(floating, error.errorCode)) {
+                    val resume = player.playWhenReady
+                    val at = player.currentPosition
+                    main.post {
+                        if (this@MusicPlayback.engine !== player || current?.key != song.key ||
+                            player.playerError !== error) return@post
+                        failedFloat = true
+                        reopen(song, at, resume && player.playWhenReady && isActive)
+                    }
+                    return
+                }
+                problem = if (song.isDsd) "请使用未压缩的单声道或立体声DSF/DFF" else "无法播放这首曲目"
                 changed()
             }
         })
@@ -557,11 +595,11 @@ internal class MusicPlayback private constructor(context: Context) {
         if (old?.key != song.key && push && old != null) previous.addLast(old.key)
         save()
         engine?.pause()
-        if (song.isDsd || old?.isDsd == true) {
-            engine?.release()
-            engine = null
-        }
+        failedFloat = false
         current = song
+        if (song.isDsd || old?.isDsd == true || floating != floatMusic(speed, false)) {
+            releaseEngine()
+        }
         problem = null
         counted = false
         request(song)
@@ -569,17 +607,41 @@ internal class MusicPlayback private constructor(context: Context) {
             blockDsd()
             return
         }
+        prepare(song, 0, true)
+    }
+
+    private fun releaseEngine() {
+        val old = engine
+        engine = null
+        main.removeCallbacks(tick)
+        listeningSong = null
+        old?.release()
+    }
+
+    // A change of sample representation is not a new play. Keep history, queue and paused state.
+    private fun reopen(song: MusicStore.Song, at: Long, play: Boolean) {
+        save()
+        releaseEngine()
+        if (song.isDsd && !hasCable(app)) return blockDsd()
+        prepare(song, at.coerceAtLeast(0), play)
+    }
+
+    private fun prepare(song: MusicStore.Song, at: Long, play: Boolean) {
         val player = engine ?: buildPlayer(song.isDsd).also { engine = it }
         val item = MediaItem.Builder().setUri(song.uri).setMediaId(song.key).build()
         if (song.isDsd) {
+            val floatSource = floating
             val source = ProgressiveMediaSource.Factory(DefaultDataSource.Factory(app),
-                androidx.media3.extractor.ExtractorsFactory { arrayOf(DsdExtractor()) })
+                androidx.media3.extractor.ExtractorsFactory { arrayOf(DsdExtractor(floatSource)) })
             player.setMediaSource(source.createMediaSource(item))
         } else player.setMediaItem(item)
+        if (at > 0) player.seekTo(at)
         player.setPlaybackSpeed(speed)
         player.prepare()
-        AudioMediaService.ensureRunning(app)
-        player.play()
+        if (play) {
+            AudioMediaService.ensureRunning(app)
+            player.play()
+        }
         changed()
     }
 

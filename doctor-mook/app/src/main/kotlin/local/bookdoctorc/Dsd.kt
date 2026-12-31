@@ -108,64 +108,113 @@ internal data class Dsd(val offset: Long, val channels: Int, val rate: Int, val 
     }
 }
 
-/** Blackman-windowed low pass before decimation. Each lookup sums eight signed one-bit samples. */
-internal class DsdDecoder(private val format: Dsd) {
+/** Linear phase, 24 output periods. The centre is halfway between two one-bit samples. */
+internal class DsdDecoder(private val format: Dsd, private val floating: Boolean = true) {
+    companion object {
+        const val DELAY = 12
+        private const val SCALE = 1 shl 30
+        private val reverse = IntArray(256) { Integer.reverse(it) ushr 24 }
+
+        // Modified Bessel I0, used only when building the Kaiser window.
+        private fun i0(x: Double): Double {
+            var term = 1.0
+            var sum = 1.0
+            for (n in 1..32) {
+                term *= x * x / (4.0 * n * n)
+                sum += term
+                if (term < 1e-16 * sum) break
+            }
+            return sum
+        }
+
+        internal fun kernel(format: Dsd): DoubleArray {
+            val count = format.step * 8 * DELAY * 2
+            val cutoff = (if (format.pcmRate == 88200) 31800.0 else 33500.0) / format.rate
+            val taps = DoubleArray(count) { i ->
+                val x = i - (count - 1) * 0.5
+                val r = x * 2 / (count - 1)
+                sin(2 * PI * cutoff * x) / (PI * x) * i0(9.7 * sqrt(1 - r * r))
+            }
+            val dc = taps.sum()
+            for (i in taps.indices) taps[i] /= dc
+            return taps
+        }
+    }
+
+    val sampleBytes = if (floating) 4 else 2
     private val stride = format.step
-    private val bytes = stride * 16
-    private val history = Array(format.channels) { ByteArray(bytes * 2) }
+    private val half = stride * DELAY
+    private val bytes = half * 2
+    private val history = Array(format.channels) { IntArray(bytes * 2) }
+    private val mirrored = Array(format.channels) { IntArray(bytes * 2) }
     private var cursor = 0
-    private val weights: FloatArray
+    private val weights = IntArray(half * 256)
 
     init {
-        val cutoff = 30000.0 / format.rate
-        val taps = DoubleArray(bytes * 8) { i ->
-            val x = i - (bytes * 8 - 1) * 0.5
-            val a = 2 * PI * i / (bytes * 8 - 1)
-            sin(2 * PI * cutoff * x) / (PI * x) * (0.42 - 0.5 * cos(a) + 0.08 * cos(2 * a))
-        }
-        val scale = 32767 / taps.sum()
-        weights = FloatArray(bytes * 256)
-        for (i in 0 until bytes) {
-            val base = i * 256
-            var zero = 0.0
-            for (bit in 0..7) zero -= taps[8 * i + bit]
-            weights[base] = (zero * scale).toFloat()
-            for (value in 1..255) {
-                val b = Integer.numberOfTrailingZeros(value)
-                // Accumulate in time order for both wire orders to keep the PCM bit-identical.
-                val index = if (format.lsb) value else Integer.reverse(value) ushr 24
-                val bit = if (format.lsb) b else 7 - b
-                weights[base + index] = weights[base + (index xor (1 shl bit))] +
-                    (2 * scale * taps[8 * i + b]).toFloat()
+        // Symmetry halves the table. Round once per byte, never once per bit.
+        val taps = kernel(format)
+        var bound = 0L
+        for (i in 0 until half) {
+            var peak = 0
+            for (value in 0..255) {
+                var sum = 0.0
+                for (bit in 0..7) {
+                    val tap = taps[8 * i + bit]
+                    sum += if (value and (1 shl bit) != 0) tap else -tap
+                }
+                val weight = (sum * SCALE).roundToInt()
+                weights[i * 256 + value] = weight
+                peak = max(peak, abs(weight))
             }
+            bound += 2L * peak
         }
+        check(bound <= Int.MAX_VALUE)
         reset()
     }
 
     fun reset() {
         cursor = 0
-        history.forEach { it.fill(if (format.lsb) 0x69 else 0x96.toByte()) }
+        history.forEach { it.fill(0x69) }
+        mirrored.forEach { it.fill(0x96) }
     }
 
-    fun decode(data: ByteArray, frames: Int, pcm: ByteArray) {
+    // A null input drains the tail using alternating DSD silence.
+    fun decode(data: ByteArray?, frames: Int, pcm: ByteArray) {
         var out = 0
         val channels = format.channels
         val jump = if (format.planar) 1 else channels
         for (frame in 0 until frames) {
             for (ch in 0 until channels) {
                 val ring = history[ch]
+                val mirror = mirrored[ch]
                 var p = frame * stride * jump + if (format.planar) ch * format.block else ch
                 for (i in cursor until cursor + stride) {
-                    ring[i] = data[p]
-                    ring[i + bytes] = data[p]
+                    val raw = if (data == null) 0x69 else data[p].toInt() and 255
+                    val value = if (format.lsb || data == null) raw else reverse[raw]
+                    ring[i] = value
+                    ring[i + bytes] = value
+                    mirror[i] = reverse[value]
+                    mirror[i + bytes] = mirror[i]
                     p += jump
                 }
-                var sum = 0f
-                var k = cursor + stride
-                for (i in 0 until bytes) sum += weights[(i shl 8) + (ring[k++].toInt() and 255)]
-                val sample = sum.roundToInt().coerceIn(-32768, 32767)
+                var sum = 0
+                var left = cursor + stride
+                var right = left + bytes - 1
+                for (i in 0 until half) {
+                    val base = i shl 8
+                    sum += weights[base + ring[left++]] + weights[base + mirror[right--]]
+                }
+                val sample = if (floating) {
+                    (sum.toFloat() / SCALE).coerceIn(-1f, 1f).toRawBits()
+                } else {
+                    ((sum + (1 shl 14)) shr 15).coerceIn(-32768, 32767)
+                }
                 pcm[out++] = sample.toByte()
                 pcm[out++] = (sample shr 8).toByte()
+                if (floating) {
+                    pcm[out++] = (sample shr 16).toByte()
+                    pcm[out++] = (sample shr 24).toByte()
+                }
             }
             cursor += stride
             if (cursor == bytes) cursor = 0

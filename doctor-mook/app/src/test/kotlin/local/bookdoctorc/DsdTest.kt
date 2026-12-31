@@ -85,8 +85,8 @@ class DsdTest {
                 interleaved[k] = (interleaved[k].toInt() or (bit shl (7 - i % 8))).toByte()
             }
         }
-        val a = DsdDecoder(f)
-        val b = DsdDecoder(g)
+        val a = DsdDecoder(f, false)
+        val b = DsdDecoder(g, false)
         val x = ByteArray(4096)
         val y = ByteArray(4096)
         repeat(2) {
@@ -107,7 +107,7 @@ class DsdTest {
         }
         a.reset()
         a.decode(planar, 1024, x)
-        DsdDecoder(f).decode(planar, 1024, y)
+        DsdDecoder(f, false).decode(planar, 1024, y)
         assertArrayEquals(x, y)
     }
 }
