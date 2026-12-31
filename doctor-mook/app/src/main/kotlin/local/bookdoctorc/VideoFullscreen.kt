@@ -93,10 +93,8 @@ internal class VideoFullscreen(
             super.onMeasure(widthSpec, heightSpec)
         }
     }
-    private val originalOrientation = activity.requestedOrientation
-    private val originalRotation = activity.window.attributes.rotationAnimation
-    private val startedWide = activity.resources.configuration.orientation ==
-        android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    private var originalRotation = 0
+    private var startedWide = false
     private var ownsOrientation = false
     private var returnPending = false
     private val resumeReturn = Runnable {
@@ -330,6 +328,8 @@ internal class VideoFullscreen(
         setOnDismissListener {
             releaseOrientation()
             stopMotion()
+            pausedFrame = null
+            still.setImageDrawable(null)
             root.removeCallbacks(hideControls)
             playback.removeObserver(observer)
             restoreInline()
@@ -364,8 +364,29 @@ internal class VideoFullscreen(
         if (fraction == 0f && !trackingBack) animateTo(1f)
     }
 
+    private data class PausedFrame(val source: android.net.Uri?, val chapter: Int, val time: Long)
+    private var pausedFrame: PausedFrame? = null
+
+    // A stopped window can lose the texture while a paused decoder has no more
+    // frames to send. Keep just this frame in the existing transition layer.
+    fun holdPausedFrame() {
+        if (closing || pausedFrame != null || !handedOff || !playback.videoFrameReady ||
+            playback.wantsPlayback || !video.isAvailable || video.width < 1 || video.height < 1) return
+        val scale = minOf(1f, 1280f / maxOf(video.width, video.height))
+        val image = video.getBitmap(maxOf(1, (video.width * scale).roundToInt()),
+            maxOf(1, (video.height * scale).roundToInt())) ?: return
+        pausedFrame = PausedFrame(playback.displayItem?.uri, playback.selected, playback.position)
+        still.setImageBitmap(image)
+        still.visibility = View.VISIBLE
+    }
+
     override fun onStart() {
         super.onStart()
+        // This dialog is prewarmed. Only the actual entry has current window geometry.
+        originalRotation = activity.window.attributes.rotationAnimation
+        startedWide = PageOrientation.returnWide(activity.pageOrientation(),
+            activity.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE)
+        ownsOrientation = true
         if (Build.VERSION.SDK_INT >= 33) installBackHandler()
         WindowCompat.getInsetsController(window!!, root).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -524,7 +545,6 @@ internal class VideoFullscreen(
         val orientation = if (ratio > 1f) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
         if (activity.requestedOrientation == orientation) return
-        ownsOrientation = true
         // The stage already turned during the transition. Let the OS take over
         // the real screen axes so neither horizontal edge is the Home edge.
         for (target in listOfNotNull(activity.window, window)) {
@@ -542,7 +562,7 @@ internal class VideoFullscreen(
         ownsOrientation = false
         if (!activity.isDestroyed) {
             activity.window.attributes = activity.window.attributes.apply { rotationAnimation = originalRotation }
-            activity.requestedOrientation = originalOrientation
+            activity.restorePageOrientation()
         }
     }
 
@@ -650,7 +670,7 @@ internal class VideoFullscreen(
         if (closing) return
         closing = true
         if (!inline.isAttachedToWindow || fraction == 0f) closeImmediately()
-        else if (ownsOrientation && (root.width > root.height) != startedWide) {
+        else if (ownsOrientation && !activity.isInMultiWindowMode && (root.width > root.height) != startedWide) {
             stopMotion()
             returnPending = true
             root.postDelayed(resumeReturn, 450)
@@ -717,7 +737,12 @@ internal class VideoFullscreen(
             dismiss()
             return
         }
-        if (handedOff && playback.videoFrameReady && still.visibility == View.VISIBLE) {
+        val held = pausedFrame
+        val discard = if (held == null) handedOff && playback.videoFrameReady
+            else playback.wantsPlayback || held.source != playback.displayItem?.uri ||
+                held.chapter != playback.selected || held.time != playback.position
+        if (discard && still.visibility == View.VISIBLE) {
+            pausedFrame = null
             still.visibility = View.INVISIBLE
             still.setImageDrawable(null)
         }

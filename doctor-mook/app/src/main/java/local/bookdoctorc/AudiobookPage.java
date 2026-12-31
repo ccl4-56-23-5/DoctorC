@@ -56,6 +56,10 @@ final class AudiobookPage {
 
     boolean isFullscreen() { return fullscreen != null && fullscreen.isShowing(); }
 
+    void onHostPause() {
+        if (isFullscreen()) fullscreen.holdPausedFrame();
+    }
+
     boolean exitFullscreen() {
         if (!isFullscreen()) return false;
         fullscreen.dismiss();

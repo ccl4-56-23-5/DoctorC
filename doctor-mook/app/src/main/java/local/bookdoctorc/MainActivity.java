@@ -146,6 +146,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        restorePageOrientation();
         windowConfig = new android.content.res.Configuration(getResources().getConfiguration());
         if (state != null) movingBatch = state.getString("movingBatch");
         if (Build.VERSION.SDK_INT >= 29) bookNavigationContrast = getWindow().isNavigationBarContrastEnforced();
@@ -2576,8 +2577,25 @@ public final class MainActivity extends Activity {
                 android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, backCallback);
     }
 
+    int pageOrientation() {
+        return PageOrientation.request(getResources().getConfiguration().smallestScreenWidthDp, isInMultiWindowMode());
+    }
+
+    // Fullscreen video is the only temporary override. An Activity restored by the
+    // system can inherit that override even if the video is no longer available.
+    void restorePageOrientation() {
+        int target = pageOrientation();
+        if (getRequestedOrientation() != target) setRequestedOrientation(target);
+    }
+
+    @Override public void onMultiWindowModeChanged(boolean multiWindow, android.content.res.Configuration config) {
+        super.onMultiWindowModeChanged(multiWindow, config);
+        if (audioPage == null || !audioPage.isFullscreen()) restorePageOrientation();
+    }
+
     @Override public void onConfigurationChanged(android.content.res.Configuration config) {
         super.onConfigurationChanged(config);
+        if (audioPage == null || !audioPage.isFullscreen()) restorePageOrientation();
         int changes = windowConfig.updateFrom(config);
         if ((changes & ~android.content.pm.ActivityInfo.CONFIG_UI_MODE) == 0) {
             // An app theme button already restyled this window. Don't recreate it for
@@ -2625,6 +2643,7 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        if (audioPage == null || !audioPage.isFullscreen()) restorePageOrientation();
         resumed = true;
         LibraryChanges.listen(this, libraryChange);
         if (bookIndexReady) refreshBookSources();
@@ -2648,6 +2667,7 @@ public final class MainActivity extends Activity {
         LibraryChanges.stop(this, libraryChange);
         libraryChecks.forEach(root::removeCallbacks);
         playback.setForeground(false);
+        if (audioPage != null) audioPage.onHostPause();
         music.save(false);
         if(reader!=null){reader.stopClock();reader.persist(false);}
         super.onPause();
