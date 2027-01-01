@@ -144,7 +144,7 @@ class ClmPlayback private constructor(context: Context) {
             if (playing != value) {
                 if (playing) {
                     checkpoint()
-                    if (controller.isActive()) position = controller.currentPosition()
+                    if (controller.isActive() && duration > 0) position = controller.currentPosition()
                     save()
                     main.removeCallbacks(tick)
                 }
@@ -168,7 +168,7 @@ class ClmPlayback private constructor(context: Context) {
         }
         controller.onPlaybackIntentChanged = ::notifyChanged
         controller.onLoading = { loading -> preparing = loading; notifyChanged() }
-        controller.onCompleted = { next() }
+        controller.onCompleted = ::completeTrack
         controller.onError = { message -> error = message; notifyChanged() }
         // A persisted URI and a decodable cached poster do not establish that a file is still live.
         refresh()
@@ -339,9 +339,8 @@ class ClmPlayback private constructor(context: Context) {
             val loaded = runCatching {
                 val book = ClmArchiveReader.read(app, item.uri, cancellation)
                 try {
-                    val previous = if (fresh) null else (prefs.getString("resume:" + book.id, null)
-                        ?: ModuleTransfer.resume(library.readableDatabase, book.id))?.split('|')
-                    val index = previous?.firstOrNull()?.toIntOrNull()?.coerceIn(book.tracks.indices) ?: 0
+                    val previous = bookmark(book.id)?.takeIf { it.index in book.tracks.indices }
+                    val index = if (fresh) 0 else previous?.index ?: 0
                     val hint = catalog.sizes.probe(book, index)
                     cancellation.throwIfCanceled()
                     main.post {
@@ -378,16 +377,15 @@ class ClmPlayback private constructor(context: Context) {
                     val revision = scanned[sourceId(item)]?.takeIf { sameRevision(it, item) } ?: item
                     catalog.remember(revision, book.title, book.cover)
                     trackNames = names
-                    val previous = if (fresh) null else (prefs.getString("resume:" + book.id, null)
-                        ?: ModuleTransfer.resume(library.readableDatabase, book.id))?.split('|')
-                    selected = previous?.getOrNull(0)?.toIntOrNull()?.coerceIn(book.tracks.indices) ?: 0
-                    position = previous?.getOrNull(1)?.toLongOrNull()?.coerceAtLeast(0) ?: 0
-                    hasResume = previous != null && previous.getOrNull(2) == "saved"
+                    val previous = bookmark(book.id)?.takeIf { it.index in book.tracks.indices }
+                    selected = previous?.index ?: 0
+                    position = previous?.offset ?: 0L
+                    hasResume = previous?.offset != null
                     duration = PlaybackPresentation.restoredLength(
                         hasResume, selected, prefs.getInt("heard_track:" + book.id, -1),
                         prefs.getLong("heard_duration:" + book.id, 0L), position
                     )
-                    if (auto) playTrack(selected, fresh) else loadComments(book, book.tracks[selected])
+                    if (auto) playTrack(if (fresh) 0 else selected) else loadComments(book, book.tracks[selected])
                 }, onFailure = { error = it.localizedMessage ?: "无法打开 CLM" })
                 notifyChanged()
             }
@@ -425,26 +423,32 @@ class ClmPlayback private constructor(context: Context) {
         MusicPlayback.claimPodcast(app)
         AudioMediaService.ensureRunning(app)
         if (controller.isActive()) {
-            if (controller.isEnded() || window().reachesOutro(position)) next()
+            if (controller.isEnded() || window().reachesOutro(position)) completeTrack()
             else {
                 controller.resume()
                 notifyChanged()
             }
         } else {
-            playTrack(selected, false)
+            playTrack(selected)
         }
     }
 
-    fun selectTrack(index: Int) = playTrack(index, true)
+    private fun bookmark(key: String): ClmBookmark? = ClmBookmark.parse(
+        prefs.getString("resume:$key", null) ?: ModuleTransfer.resume(library.readableDatabase, key)
+    )
 
-    private fun playTrack(index: Int, fresh: Boolean) {
+    fun selectTrack(index: Int) = playTrack(index)
+
+    private fun playTrack(index: Int) {
         val book = archive ?: return
         if (opening || index !in book.tracks.indices) return
         MusicPlayback.claimPodcast(app)
         AudioMediaService.ensureRunning(app)
         saveCurrent()
         controller.pause()
-        val offset = if (!fresh && index == selected && hasResume) position else null
+        // saveCurrent also promotes the last pre-upgrade album bookmark before we leave it.
+        val offset = if (index == selected) position.takeIf { hasResume }
+            else bookmark(ClmBookmark.key(book.id, index))?.takeIf { it.index == index }?.offset
         selected = index
         loadComments(book, book.tracks[index])
         position = offset ?: 0
@@ -463,6 +467,19 @@ class ClmPlayback private constructor(context: Context) {
         if (selected > 0) selectTrack(selected - 1)
     }
 
+    private fun completeTrack() {
+        // Only actual completion (including the configured outro) retires this bookmark.
+        controller.pause()
+        duration = 0L
+        position = 0L
+        hasResume = false
+        save()
+        if (canSkipNext) next() else {
+            controller.stop()
+            notifyChanged()
+        }
+    }
+
     fun next() {
         val book = archive ?: return
         if (opening) return
@@ -471,17 +488,7 @@ class ClmPlayback private constructor(context: Context) {
             selectTrack(next)
             return
         }
-        val album = nextAlbum()
-        if (album != null) {
-            open(album, auto = true, fresh = true)
-        } else {
-            saveCurrent()
-            controller.stop()
-            position = 0
-            hasResume = false
-            save()
-            notifyChanged()
-        }
+        nextAlbum()?.let { open(it, auto = true, fresh = true) }
     }
 
     private fun nextAlbum(): LibraryItem? = current?.let { following[sourceId(it)] }
@@ -547,7 +554,9 @@ class ClmPlayback private constructor(context: Context) {
 
     private fun save() {
         val id = albumId ?: return
-        val update = prefs.edit().putString("resume:" + id, "$selected|$position|" + if (hasResume) "saved" else "fresh")
+        val mark = ClmBookmark(selected, position.takeIf { hasResume })
+        val update = prefs.edit()
+        mark.write(id) { key, value -> update.putString("resume:$key", value) }
         if (hasResume && duration > 0 && prefs.getInt("heard_track:" + id, -1) == selected) {
             update.putLong("heard_duration:" + id, duration)
         }

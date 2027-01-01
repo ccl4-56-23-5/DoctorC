@@ -142,7 +142,7 @@ internal class MigrationRestore(private val context: Context) {
         val saved = data.getJSONObject("progress")
         for (key in saved.keys()) {
             val progress = saved.getString(key)
-            if (key.matches(Regex("[0-9a-f]{32}")) && progress.matches(Regex("[0-9]{1,6}\\|[0-9]{1,18}\\|(saved|fresh)"))) {
+            if (ClmBookmark.canImport(key, progress)) {
                 db.execSQL("INSERT OR IGNORE INTO migration_clm_resume(album,progress) VALUES(?,?)", arrayOf(key, progress))
             }
         }

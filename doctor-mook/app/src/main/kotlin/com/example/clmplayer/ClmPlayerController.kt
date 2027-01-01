@@ -147,8 +147,7 @@ internal class ClmPlayerController(private val context: Context) {
                     prepared = true
                     val duration = media.duration.coerceAtLeast(0L)
                     val window = PlaybackWindow.create(duration, introMs, outroMs)
-                    val startAt = window.startAt(resumeMs)
-                    if (window.reachesOutro(startAt) && media.playWhenReady) { finish(media); return }
+                    val startAt = window.resumeStart(resumeMs)
                     media.seekTo(startAt)
                     onPrepared?.invoke(duration, startAt)
                 }

@@ -4,6 +4,11 @@ package com.example.clmplayer
 internal data class PlaybackWindow(val durationMs: Long, val introMs: Long, val outroStartMs: Long?) {
     fun startAt(resumeMs: Long?): Long = (resumeMs ?: introMs).coerceIn(0L, durationMs)
 
+    // A stale end position or a changed outro setting must not bounce back to the next track.
+    fun resumeStart(resumeMs: Long?): Long = startAt(resumeMs?.takeIf {
+        it in 0 until durationMs && !reachesOutro(it)
+    })
+
     fun reachesOutro(positionMs: Long): Boolean =
         outroStartMs?.let { positionMs >= it } ?: false
 
