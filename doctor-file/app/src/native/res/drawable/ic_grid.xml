@@ -1,6 +1,13 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
-    <path android:strokeColor="#202124" android:strokeWidth="1.65"
-        android:strokeLineCap="round" android:strokeLineJoin="round"
-        android:pathData="M3.5,3.5 h3 v3 h-3 Z M3.5,10.5 h3 v3 h-3 Z M3.5,17.5 h3 v3 h-3 Z M10.5,3.5 h3 v3 h-3 Z M10.5,10.5 h3 v3 h-3 Z M10.5,17.5 h3 v3 h-3 Z M17.5,3.5 h3 v3 h-3 Z M17.5,10.5 h3 v3 h-3 Z M17.5,17.5 h3 v3 h-3 Z" />
+    <path android:fillColor="#202124"
+        android:pathData="M2.7,4.1 q0,-1.4 1.4,-1.4 h1.8 q1.4,0 1.4,1.4 v1.8 q0,1.4 -1.4,1.4 h-1.8 q-1.4,0 -1.4,-1.4 Z
+            M9.7,4.1 q0,-1.4 1.4,-1.4 h1.8 q1.4,0 1.4,1.4 v1.8 q0,1.4 -1.4,1.4 h-1.8 q-1.4,0 -1.4,-1.4 Z
+            M16.7,4.1 q0,-1.4 1.4,-1.4 h1.8 q1.4,0 1.4,1.4 v1.8 q0,1.4 -1.4,1.4 h-1.8 q-1.4,0 -1.4,-1.4 Z
+            M2.7,11.1 q0,-1.4 1.4,-1.4 h1.8 q1.4,0 1.4,1.4 v1.8 q0,1.4 -1.4,1.4 h-1.8 q-1.4,0 -1.4,-1.4 Z
+            M9.7,11.1 q0,-1.4 1.4,-1.4 h1.8 q1.4,0 1.4,1.4 v1.8 q0,1.4 -1.4,1.4 h-1.8 q-1.4,0 -1.4,-1.4 Z
+            M16.7,11.1 q0,-1.4 1.4,-1.4 h1.8 q1.4,0 1.4,1.4 v1.8 q0,1.4 -1.4,1.4 h-1.8 q-1.4,0 -1.4,-1.4 Z
+            M2.7,18.1 q0,-1.4 1.4,-1.4 h1.8 q1.4,0 1.4,1.4 v1.8 q0,1.4 -1.4,1.4 h-1.8 q-1.4,0 -1.4,-1.4 Z
+            M9.7,18.1 q0,-1.4 1.4,-1.4 h1.8 q1.4,0 1.4,1.4 v1.8 q0,1.4 -1.4,1.4 h-1.8 q-1.4,0 -1.4,-1.4 Z
+            M16.7,18.1 q0,-1.4 1.4,-1.4 h1.8 q1.4,0 1.4,1.4 v1.8 q0,1.4 -1.4,1.4 h-1.8 q-1.4,0 -1.4,-1.4 Z" />
 </vector>

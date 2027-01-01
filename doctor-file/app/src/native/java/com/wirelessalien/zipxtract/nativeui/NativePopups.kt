@@ -51,7 +51,8 @@ class NativePopups(private val activity:Activity){
         // The trailing button and a tap on the file itself belong to the same row.
         val fileRow = when (anchor?.id) {
             R.id.file_row -> anchor
-            R.id.file_trailing -> (anchor?.parent as? View)?.takeIf { it.id == R.id.file_row }
+            R.id.file_trailing -> generateSequence(anchor.parent as? View) { it.parent as? View }
+                .firstOrNull { it.id == R.id.file_row }
             else -> null
         }
         val source = fileRow?.visibleBounds() ?: anchor?.visibleBounds() ?: Rect()

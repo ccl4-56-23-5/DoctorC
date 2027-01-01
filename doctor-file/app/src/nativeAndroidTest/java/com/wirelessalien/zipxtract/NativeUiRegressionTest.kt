@@ -220,7 +220,7 @@ class NativeUiRegressionTest {
                     channels.maxOrNull()!!-channels.minOrNull()!!<=10
                 })
                 bitmap.recycle()
-            }else if(key in setOf("transfer","computerInbox","computerTrust","transferDiscovery","extractAction","settings")){
+            }else if(key in setOf("transfer","computerInbox","computerTrust","transferDiscovery","extractAction","settings","sort","bookmark","grid","gridMore","gridCircle","list")){
                 assertTrue("$key is a packaged vector",art is android.graphics.drawable.VectorDrawable)
             }else{
                 assertTrue("$key is a packaged raster",art is android.graphics.drawable.BitmapDrawable)
@@ -232,7 +232,8 @@ class NativeUiRegressionTest {
         assertTrue("Renamer artwork is explicitly packaged", "rename" in Art.keys)
         assertTrue("settings" in Art.keys)
         assertTrue(Art.keys.containsAll(setOf("transfer", "computerInbox", "computerTrust", "transferDiscovery")))
-        assertEquals(37,Art.keys.size)
+        assertTrue(Art.keys.containsAll(setOf("sort","bookmark","grid","gridMore","gridCircle","list")))
+        assertEquals(42,Art.keys.size)
         assertThrows(ClassNotFoundException::class.java){Class.forName("com.wirelessalien.zipxtract.nativeui.LineIcon")}
     }
     @Test fun transferCardsShowDifferentRoutesAndThemedArtwork() {

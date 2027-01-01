@@ -507,8 +507,10 @@ class MainActivity:FileActionActivity(){
     }
     private fun buildTop():View{
         val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL;clipChildren=false;clipToPadding=false}
-        fun add(icon:String,description:String,leading:Boolean=false,action:()->Unit){
-            row.addView(topGlassButton(icon,description,action),LinearLayout.LayoutParams(dp(48),dp(48)).apply{
+        fun add(icon:String,description:String,leading:Boolean=false,state:String?=null,action:()->Unit){
+            val button = topGlassButton(icon,description,action)
+            if (state != null) ViewCompat.setStateDescription(button, state)
+            row.addView(button,LinearLayout.LayoutParams(dp(48),dp(48)).apply{
                 if(leading)rightMargin=dp(8)else leftMargin=dp(6)
             })
         }
@@ -534,8 +536,8 @@ class MainActivity:FileActionActivity(){
             }
         } else {
             if (layoutKey() != null) {
-                if (isGrid()) add("list", "切换到列表", action = ::toggleLayout)
-                else add("grid", "切换到九宫格", action = ::toggleLayout)
+                if (isGrid()) add("grid", "切换到列表", state = "九宫格", action = ::toggleLayout)
+                else add("list", "切换到九宫格", state = "列表", action = ::toggleLayout)
                 add("sort", "排序", action = ::showSort)
             }
             if (page != Page.SETTINGS) add("more", "更多选项", action = ::showMore)
@@ -1820,11 +1822,29 @@ class MainActivity:FileActionActivity(){
             trailing.accessible(getString(R.string.bookmark_options, item.title))
             return
         }
-        val label=if(chosen)"check"else if(selectionCount()>0)"circle"else if(item.file!=null&&!item.directory)"more"else"chevron"
-        val description=if(chosen)"取消选择"else if(selectionCount()>0)"选择"else "更多"
+        val tile = item.file != null && isGrid()
+        val selecting = selectionCount() > 0
+        val label = when {
+            chosen -> "check"
+            selecting && tile -> "gridCircle"
+            selecting -> "circle"
+            tile -> "gridMore"
+            item.file != null && !item.directory -> "more"
+            else -> "chevron"
+        }
+        if (tile) {
+            // Keep the touch area while placing the dots clear of the centred thumbnail.
+            if (selecting || chosen) trailing.setPaddingRelative(dp(14),dp(3),dp(4),dp(15))
+            else trailing.setPaddingRelative(dp(17),0,dp(3),dp(20))
+        }
         trailing.setImageDrawable(Art.drawable(this,label))
-        trailing.accessible(description)
-        trailing.imageAlpha=if(chosen)255 else if(selectionCount()>0)77 else 170
+        trailing.accessible(if(chosen)"取消选择"else if(selecting)"选择"else "更多")
+        trailing.imageAlpha = when {
+            chosen -> 255
+            selecting && tile -> 150
+            selecting -> 77
+            else -> 170
+        }
     }
     private fun emptyView(item: Item): View = emptyState(item.title, item.subtitle, item.icon)
     private fun showSort(){
@@ -1921,9 +1941,7 @@ class MainActivity:FileActionActivity(){
         if (tile) {
             val top = FrameLayout(this)
             top.addView(icon, FrameLayout.LayoutParams(dp(56),dp(56),Gravity.CENTER))
-            top.addView(trailing, FrameLayout.LayoutParams(dp(36),dp(40),Gravity.END or Gravity.TOP))
-            trailing.setPadding(dp(8),dp(10),dp(8),dp(10))
-            trailing.background = colors.background(colors.surface,dp(18).toFloat())
+            top.addView(trailing, FrameLayout.LayoutParams(dp(40),dp(40),Gravity.END or Gravity.TOP))
             outer.addView(top,LinearLayout.LayoutParams(-1,dp(76)))
             name.textSize = 14f
             name.gravity = Gravity.CENTER_HORIZONTAL

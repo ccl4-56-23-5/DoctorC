@@ -1,16 +1,23 @@
 package com.wirelessalien.zipxtract
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.Drawable
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.TextView
+import androidx.core.view.ViewCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.wirelessalien.zipxtract.activity.MainActivity
+import com.wirelessalien.zipxtract.nativeui.Art
 import org.junit.*
 import org.junit.Assert.*
 import org.junit.runner.RunWith
@@ -115,6 +122,63 @@ class Navigation113Test {
             var found=false;scenario!!.onActivity{a->found=all(a.recycler).filterIsInstance<TextView>().any{it.text.toString()=="ordinary.txt"}};found
         }
     }
+    private fun assertIcon(view: ImageView, expected: String) {
+        // Compare the silhouettes at a fixed size without changing a live view's drawable.
+        fun silhouette(source: Drawable): IntArray {
+            val drawable = source.constantState!!.newDrawable(view.resources).mutate()
+            val bitmap = Bitmap.createBitmap(48,48,Bitmap.Config.ARGB_8888)
+            drawable.alpha = 255
+            drawable.setBounds(0,0,48,48)
+            drawable.draw(Canvas(bitmap))
+            val pixels = IntArray(48*48)
+            bitmap.getPixels(pixels,0,48,0,0,48,48)
+            bitmap.recycle()
+            return IntArray(pixels.size) { pixels[it] ushr 24 }
+        }
+        val reference = silhouette(Art.drawable(view.context,expected))
+        val actual = silhouette(view.drawable)
+        assertTrue("Empty $expected",reference.sum() > 0)
+        // VectorDrawable caches can round the antialiased edges differently after display.
+        val difference = reference.indices.sumOf { kotlin.math.abs(reference[it] - actual[it]) }
+        assertTrue("Expected $expected, alpha error $difference/${reference.sum()}", difference < reference.sum() / 8)
+    }
+
+    @Test fun gridCornerActionsAndSelection() {
+        prefs.edit().putBoolean("directory_grid",true).commit()
+        File(root,"child").mkdir()
+        launch()
+        expectRealDirectory()
+        fun row(a: MainActivity, name: String) = all(a.recycler).first { view ->
+            view.id == R.id.file_row && view.findViewById<TextView>(R.id.file_title)?.text?.toString() == name
+        }
+        fun corner(a: MainActivity, name: String) = row(a,name).findViewById<ImageButton>(R.id.file_trailing)
+        for (name in listOf("child","ordinary.txt")) {
+            scenario!!.onActivity { a ->
+                val button = corner(a,name)
+                assertIcon(button,"gridMore")
+                assertTrue(button.performClick())
+            }
+            assertTrue("Menu for $name", windowText("重命名"))
+            ins.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            SystemClock.sleep(380)
+        }
+        scenario!!.onActivity { assertTrue(row(it,"child").performLongClick()) }
+        fun expectButton(description: String, icon: String) {
+            await(description) {
+                var ok = false
+                scenario!!.onActivity { ok = corner(it,"child").contentDescription == description }
+                ok
+            }
+            scenario!!.onActivity { assertIcon(corner(it,"child"),icon) }
+        }
+        expectButton("取消选择","check")
+        scenario!!.onActivity {
+            assertIcon(corner(it,"ordinary.txt"),"gridCircle")
+            assertTrue(corner(it,"child").performClick())
+        }
+        expectButton("更多","gridMore")
+    }
+
     @Test fun toolbarAndIndependentGridPreferences() {
         prefs.edit().remove("directory_grid").remove("category_grid").commit()
         File(root, "child").mkdir()
@@ -128,6 +192,12 @@ class Navigation113Test {
                     matched = if (expected) manager?.spanCount == 3 else manager == null
                 }
                 matched
+            }
+            scenario!!.onActivity { a ->
+                val button = (field(a,"toolbarButtons") as List<*>)[1] as ViewGroup
+                assertEquals(if (expected) "九宫格" else "列表",ViewCompat.getStateDescription(button))
+                assertEquals(if (expected) "切换到列表" else "切换到九宫格",button.contentDescription)
+                assertIcon(all(button).filterIsInstance<ImageView>().single(),if (expected) "grid" else "list")
             }
         }
         grid(false)
