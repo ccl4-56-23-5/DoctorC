@@ -22,9 +22,9 @@ final class BookShelfHome {
     private final ShelfUi ui;
     private final Library library;
     private final DesignHome.Palette colors;
-    private final LinearLayout categories, contents;
+    private final LinearLayout categories;
+    private final SeriesSlide shelf;
     private final List<Library.Box> boxes;
-    private final TextView heading, total;
     private Library.Box selected;
     private boolean list;
     private int limit = PAGE_SIZE;
@@ -67,38 +67,20 @@ final class BookShelfHome {
         root.addView(rail);
 
         if (boxes.isEmpty()) {
-            heading = total = null;
-            contents = ui.column();
-            root.addView(contents);
+            shelf = null;
             TextView empty = ui.text("到「我的」导入TXT或EPUB", 14, colors.muted(), false);
             empty.setPadding(0, ui.dp(16), 0, ui.dp(12));
-            contents.addView(empty);
+            root.addView(empty);
             return;
         }
 
-        LinearLayout tools = ui.row();
-        heading = ui.text("", wide ? 28 : 21, colors.ink(), true);
-        heading.setTypeface(Typeface.create("serif", Typeface.BOLD));
-        DesignHome.truncate(heading);
-        androidx.core.view.ViewCompat.setAccessibilityHeading(heading, true);
-        tools.addView(heading, new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
-        total = ui.text("", 12, colors.muted(), false);
-        total.setPadding(0, 0, ui.dp(7), 0);
-        tools.addView(total);
-        TextView sort = DesignHome.action(ui, "排序", colors.accent(), colors.paper(), 8,
-                anchor -> activity.sortHomeBooks(selected, anchor));
-        tools.addView(sort);
-        ImageToggle toggle = new ImageToggle();
-        tools.addView(toggle.view);
         ui.spacer(root, 8);
-        root.addView(tools);
-        ui.spacer(root, 9);
-        contents = ui.column();
-        root.addView(contents);
-        draw();
+        shelf = new SeriesSlide(ui);
+        root.addView(shelf, new LinearLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP));
+        draw(false);
     }
 
-    private void draw() {
+    private void draw(boolean animate) {
         categories.removeAllViews();
         for (Library.Box box : boxes) {
             boolean current = box.id() == selected.id();
@@ -108,7 +90,7 @@ final class BookShelfHome {
                         selected = box;
                         limit = PAGE_SIZE;
                         activity.settings().edit().putLong("home_category", box.id()).apply();
-                        Transitions.replace(contents, v, this::draw);
+                        draw(true);
                     });
             chip.setSelected(current);
             chip.setOnLongClickListener(view -> { activity.homeCategoryMenu(box, view); return true; });
@@ -117,22 +99,36 @@ final class BookShelfHome {
             categories.addView(chip, chipSize);
         }
         List<Library.Book> books = library.books(selected);
-        heading.setText(selected.name());
-        total.setText(books.size() + " 本");
-        contents.removeAllViews();
-        if (books.isEmpty()) {
-            contents.addView(ui.text("这个分类还没有图书", 14, colors.muted(), false));
-            return;
-        }
+        LinearLayout page = ui.column();
+        LinearLayout tools = ui.row();
+        TextView heading = ui.text(selected.name(), TabletLayout.wide(ui) ? 28 : 21, colors.ink(), true);
+        heading.setTypeface(Typeface.create("serif", Typeface.BOLD));
+        DesignHome.truncate(heading);
+        androidx.core.view.ViewCompat.setAccessibilityHeading(heading, true);
+        tools.addView(heading, new LinearLayout.LayoutParams(0, ShelfUi.WRAP, 1));
+        TextView total = ui.text(books.size() + " 本", 12, colors.muted(), false);
+        total.setPadding(0, 0, ui.dp(7), 0);
+        tools.addView(total);
+        TextView sort = DesignHome.action(ui, "排序", colors.accent(), colors.paper(), 8,
+                anchor -> activity.sortHomeBooks(selected, anchor));
+        tools.addView(sort);
+        ImageToggle toggle = new ImageToggle();
+        tools.addView(toggle.view);
+        page.addView(tools);
+        ui.spacer(page, 9);
+        LinearLayout contents = ui.column();
+        page.addView(contents, new LinearLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP));
         int count = Math.min(books.size(), limit);
-        addBooks(contents, books.subList(0, count), list ? 1 : TabletLayout.wide(ui) ? 6 : 2, list);
+        if (books.isEmpty()) contents.addView(ui.text("这个分类还没有图书", 14, colors.muted(), false));
+        else addBooks(contents, books.subList(0, count), list ? 1 : TabletLayout.wide(ui) ? 6 : 2, list);
         if (count < books.size()) {
             TextView more = DesignHome.action(ui, "加载更多", colors.accent(), colors.paper(), 8, v -> {
                 limit += PAGE_SIZE;
-                draw();
+                draw(false);
             });
             contents.addView(more);
         }
+        shelf.show(boxes.indexOf(selected) * 2 + (list ? 1 : 0), page, contents, animate);
     }
 
     private void addBooks(LinearLayout parent, List<Library.Book> books, int columns, boolean rows) {
@@ -145,8 +141,9 @@ final class BookShelfHome {
                 if (col < columns - 1) slot.rightMargin = ui.dp(12);
                 row.addView(i < books.size() ? book(books.get(i), rows) : new View(activity), slot);
             }
-            parent.addView(row);
-            ui.spacer(parent, rows ? 7 : 17);
+            LinearLayout.LayoutParams line = new LinearLayout.LayoutParams(ShelfUi.MATCH, ShelfUi.WRAP);
+            line.bottomMargin = ui.dp(rows ? 7 : 17);
+            parent.addView(row, line);
         }
     }
 
@@ -225,7 +222,7 @@ final class BookShelfHome {
             TextView button = (TextView) v;
             button.setText(list ? "▤" : "⊞");
             button.setContentDescription(list ? "切换封面网格" : "切换列表");
-            Transitions.replace(contents, v, BookShelfHome.this::draw);
+            draw(true);
         });
 
         ImageToggle() {

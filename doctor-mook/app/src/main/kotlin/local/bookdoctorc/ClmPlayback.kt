@@ -204,6 +204,24 @@ class ClmPlayback private constructor(context: Context) {
         refresh()
     }
 
+    private fun compactOldBookmarks() {
+        val empty = prefs.all.mapNotNull { (name, value) ->
+            if (value is String && name.startsWith("resume:") &&
+                ClmBookmark.obsoleteChapter(name.removePrefix("resume:"), value)) name else null
+        }
+        val db = library.writableDatabase
+        // Retire older imported fallbacks before removing their local fresh overrides.
+        db.beginTransaction()
+        try {
+            db.delete("migration_clm_resume", "album LIKE '%:%' AND progress LIKE '%|fresh'", null)
+            for (name in empty) db.delete("migration_clm_resume", "album=?", arrayOf(name.removePrefix("resume:")))
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        val edit = prefs.edit()
+        empty.forEach { edit.remove(it) }
+        edit.putBoolean("compact_chapters_v1", true).apply()
+    }
+
     fun refresh() {
         val uri = tree
         if (scanRequest != null && scanningTree == uri) return
@@ -221,6 +239,7 @@ class ClmPlayback private constructor(context: Context) {
         scanIo.execute {
             val past = if (cold && recent.size < RECENT_LIMIT) historicalRecents() else null
             val result = runCatching {
+                if (cold && !prefs.getBoolean("compact_chapters_v1", false)) compactOldBookmarks()
                 val imported = ModuleTransfer.availablePodcasts(app, library.readableDatabase, cancellation)
                 (imported + if (uri == null) emptyList() else LibraryScanner.scan(app, uri, cancellation))
                     .distinctBy { LibraryStorage.identity(app, it.uri) }
@@ -470,10 +489,15 @@ class ClmPlayback private constructor(context: Context) {
     private fun completeTrack() {
         // Only actual completion (including the configured outro) retires this bookmark.
         controller.pause()
+        // An imported progress row must not reappear once the preference is gone.
+        albumId?.let { id ->
+            library.writableDatabase.delete("migration_clm_resume", "album IN (?,?)",
+                arrayOf(id, ClmBookmark.key(id, selected)))
+        }
         duration = 0L
         position = 0L
         hasResume = false
-        save()
+        save(completed = true)
         if (canSkipNext) next() else {
             controller.stop()
             notifyChanged()
@@ -552,7 +576,7 @@ class ClmPlayback private constructor(context: Context) {
         save()
     }
 
-    private fun save() {
+    private fun save(completed: Boolean = false) {
         val id = albumId ?: return
         val mark = ClmBookmark(selected, position.takeIf { hasResume })
         val update = prefs.edit()
@@ -560,7 +584,9 @@ class ClmPlayback private constructor(context: Context) {
         if (hasResume && duration > 0 && prefs.getInt("heard_track:" + id, -1) == selected) {
             update.putLong("heard_duration:" + id, duration)
         }
-        update.apply()
+        // Finish the removal before advancing or stopping the last stream. An immediate
+        // process exit otherwise leaves the previous on-disk position available on restart.
+        if (completed) update.commit() else update.apply()
     }
 
     fun restored() {

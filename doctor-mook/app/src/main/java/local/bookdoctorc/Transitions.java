@@ -31,18 +31,6 @@ final class Transitions {
         return (low + high) / 2;
     }
 
-    static void replace(View list, View anchor, Runnable rebuild) {
-        if (!ValueAnimator.areAnimatorsEnabled() || !list.isLaidOut() || !list.isAttachedToWindow()
-                || !(list.getParent() instanceof android.view.ViewGroup host)) {
-            rebuild.run();
-            return;
-        }
-        ListMorph morph = new ListMorph(list, host, anchor, (ListMorph) list.getTag(R.id.list_reflow));
-        rebuild.run();
-        list.setTag(R.id.list_reflow, morph);
-        morph.begin();
-    }
-
     static void attachPress(View view) { attachPress(view, .97f); }
 
     // Scale is independent of the page animator. Cancelling a press must never freeze an entrance.

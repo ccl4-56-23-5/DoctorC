@@ -8,7 +8,7 @@ class ClmBookmarkTest {
     private val album = "a".repeat(32)
     private val store = mutableMapOf<String, String>()
     private fun save(i: Int, ms: Long?, id: String = album) =
-        ClmBookmark(i, ms).write(id) { k, v -> store[k] = v }
+        ClmBookmark(i, ms).write(id) { k, v -> if (v == null) store.remove(k) else store[k] = v }
     private fun read(i: Int) = ClmBookmark.parse(store[ClmBookmark.key(album, i)])?.offset
 
     @Test fun legacyPositionSurvivesNextAndBackEvenDuringLoading() {
@@ -37,8 +37,19 @@ class ClmBookmarkTest {
         save(3, 5500)
         save(2, null)
         assertNull(read(2))
+        assertFalse(store.containsKey("$album:2"))
         assertEquals(5500L, read(3))
         assertEquals("2|0|fresh", store[album])
+    }
+
+    @Test fun oldEmptyKeysCanBePrunedWithoutDroppingZeroOrAlbumCursor() {
+        assertTrue(ClmBookmark.obsoleteChapter("$album:3", "3|0|fresh"))
+        assertFalse(ClmBookmark.obsoleteChapter("$album:3", "3|0|saved"))
+        assertFalse(ClmBookmark.obsoleteChapter(album, "3|0|fresh"))
+        assertFalse(ClmBookmark.canImport("$album:3", "3|0|fresh"))
+        assertTrue(ClmBookmark.canImport(album, "3|0|fresh"))
+        repeat(1000) { save(it, 10); save(it, null) }
+        assertEquals(mapOf(album to "999|0|fresh"), store)
     }
 
     @Test fun staleEndAndChangedOutroCannotAutoSkipOnReturn() {
@@ -53,7 +64,7 @@ class ClmBookmarkTest {
     @Test fun migrationAcceptsOldAndNewKeysButRejectsMismatchedChapters() {
         save(0, 5500)
         save(1, null)
-        assertEquals(3, store.size)
+        assertEquals(2, store.size)
         store.forEach { (key, value) -> assertTrue(ClmBookmark.canImport(key, value)) }
         assertFalse(ClmBookmark.canImport("$album:1", "2|8000|saved"))
         assertFalse(ClmBookmark.canImport("$album:1:2", "1|8000|saved"))

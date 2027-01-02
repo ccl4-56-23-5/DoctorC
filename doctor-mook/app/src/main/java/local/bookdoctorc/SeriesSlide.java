@@ -3,13 +3,14 @@ package local.bookdoctorc;
 import android.animation.ValueAnimator;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.animation.LinearInterpolator;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import java.util.ArrayList;
 import java.util.Arrays;
 
-/** The rail stays interactive. Only the episode pane moves, using its own measured width. */
+/** The rail stays interactive. Only the shelf pane moves, using its own measured width. */
 final class SeriesSlide extends FrameLayout {
     private final int captionHeight;
     private final ArrayList<Page> pages = new ArrayList<>();
@@ -24,12 +25,12 @@ final class SeriesSlide extends FrameLayout {
     private static final class Page {
         final int index;
         final LinearLayout body;
-        final AudiobookShelf.PosterGrid wall;
+        final ViewGroup wall;
         final float[] x = new float[SeriesMotion.LAST_LAYER + 1];
         float[] start;
         float end;
 
-        Page(int index, LinearLayout body, AudiobookShelf.PosterGrid wall) {
+        Page(int index, LinearLayout body, ViewGroup wall) {
             this.index = index;
             this.body = body;
             this.wall = wall;
@@ -40,16 +41,19 @@ final class SeriesSlide extends FrameLayout {
                 View line = body.getChildAt(i);
                 if (line != wall) line.setTranslationX(x[0] * width);
             }
-            int pitch = wall.getWidth() / wall.getColumnCount() + captionHeight;
+            // Masonry posters are grouped by measured height. Books already have one view per row.
+            int pitch = wall instanceof AudiobookShelf.PosterGrid grid
+                    ? wall.getWidth() / grid.getColumnCount() + captionHeight : 0;
             for (int i = 0; i < wall.getChildCount(); i++) {
                 View tile = wall.getChildAt(i);
-                int layer = SeriesMotion.layer(tile.getTop(), pitch);
+                int layer = pitch == 0 ? Math.min(i + 1, SeriesMotion.LAST_LAYER)
+                        : SeriesMotion.layer(tile.getTop(), pitch);
                 tile.setTranslationX(x[layer] * width);
             }
         }
     }
 
-    void show(int index, LinearLayout body, AudiobookShelf.PosterGrid wall, boolean animate) {
+    void show(int index, LinearLayout body, ViewGroup wall, boolean animate) {
         boolean slide = animate && current != null && index != current.index && getWidth() > 0
                 && isAttachedToWindow() && ValueAnimator.areAnimatorsEnabled();
         if (motion != null) motion.stop();

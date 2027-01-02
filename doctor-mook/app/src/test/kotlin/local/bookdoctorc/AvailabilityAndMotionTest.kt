@@ -65,9 +65,13 @@ class AvailabilityAndMotionTest {
         }
     }
 
-    @Test fun seriesRowsTravelInOrderAndOnlyBounceSlightly() {
-        val positions = (0..4).map { SeriesMotion.position(1f, 0f, it, 125f) }
+    @Test fun bothShelvesStaggerTheirRowsAndRebound() {
+        val positions = (0..4).map { SeriesMotion.position(1f, 0f, it, 165f) }
         assertTrue(positions.zipWithNext().all { (a, b) -> a < b })
+        assertTrue(positions.last() - positions.first() > .95f)
+        // Successive rows take longer even when their initial delay is removed.
+        val speeds = (0..4).map { SeriesMotion.position(1f, 0f, it, 80f + it * SeriesMotion.LAG) }
+        assertTrue(speeds.zipWithNext().all { (a, b) -> a < b })
         assertEquals(1, SeriesMotion.layer(10, 170))
         assertEquals(2, SeriesMotion.layer(180, 170))
         assertEquals(4, SeriesMotion.layer(12000, 170))
@@ -75,7 +79,7 @@ class AvailabilityAndMotionTest {
             val values = (0..SeriesMotion.TOTAL).map { SeriesMotion.position(1f, 0f, layer, it.toFloat()) }
             assertEquals(1f, values.first(), 0f)
             assertEquals(0f, values.last(), 0f)
-            assertTrue(values.min() in -.04f..-.01f)
+            assertTrue(values.min() in -.08f..-.065f)
             for (value in values) {
                 assertEquals(value, SeriesMotion.position(value,-1f,layer,0f),0f)
                 assertEquals(value, SeriesMotion.position(value,1f,layer,0f),0f)

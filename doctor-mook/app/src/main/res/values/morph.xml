@@ -9,5 +9,4 @@
     <item name="track_key" type="id"/>
     <item name="track_list" type="id"/>
     <item name="track_locator" type="id"/>
-    <item name="list_reflow" type="id"/>
 </resources>

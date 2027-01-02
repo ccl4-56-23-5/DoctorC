@@ -82,10 +82,17 @@ internal class ModuleTransfer(private val context: Context, private val library:
             }
             val progress = JSONObject()
             database.query("migration_clm_resume", null, null, null, null, null, null).use { cursor ->
-                while (cursor.moveToNext()) progress.put(cursor.getString(0), cursor.getString(1))
+                while (cursor.moveToNext()) {
+                    val key = cursor.getString(0)
+                    val value = cursor.getString(1)
+                    if (ClmBookmark.canImport(key, value)) progress.put(key, value)
+                }
             }
             for ((key, value) in clm.all) {
-                if (key.startsWith("resume:") && value is String) progress.put(key.removePrefix("resume:"), value)
+                if (!key.startsWith("resume:") || value !is String) continue
+                val name = key.removePrefix("resume:")
+                if (ClmBookmark.canImport(name, value)) progress.put(name, value)
+                else if (ClmBookmark.obsoleteChapter(name, value)) progress.remove(name)
             }
             val recents = runCatching { JSONArray(clm.getString("recent_albums", "[]") ?: "[]") }.getOrDefault(JSONArray())
             records.put("podcast", JSONObject().put("items", rows)
